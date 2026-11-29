@@ -1,5 +1,23 @@
 #!/bin/sh
 
-# Only delete if present
-# It doesn't have a default, not even in the spec
-[ "$XDG_RUNTIME_DIR" ] && rm -rf "$XDG_RUNTIME_DIR"
+set -e
+
+if [ -z "$XDG_RUNTIME_DIR" ]; then
+	exit 0
+fi
+
+case "$XDG_RUNTIME_DIR" in
+	/run/user/* | /var/run/user/* | / | "$HOME")
+		printf '%s\n' \
+			"xdg-runtime-reset: refusing to remove managed runtime dir: $XDG_RUNTIME_DIR" >&2
+		exit 1
+		;;
+esac
+
+if [ "$XDG_RUNTIME_DIR" != "${XDG_CACHE_HOME:?}/run" ]; then
+	printf '%s\n' \
+		"xdg-runtime-reset: refusing to remove non-cache runtime dir: $XDG_RUNTIME_DIR" >&2
+	exit 1
+fi
+
+rm -rf -- "${XDG_CACHE_HOME:?}/run"

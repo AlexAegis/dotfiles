@@ -1,5 +1,6 @@
 #!/bin/sh
 
-# TODO: TEST this
-chmod -R -077 "$HOME"
-chmod 744 "$HOME"
+set -e
+
+chmod -R go-rwx "${HOME:?}"
+chmod 700 "${HOME:?}"

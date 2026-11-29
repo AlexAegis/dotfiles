@@ -1,7 +1,7 @@
 #!/bin/sh
 
-# If the `~/.ssh` folder is a restored one, then not removing those
-# files that are present in the module and in the .ssh folder
-# would cause conflicts.
-mkdir -p "$HOME/.ssh/config.d"
-[ ! -e "$HOME/.ssh/config" ] || rm "$HOME/.ssh/config"
+mkdir -p "${HOME:?}/.ssh/config.d"
+
+if [ -f "$HOME/.ssh/config" ] && [ ! -L "$HOME/.ssh/config" ]; then
+	mv -- "$HOME/.ssh/config" "$HOME/.ssh/config.bak.$(date +%Y%m%d%H%M%S).$$"
+fi
