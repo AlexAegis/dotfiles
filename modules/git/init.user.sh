@@ -1,10 +1,11 @@
 #!/bin/sh
 
-mkdir -p "$XDG_CONFIG_HOME/git/gitconfig.d"
+mkdir -p "${XDG_CONFIG_HOME:?}/git/gitconfig.d"
 
-# git config --global writes ~/.gitconfig if it exists, else the linked config
 if ! [ -w ./XDG_CONFIG_HOME.git/git ]; then
-	touch "$HOME/.gitconfig"
-elif [ -e "$HOME/.gitconfig" ]; then
-	rm "$HOME/.gitconfig"
+	touch "${HOME:?}/.gitconfig"
+elif [ -f "${HOME:?}/.gitconfig" ] && [ ! -L "$HOME/.gitconfig" ]; then
+	mv -- "$HOME/.gitconfig" "$HOME/.gitconfig.bak.$(date +%Y%m%d%H%M%S).$$"
+elif [ -L "$HOME/.gitconfig" ]; then
+	rm -f -- "$HOME/.gitconfig"
 fi

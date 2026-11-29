@@ -1,13 +1,12 @@
 #!/bin/sh
 
-if ! [ "$1" ]; then
-	target="$(git rev-parse --show-toplevel)"
-	echo "target not defined, using git repository root: ${target}"
+if [ -z "$1" ]; then
+	target="$(git rev-parse --show-toplevel)" || exit 1
+	printf 'target not defined, using git repository root: %s\n' "$target"
 else
 	target="${1%/}"
 fi
 
-# to allow repeated execution without the toggling behavior
 if [ "$2" = 'ssh' ] || [ "$2" = 'http' ]; then
 	mode="$2"
 else
@@ -15,40 +14,66 @@ else
 fi
 
 if ! [ -d "$target" ]; then
-	echo "target directory does not exist"
+	printf '%s\n' "target directory does not exist" >&2
 	exit 1
 fi
 
 if ! [ -e "$target/.git" ]; then
-	echo "target directory is not a git repository or submodule"
+	printf '%s\n' "target directory is not a git repository or submodule" >&2
 	exit 1
 fi
 
 if [ -d "$target/.git" ]; then
-	target_config="$target/.git/config"
+	gitdir="$target/.git"
 elif [ -f "$target/.git" ]; then
-	gitdir=$(cut -d ' ' -f 2 "$target/.git")
-	target_config="$target/$gitdir/config"
+	raw_gitdir="$(sed -n -e 's/^gitdir:[[:space:]]*//p;q' -- "$target/.git")"
+	case "$raw_gitdir" in
+		/*) gitdir="$raw_gitdir" ;;
+		*) gitdir="$target/$raw_gitdir" ;;
+	esac
+	if [ -f "$gitdir/commondir" ]; then
+		commondir="$(cat -- "$gitdir/commondir")"
+		case "$commondir" in
+			/*) gitdir="$commondir" ;;
+			*) gitdir="$gitdir/$commondir" ;;
+		esac
+	fi
 fi
 
-echo "target config: $target_config"
+target_config="$gitdir/config"
+if ! [ -f "$target_config" ]; then
+	printf 'target config does not exist: %s\n' "$target_config" >&2
+	exit 1
+fi
+
+printf 'target config: %s\n' "$target_config"
+
+rewrite_config() {
+	tmp="$(mktemp -- "$gitdir/.config.XXXXXX")" || exit 1
+	trap 'trap "" HUP INT TERM; [ -z "$tmp" ] || rm -f -- "$tmp"' EXIT
+	trap 'trap "" HUP INT TERM; exit 1' HUP INT TERM
+	cp -p -- "$target_config" "$tmp" || exit 1
+	sed -E -e "$1" -- "$target_config" >"$tmp" || exit 1
+	mv -f -- "$tmp" "$target_config" || exit 1
+	tmp=""
+}
 
 convert_http_to_ssh() {
-	echo "Switching to ssh based github urls"
-	sed -i -e 's|https\?://\(www.\)\?github.com/|git@github.com:|g' "$target_config"
+	printf '%s\n' "Switching to ssh based github urls"
+	rewrite_config 's|https?://(www\.)?github\.com/|git@github.com:|g'
 }
 
 convert_ssh_to_http() {
-	echo "Switching to http based github urls"
-	sed -i -e 's|git@github.com:|https://www.github.com/|g' "$target_config"
+	printf '%s\n' "Switching to http based github urls"
+	rewrite_config 's|git@github\.com:|https://www.github.com/|g'
 }
 
 if [ "$mode" = 'ssh' ]; then
 	convert_http_to_ssh
 elif [ "$mode" = 'http' ]; then
 	convert_ssh_to_http
-else # auto
-	if grep -e 'https\?://\(www.\)\?github.com/' "$target_config"; then
+else
+	if grep -Eq -e 'https?://(www\.)?github\.com/' -- "$target_config"; then
 		convert_http_to_ssh
 	else
 		convert_ssh_to_http
