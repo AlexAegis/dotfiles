@@ -63,3 +63,13 @@ fn should_start_the_socket_and_the_tray_program_with_the_command_of_the_readme()
             .any(|line| line == START_COMMAND)
     );
 }
+
+#[test]
+fn should_not_set_system_only_proc_directives_in_service_unit() {
+    let service = unit("approval-queue@.service");
+    assert!(
+        !service
+            .lines()
+            .any(|line| line.starts_with("ProtectProc=") || line.starts_with("ProcSubset="))
+    );
+}
