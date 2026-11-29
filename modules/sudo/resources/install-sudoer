@@ -1,11 +1,36 @@
 #!/bin/sh
 
-# Only install it if it's correct, visudo basically "lints" the file for us
-# visudo is installed alongside sudo
-if [ -z "$(sudo visudo -c -q -f "$1")" ]; then
-	echo "Installing $1 to /etc/sudoers.d/"
-	install -o root -g wheel -m 440 "$1" /etc/sudoers.d/
-else
-	echo "Badly formatted sudoers file!"
+set -e
+
+if [ "$#" -ne 1 ] || [ -z "$1" ]; then
+	printf '%s\n' "usage: install-sudoer <sudoers-file>" >&2
 	exit 1
 fi
+
+if [ -L "$1" ] || ! [ -f "$1" ] || ! visudo -c -q -f "$1"; then
+	printf '%s\n' "Badly formatted sudoers file!" >&2
+	exit 1
+fi
+
+sudoers_dir="/etc/sudoers.d"
+name="$(basename -- "$1")"
+dest="$sudoers_dir/$name"
+
+case "$(uname -s)" in
+	Darwin) group="wheel" ;;
+	*) group="root" ;;
+esac
+
+tmp=""
+trap 'trap "" HUP INT TERM; [ -z "$tmp" ] || rm -f -- "$tmp"' EXIT
+trap 'trap "" HUP INT TERM; exit 1' HUP INT TERM
+
+printf '%s\n' "Installing $1 to $dest"
+tmp="$(mktemp "$sudoers_dir/.$name.tmp.XXXXXX")"
+install -o root -g "$group" -m 440 -- "$1" "$tmp"
+if ! visudo -c -q -f "$tmp"; then
+	printf '%s\n' "Badly formatted sudoers file!" >&2
+	exit 1
+fi
+mv -f -- "$tmp" "$dest"
+tmp=""

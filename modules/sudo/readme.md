@@ -9,9 +9,9 @@ The module does not apply on FreeBSD. There, set up sudo by hand before the
 first pont run, as
 [sys-freebsd](../sys-freebsd/readme.md#before-pont) describes.
 
-The install script checks the syntax of `./sudoers.custom` with `visudo`
-and when installing the script it changes to owner and group to root and
-the mode to `440` which is the same as for the `/etc/sudoers` file.
+The install script checks the syntax of `./resources/10-wheel` with `visudo`
+and installs it to `/etc/sudoers.d/10-wheel` owned by `root:root` on Linux
+(`root:wheel` on macOS) with mode `440`, matching `/etc/sudoers`.
 
 ## Note
 
