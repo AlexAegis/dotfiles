@@ -4,8 +4,8 @@ entries=
 script='nordic'
 
 show_version() {
-	echo "Version: 0.1.0"
-	# exit 0
+	printf '%s\n' "Version: 0.1.0"
+	exit 0
 }
 
 show_help() {
@@ -24,10 +24,13 @@ interpret_args() {
 			-h | -\? | --help) show_help ;;
 			-v | --version) show_version ;;
 			-s | --script)
-				if [ "$2" = 'nordic' ] || [ "$2" = 'hungarian' ]; then
+				if [ "$2" = 'nordic' ]; then
 					script="$2"
+				elif [ "$2" = 'hungarian' ]; then
+					printf 'Unsupported script: %s\n' "$2" >&2
+					exit 1
 				else
-					echo "Invalid script: $2"
+					printf 'Invalid script: %s\n' "$2" >&2
 					exit 1
 				fi
 				shift
@@ -96,12 +99,12 @@ transform_entries() {
 	done
 }
 
-## Execution
-# The arguments and entries are split on newlines below. A * in them must not
-# expand to file names.
+args_with_parameters="-s
+--script"
+
 case $- in *f*) caller_noglob=1 ;; *) caller_noglob= ;; esac
 set -f
-parsed_args=$(parse_args "" "$@") || exit 1
+parsed_args=$(parse_args "$args_with_parameters" "$@") || exit 1
 
 old_ifs="$IFS"
 IFS='

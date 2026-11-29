@@ -87,6 +87,11 @@ run_runic() {
 		</dev/null
 }
 
+run_runic_open_stdin() {
+	in_glob_dir env PATH="$bin:$PATH" timeout 2 sh \
+		"$root/modules/runic/runic.sh" "$@" </dev/zero
+}
+
 count_lines() {
 	if [ -f "$1" ]; then
 		wc -l <"$1" | tr -d ' '
@@ -105,6 +110,8 @@ case $timelock_parser in
 esac
 
 for parser in script_parse_args timelock_parse_args; do
+	expect_output "$parser exits cleanly with 0 arguments" '' "$parser"
+	expect_status "$parser returns 0 with 0 arguments" 0 "$parser"
 	expect_output "$parser keeps -n" '-n
 -v' "$parser" '' -n -v
 	expect_output "$parser splits a group with -n and -e" '-n
@@ -234,6 +241,18 @@ expect_output 'runic does not glob an argument' '*' run_runic '*'
 expect_output 'runic keeps its output free of warnings' '7' runic_stdout -x 7
 expect_output 'runic prints a warning for an unknown option on stderr' \
 	'Unknown option (ignored): -x' runic_stderr -x 7
+expect_output 'runic -v prints version without reading stdin' 'Version: 0.1.0' \
+	run_runic_open_stdin -v
+expect_status 'runic -v exits 0 without reading stdin' 0 \
+	run_runic_open_stdin -v
+expect_status 'runic refuses -s without a value' 1 run_runic -s
+expect_status 'runic refuses --script without a value' 1 run_runic --script
+expect_output 'runic accepts -s nordic' 'ᚨ' run_runic -s nordic a
+expect_status 'runic rejects -s hungarian as unsupported' 1 \
+	run_runic -s hungarian a
+expect_output 'runic prints unsupported script error for hungarian on stderr' \
+	'Unsupported script: hungarian' runic_stderr -s hungarian a
+expect_status 'runic rejects unknown script' 1 run_runic -s unknown a
 
 [ "$failures" = 0 ] || {
 	printf '%s tests failed\n' "$failures"
