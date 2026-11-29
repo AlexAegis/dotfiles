@@ -7,9 +7,10 @@ use ratatui::{
 };
 
 use crate::{
-    buttons::{BUTTON_AREA_HEIGHT, BUTTON_AREA_WIDTH},
+    button_looks::ButtonLooks,
+    buttons::{AnswerButton, BUTTON_AREA_HEIGHT, BUTTON_AREA_WIDTH, GREY_FACE, GREY_TEXT},
     display_text::visible_line,
-    entry_text::{detail_of, head, kind_span, message_field, question_lines, risk_span},
+    entry_text::{detail_of, head, kind_span, mark_span, message_field, question_lines},
     list_state::{DrawnPane, ListState},
     queue_units::START_COMMAND,
 };
@@ -49,10 +50,18 @@ fn draw_empty_pane(frame: &mut Frame, area: Rect, state: &ListState) {
     frame.render_widget(text.block(Block::bordered()), area);
 }
 
-pub(crate) fn draw_pane(frame: &mut Frame, area: Rect, state: &ListState) -> DrawnPane {
+pub(crate) fn draw_pane(
+    frame: &mut Frame,
+    area: Rect,
+    state: &ListState,
+    now_millis: u64,
+) -> DrawnPane {
     let Some(listed) = state.selected() else {
         draw_empty_pane(frame, area, state);
-        return DrawnPane::default();
+        return DrawnPane {
+            at_millis: now_millis,
+            ..DrawnPane::default()
+        };
     };
     let entry = &listed.entry;
     let pane_title = Line::from(vec![
@@ -62,11 +71,10 @@ pub(crate) fn draw_pane(frame: &mut Frame, area: Rect, state: &ListState) -> Dra
     ]);
     let pane_title_width = pane_title.width();
     let mut pane = Block::bordered().title(pane_title);
-    if let Some(risk) = entry.risk {
-        let mark = risk_span(risk);
-        if usize::from(area.width) >= pane_title_width + mark.width() + 3 {
-            pane = pane.title_top(Line::from(mark).right_aligned());
-        }
+    if let Some(mark) = mark_span(entry)
+        && usize::from(area.width) >= pane_title_width + mark.width() + 3
+    {
+        pane = pane.title_top(Line::from(mark).right_aligned());
     }
     let inner = pane.inner(area);
     let questions = state.question_draft();
@@ -125,6 +133,7 @@ pub(crate) fn draw_pane(frame: &mut Frame, area: Rect, state: &ListState) -> Dra
         None if has_buttons => &BUTTON_ACTIONS[..],
         None => &ACTIONS[..],
     };
+    let looks = ButtonLooks::of(entry, now_millis);
     if has_buttons {
         let [hint_area, button_area] =
             Layout::horizontal([Constraint::Fill(1), Constraint::Length(BUTTON_AREA_WIDTH)])
@@ -134,16 +143,17 @@ pub(crate) fn draw_pane(frame: &mut Frame, area: Rect, state: &ListState) -> Dra
             height: 1,
             ..hint_area
         };
-        frame.render_widget(Paragraph::new(legend(actions)), label_row);
-        state.buttons().draw(frame, button_area);
+        frame.render_widget(Paragraph::new(legend(actions, looks)), label_row);
+        state.buttons().draw(frame, button_area, looks);
     } else {
-        frame.render_widget(Paragraph::new(legend(actions)), action_area);
+        frame.render_widget(Paragraph::new(legend(actions, looks)), action_area);
     }
     let above = if is_typed { message_lines_hidden } else { 0 };
     frame.render_widget(message.scroll((above, 0)), message_area);
     DrawnPane {
         scroll_limit,
         shows_buttons: has_buttons,
+        at_millis: now_millis,
     }
 }
 
@@ -156,18 +166,33 @@ fn shown_message_lines(message_lines: u16, inner_height: u16, action_height: u16
         .min(inner_height.saturating_sub(action_height))
 }
 
-fn legend(actions: &[(&str, &str)]) -> Line<'static> {
+fn legend(actions: &[(&str, &str)], looks: ButtonLooks) -> Line<'static> {
     let spans: Vec<Span> = actions
         .iter()
         .flat_map(|(key, name)| {
+            let (key_style, name_style) = if button_of_key(key)
+                .is_some_and(|button| !looks.of_button(button).takes_press())
+            {
+                (
+                    Style::new().fg(GREY_TEXT).bg(GREY_FACE),
+                    Style::new().fg(GREY_TEXT),
+                )
+            } else {
+                (Style::new().add_modifier(Modifier::REVERSED), Style::new())
+            };
             [
-                Span::styled(
-                    format!(" {key} "),
-                    Style::new().add_modifier(Modifier::REVERSED),
-                ),
-                Span::raw(format!(" {name}   ")),
+                Span::styled(format!(" {key} "), key_style),
+                Span::styled(format!(" {name}   "), name_style),
             ]
         })
         .collect();
     Line::from(spans)
+}
+
+fn button_of_key(key: &str) -> Option<AnswerButton> {
+    match key {
+        "a" => Some(AnswerButton::Approve),
+        "d" => Some(AnswerButton::Decline),
+        _ => None,
+    }
 }

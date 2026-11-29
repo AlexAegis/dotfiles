@@ -69,19 +69,37 @@ Lines before the answer line:
 `judge_lines.rs`, separate from `check_title`:
 
 - No character of the Unicode categories Cc and Cf, through a `\p{Cc}\p{Cf}`
-  class of the regex crates that Cargo.lock has through `fancy-regex`. PR 2
-  picks the direct dependency.
+  class of `regex-automata`, which Cargo.lock has through `fancy-regex`. The
+  direct dependency pins 0.4.18, the newest version released at least two
+  weeks ago, so Cargo.lock has it in place of 0.4.19.
 - The character limits of `reason` and `summary`. The byte limit of a later
   line, see [Requests](readme.md#requests).
 - A refused judge line ends the review as `not judged`: the state is final, the
   slot is free. A refused title line stays ignored.
+- The kind of a line comes from its keys: a line with the key `judge` is a
+  judge line, else a line with the key `title_call` in a form of the table is a
+  title call line, else it is a title line. A line that is no JSON object is a
+  title line, which the service ignores, as it ignores a `title_call` line of
+  another form: `TitleUpdate` refuses both.
+- A line that is not UTF-8 counts as a refused judge line. It ends a review as
+  `not judged`. In the other states it changes nothing.
+- The service checks the form of a `title_call` line and stores nothing for it.
+  PR 4 keeps the pending state of a title call in a side folder
+  `title-calls/<id>`.
 
 ### What The Service Expects From The Hook
 
 - `started` right after the request line, before any slow work. Only for a
   permission prompt: a question dialog gets no judge.
-- No `accepted` within 3 s of `started`: `failed`, then the title call as
-  today. The 3 s cover the start of a service instance under load.
+- No `accepted` within 3 s of `started`: `failed`, then the title call as today.
+  The 3 s cover the start of a service instance under load. Measured with the
+  sandbox properties of `approval-queue@.service`, through
+  `systemd-socket-activate --accept --inetd` and `systemd-run --user --pipe`,
+  in a debug build at a load average of 12 to 13: connect to `accepted` takes
+  58 ms for one connection and at most 82 ms for 8 at once. An upper bound:
+  `systemd-run` makes one D-Bus call for each connection.
+  `judge_end_to_end_test.rs` starts the service program without systemd and
+  checks the 3 s: at most 6 ms for 8 at once, at a load average of 15 to 21.
 - At `go`: the 90 s of the judge start. Within them: `verdict` or `failed`.
 - At `skip`: no judge. The title call starts.
 - At `{"title_call":"wanted"}`: one title call.
@@ -134,13 +152,17 @@ it closes.
 | a verdict | the link of a judge deadline wins | declined by the judge, final |
 | final     | any judge line                    | unchanged (ignored)          |
 
+- A second `started` in review changes nothing.
+- `message` and `go` keep the state `in review`, so the list shows
+  `waiting for a judge` before `go` and `in review` after it.
 - First state: the field `judge` of the entry file, with `waiting` and its time
   in milliseconds. The service writes it at the add of a permission entry. Old
   readers ignore it: the entry file has no `deny_unknown_fields`.
 - Each later change, with its time in milliseconds: `judgments/<id>`, written
   by the service.
 - Readers take the state of `judgments/<id>` when the file exists, else the
-  `judge` field, else `none`.
+  `judge` field, else `none`. A file that exists but does not parse, such as a
+  state of a later service, reads as `not judged`, with active buttons.
 - A question dialog gets no `judge` field.
 - The service alone applies the deadlines.
 - `judge_store.rs` owns the paths of `judgments/` and `judge-slots/`.
@@ -215,6 +237,15 @@ judge can end the prompt:
 | the service | the window of 2 s; the slot wait of 30 s; the review deadline of 125 s from `go`, a margin over the 90 s of the hook |
 | the service | the deadlines of the judge                                                                                           |
 | the list    | none: it draws the fills from the verdict time in `judgments/<id>`                                                   |
+
+- The window, the slot wait and the review limit run on the monotonic clock,
+  so a step of the wall clock does not change them.
+- The deadlines of the judge and the times in `judgments/<id>` are
+  milliseconds of the wall clock, so that the list draws the fills from the
+  same times as the service applies the deadlines. A step of the wall clock
+  moves a running deadline with it, see [Limits And Risks](#limits-and-risks).
+- `Service::serve_at` takes the clock as a parameter: each reading has both
+  times, so the tests set them.
 
 ## List
 
@@ -298,10 +329,26 @@ From PR 2:
   shows no dialog while the hook runs.
 - A change of the judge state of the selected entry starts the quiet time, as
   a new selection does. A key meant for grey buttons then does not answer.
-- `a` and `d` do nothing while their button is grey.
+- A draw that shows a button of the selected entry active, after the draw
+  before showed it grey, starts the quiet time too, such as `Approve` 10 s
+  after a `dangerous` verdict.
+- `a` and `d` do nothing while their button is grey. The notice names the
+  button, such as `Approve is grey and takes no press`. The line of keys of a
+  narrow pane shows the keys of grey buttons grey, from the same
+  `ButtonLooks`.
 - A message draft on an entry whose deadline ends: the deadline wins. The list
   keeps the text of the draft. It shows that the judge declined when the last
-  state that it read before the entry left is `declined by the judge`.
+  state that it read before the entry left is `declined by the judge`. For a
+  draft whose entry left, the list also reads `judgments/<id>`: the service can
+  drop the entry before the next read.
+- `a`, `d` and Enter use the looks of the buttons from the last draw, as the
+  focus keys do. Before the first draw, that time is 0, so `Approve` of a
+  `dangerous` prompt is grey.
+- Marks of the row and the pane: `waiting`, `waiting for a judge`, `in review`,
+  `safe` for `capped`, `suspicious`, `dangerous`, `not judged` and
+  `declined by the judge`.
+- The fill: the face of `Decline` turns light red from the left, cell by cell,
+  up to the deadline.
 - A question dialog has no judge state.
 
 ### In Review
@@ -383,9 +430,20 @@ From PR 4:
   the lock. While the entry is in the queue, its answer file refuses a second
   answer.
 - PR 2: `judge_state.rs`, `judge_lines.rs`, `judge_slots.rs`,
-  `judge_deadlines.rs` and `judge_store.rs`. The serve-loop cases of the judge
-  go to `service_judge_test.rs`: a late `started`, a refused verdict, the mixed
-  versions, the deadlines.
+  `judge_deadlines.rs` and `judge_store.rs`. Also:
+  - `judge_review.rs`: the review of one connection, with the timers, the
+    slot, the deadlines and the lines to the hook. `service.rs` calls it.
+  - `button_looks.rs`: the table of the judge states and the buttons.
+  - `clock_reading.rs`: one reading of the clocks of the service, the wall
+    clock and the monotonic clock.
+  - `list_state/judge_view.rs`: the judge part of `ListState`, a child module
+    as `key_routing.rs`. Its tests: `judge_keys_test.rs`.
+- The serve-loop cases of the judge go to `service_judge_test.rs`: a late
+  `started`, a refused verdict, the slots, the mixed versions. The deadlines
+  and the grace go to `service_deadline_test.rs`. The store retries and the
+  steps of the wall clock go to `judge_review_store_test.rs` and
+  `judge_review_clock_test.rs`. `judge_end_to_end_test.rs` runs the service
+  program for each connection and the list in a pseudo terminal.
 - PR 4: `verdict_badge.rs`, `float_ins.rs` and `effects.rs`.
 - Each new module has its own test file.
 
@@ -441,6 +499,18 @@ Later: auto approval, a design of its own. Telemetry.
 - Slots: the next service start makes a removed slot file again. While the old
   lock lives, the bound of 2 does not hold.
 - Pings: a `dangerous` prompt pings, although its deadline ends it in 12.5 s.
+- Clock: a step of the wall clock forward can end a deadline of the judge
+  early. That ends in a decline, never in an approval. A step back delays the
+  decline by the step. The other timers run on the monotonic clock.
+- Store: when the service cannot write `judgments/<id>`, it writes the current
+  state again at each poll until a write works. Until then, the list keeps the
+  state before, such as the grey buttons of `waiting`. The journal has the
+  reason of the first failed write of each state. When the write of
+  `declined by the judge` still fails at the reply, the drop of the entry
+  removes the file where an unlink still works, such as on a full tmpfs: the
+  list shows that the prompt left. A folder that cannot be written keeps the
+  old file until the folder takes writes again. The leftover removal then
+  deletes the file.
 - Not probed: the tachyonfx effects. PR 4 tests each one in a buffer snapshot.
 - CPU: the 30 ms frame clock runs only while something moves. The folder reads
   stay at 250 ms.

@@ -1,6 +1,7 @@
 use std::{
     ffi::OsStr,
-    fs::{self, File},
+    fs::{self, DirBuilder, File},
+    os::unix::fs::DirBuilderExt,
     path::{Path, PathBuf},
     time::Duration,
 };
@@ -10,6 +11,17 @@ use anyhow::{Context, Result};
 use crate::entry_id::{file_name_of, id_in_file_name};
 
 pub(crate) const LEFTOVER_AGE: Duration = Duration::from_secs(60);
+
+pub(crate) fn create_private_folders(folders: &[&Path]) -> Result<()> {
+    for folder in folders {
+        DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(folder)
+            .with_context(|| format!("Folder {} not created", folder.display()))?;
+    }
+    Ok(())
+}
 
 pub(crate) fn files_of(folder: &Path) -> Result<Vec<PathBuf>> {
     fs::read_dir(folder)
@@ -26,18 +38,20 @@ pub(crate) fn is_older_than(file: &File, age: Duration) -> bool {
         .is_some_and(|elapsed| elapsed > age)
 }
 
-pub(crate) fn remove_leftovers(folders: &[&Path], entries: &Path) -> Result<()> {
+pub(crate) fn remove_leftovers(folders: &[(&Path, Duration)], entries: &Path) -> Result<()> {
     let mut paths = Vec::new();
-    for folder in folders {
-        paths.extend(files_of(folder)?);
+    for (folder, kept_for) in folders {
+        paths.extend(files_of(folder)?.into_iter().map(|path| (path, *kept_for)));
     }
-    for path in paths {
+    for (path, kept_for) in paths {
         let name = path.file_name().and_then(OsStr::to_str).unwrap_or_default();
         let id = id_in_file_name(name).unwrap_or(name);
         let is_leftover = if name.starts_with('.') {
             File::open(&path).is_ok_and(|file| is_older_than(&file, LEFTOVER_AGE))
         } else {
             !entries.join(file_name_of(id)).exists()
+                && (kept_for.is_zero()
+                    || File::open(&path).is_ok_and(|file| is_older_than(&file, kept_for)))
         };
         if is_leftover {
             let _ = fs::remove_file(&path);

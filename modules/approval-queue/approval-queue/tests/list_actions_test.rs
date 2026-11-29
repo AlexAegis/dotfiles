@@ -25,6 +25,7 @@ fn entry() -> Entry {
         input: Map::new(),
         reason: None,
         list_only: false,
+        judge: None,
     }
 }
 
@@ -98,6 +99,8 @@ fn should_show_a_mute_that_the_queue_cannot_store_as_a_notice() {
         [
             "answers",
             "entries",
+            "judge-slots",
+            "judgments",
             "lists",
             "pings-muted-until",
             "risks",

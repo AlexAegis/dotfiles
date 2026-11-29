@@ -40,16 +40,22 @@ impl SideFiles {
 }
 
 #[derive(Debug)]
-pub(crate) struct SideFile(PathBuf);
+pub(crate) struct SideFile(Option<PathBuf>);
 
 impl SideFile {
     pub(crate) fn at(path: PathBuf) -> Self {
-        Self(path)
+        Self(Some(path))
+    }
+
+    pub(crate) fn keep(&mut self) {
+        self.0 = None;
     }
 }
 
 impl Drop for SideFile {
     fn drop(&mut self) {
-        let _ = fs::remove_file(&self.0);
+        if let Some(path) = &self.0 {
+            let _ = fs::remove_file(path);
+        }
     }
 }

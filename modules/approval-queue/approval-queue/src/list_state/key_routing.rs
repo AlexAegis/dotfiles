@@ -104,6 +104,10 @@ impl ListState {
         now: Instant,
     ) -> Option<Action> {
         let id = self.target(is_quiet)?;
+        if !self.looks_of(&id).of_button(button).takes_press() {
+            self.notice = Some(format!("{} is grey and takes no press", button.name()));
+            return None;
+        }
         let message = self.messages.get(&id).cloned();
         let answer = match button {
             AnswerButton::Approve => Answer::Allow {

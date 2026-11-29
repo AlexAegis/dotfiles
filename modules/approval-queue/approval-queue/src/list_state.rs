@@ -6,7 +6,9 @@ use std::{
 use crate::{
     action::Action,
     answer::Answer,
+    button_looks::ButtonLooks,
     buttons::{AnswerButton, AnswerButtons},
+    judge_state::JudgeState,
     listed_entry::ListedEntry,
     message_draft::MessageDraft,
     question::questions_of,
@@ -14,6 +16,7 @@ use crate::{
     session_state::ListedSession,
 };
 
+mod judge_view;
 mod key_routing;
 
 /// The list takes a key that sends an answer, mutes or unmutes the pings or
@@ -30,6 +33,7 @@ const NOT_QUIET: &str = "Too early. Press the key after 1 second without a key."
 const ANSWERED: &str = "The prompt has its answer";
 const NO_PROMPT: &str = "No prompt waits";
 const DRAFT_ENTRY_LEFT: &str = "The prompt left the queue. Esc closes the message.";
+const DRAFT_JUDGE_DECLINED: &str = "The judge declined the prompt. Esc closes the message.";
 const QUESTION_ENTRY_LEFT: &str = "The prompt left the queue. Esc closes the text.";
 const PASTE_IGNORED: &str = "Pasted text is no answer. The m key opens a message.";
 const PASTE_IGNORED_BY_QUESTION: &str = "Pasted text is no answer. The t key opens a text.";
@@ -38,6 +42,7 @@ const PASTE_IGNORED_BY_QUESTION: &str = "Pasted text is no answer. The t key ope
 pub struct DrawnPane {
     pub scroll_limit: u16,
     pub shows_buttons: bool,
+    pub at_millis: u64,
 }
 
 /// What the list shows: the waiting entries, the selected one and the text
@@ -65,6 +70,9 @@ pub struct ListState {
     queue_stopped: bool,
     buttons: AnswerButtons,
     buttons_drawn: bool,
+    drawn_at_millis: u64,
+    drawn_looks: Option<(String, ButtonLooks)>,
+    draft_judgment: Option<(String, JudgeState)>,
 }
 
 impl ListState {
@@ -73,7 +81,9 @@ impl ListState {
     /// message or the text of an own answer stays open when its entry left,
     /// so the keys that the owner still types are text and no answers.
     pub fn refresh(&mut self, entries: Vec<ListedEntry>, now: Instant) {
+        let judge_before = self.selected_judge_state();
         self.entries = entries;
+        self.note_draft_judgment();
         self.answered.retain(|id, _| contains(&self.entries, id));
         self.messages.retain(|id, _| contains(&self.entries, id));
         self.questions
@@ -83,6 +93,7 @@ impl ListState {
             .as_deref()
             .is_some_and(|id| contains(&self.entries, id))
         {
+            self.start_quiet_time_at_judge_change(judge_before, now);
             return;
         }
         self.selected = self.entries.first().map(|listed| listed.id.clone());
@@ -196,9 +207,11 @@ impl ListState {
         self.scroll = self.scroll.min(limit);
     }
 
-    pub fn show_drawn_pane(&mut self, drawn: DrawnPane) {
+    pub fn show_drawn_pane(&mut self, drawn: DrawnPane, now: Instant) {
         self.limit_scroll(drawn.scroll_limit);
         self.buttons_drawn = drawn.shows_buttons;
+        self.drawn_at_millis = drawn.at_millis;
+        self.start_quiet_time_at_new_active_button(now);
         if !drawn.shows_buttons {
             self.buttons.focus_list();
         }
@@ -274,7 +287,11 @@ impl ListState {
         if self.notice.as_deref() == Some(NOT_QUIET) {
             self.notice.as_deref()
         } else if self.draft_entry_left() {
-            Some(DRAFT_ENTRY_LEFT)
+            Some(if self.draft_was_declined_by_judge() {
+                DRAFT_JUDGE_DECLINED
+            } else {
+                DRAFT_ENTRY_LEFT
+            })
         } else if self.draft.is_none() && self.question_text_entry_left() {
             Some(QUESTION_ENTRY_LEFT)
         } else {

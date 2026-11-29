@@ -26,6 +26,7 @@ pub fn entry(tool: &str) -> Entry {
         input,
         reason: None,
         list_only: false,
+        judge: None,
     }
 }
 

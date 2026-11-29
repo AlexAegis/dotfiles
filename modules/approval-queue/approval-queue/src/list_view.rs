@@ -13,6 +13,7 @@ use crate::{
     entry_pane::draw_pane,
     entry_row::draw_entry,
     entry_text::{SESSION_START, age, folder_name},
+    judge_deadlines::millis_of,
     list_state::{DrawnPane, ListState},
     queue_folder,
     session_state::{Activity, ListedSession},
@@ -69,7 +70,7 @@ pub fn draw(frame: &mut Frame, state: &ListState, now: SystemTime) -> DrawnPane 
     if session_height > 0 {
         draw_sessions(frame, session_area, state.sessions(), now);
     }
-    let drawn_pane = draw_pane(frame, pane_area, state);
+    let drawn_pane = draw_pane(frame, pane_area, state, millis_of(now));
     let notice = state.notice().map(visible_line);
     let footer = match (state.message(), state.question_text()) {
         (Some(_), _) if state.message_is_of_selected() => {

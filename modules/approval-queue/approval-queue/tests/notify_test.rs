@@ -110,6 +110,7 @@ fn entry() -> Entry {
         input: Map::new(),
         reason: None,
         list_only: false,
+        judge: None,
     }
 }
 

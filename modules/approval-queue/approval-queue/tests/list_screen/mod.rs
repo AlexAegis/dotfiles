@@ -44,6 +44,7 @@ pub fn listed(
             input: input.as_object().unwrap().clone(),
             reason: reason.map(str::to_owned),
             list_only: false,
+            judge: None,
         },
     }
 }
@@ -104,13 +105,13 @@ pub fn lines_of(buffer: &Buffer) -> Vec<String> {
 
 pub fn screen_as_the_list_draws_it(state: &mut ListState) -> Vec<String> {
     let (lines, drawn_pane) = drawn(state, 5);
-    state.show_drawn_pane(drawn_pane);
+    state.show_drawn_pane(drawn_pane, Instant::now());
     lines
 }
 
 pub fn shown_at_size(state: &mut ListState, width: u16, height: u16) -> Vec<String> {
     let (buffer, drawn_pane) = buffer_of(state, width, height, UNIX_EPOCH);
-    state.show_drawn_pane(drawn_pane);
+    state.show_drawn_pane(drawn_pane, Instant::now());
     lines_of(&buffer)
 }
 

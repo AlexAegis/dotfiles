@@ -36,8 +36,9 @@ above the right one.
     for both leaves out the wait.
   - Line 2: the title of the request. For a request without one: the tool with
     the command or the file of the call, else with the whole input, at most
-    144 characters. At the right: how risky the call looks, when the hook said
-    it, see [Risk](#risk).
+    144 characters. At the right: the state of the judge, see
+    [Judge](#judge). For a prompt without a judge: how risky the call looks,
+    when the hook said it, see [Risk](#risk).
   - Line 3: user, tool, name of the folder, start of the session ID.
   - The border counts the entries above and below the shown ones. Its lower
     edge shows `queue stopped` while the socket is gone, see
@@ -56,7 +57,8 @@ above the right one.
     then, for `waits` the first thing that the session waits for and the count
     of the others, user, start of the session ID.
 - Right: the selected prompt in full: user, harness, permission mode, session,
-  folder, the reason of a guard hook that asked, the title and the input of the
+  folder, the reason of a guard hook that asked, the state of the judge with
+  the reason and the summary of its verdict, the title and the input of the
   tool. A `description` of the input that equals the title is not shown again.
   The border counts the lines above and below. With no prompt:
   `No prompt waits`, or, while the queue is stopped, first the command that
@@ -70,6 +72,10 @@ above the right one.
     than 23 columns or 7 lines inside, or 8 lines with a message, shows the
     keys `a`, `d` and `m` in one line in place of the buttons. A question
     dialog shows its keys in one line.
+  - A button is grey while the judge keeps it from an answer, see
+    [Judge](#judge). A grey button takes no press. The line of keys shows the
+    key of a grey button grey too. Before a decline of the judge, the face of
+    `Decline` fills in light red from the left, up to the deadline.
   - The command of a `Bash` call has the colors of a shell script.
   - The content of a `Write` call has the colors of the language that the
     extension of its file names, from the default syntaxes of `syntect`. A
@@ -87,7 +93,8 @@ above the right one.
     that follow have none. The list keeps the lines of the last prompt that it
     drew, so it colors a long script one time and not at each draw.
 - The list reads the files of the queue again 250 ms after its last read
-  ended. While a button shows its press, the list draws every 30 ms.
+  ended. While a button shows its press or `Decline` fills, the list draws
+  every 30 ms.
 
 | Key                | Effect                                          |
 | ------------------ | ----------------------------------------------- |
@@ -118,9 +125,11 @@ above the right one.
 - The list does not capture the mouse, so the terminal keeps its text
   selection. A click on a button does nothing.
 - The list takes `a`, `d`, Enter on a button, `s`, `S`, `u` and `q` only after 1
-  second without a key press, pasted text, a new selection by the list or a new
-  focus of its window. A key that the list does not use counts as a key press
-  too. A key meant for the entry that left then does not answer the next one.
+  second without a key press, pasted text, a new selection by the list, a new
+  state of the judge for the selected prompt, a grey button of that prompt that
+  turned active or a new focus of its window. A key that the list does not use
+  counts as a key press too. A key meant for the entry that left then does not
+  answer the next one.
   Text typed into the list without a pause of 1 second sends no answer, except
   with its first key: an `a` or `d` there answers one prompt. An `s` or `S`
   there mutes the pings. An `m` in such text opens a message with the rest of
@@ -135,6 +144,9 @@ above the right one.
 - A key without a function gets a notice with its name, such as
   `Key Alt+a has no function`.
 - With Caps Lock on, `s` arrives as `S` and mutes for 1 hour.
+- `a`, `d` and Enter on a button act on the buttons as the last draw showed
+  them: a grey button answers nothing, with the notice
+  `Approve is grey and takes no press` or the same for `Decline`.
 - `m` opens the message field above the buttons. Each key is then text of the
   message, also when the prompt leaves the queue in that time. Enter or Esc
   closes the field and keeps the text of at most 500 characters. The next answer
@@ -305,10 +317,12 @@ required. A text with a limit is not empty:
 The hook keeps the connection open. After its request, it can send lines of the
 form `{"title":"<text>"}`: each gives the waiting prompt that title in place of
 the one before, such as a summary that took time to write. The rules of the
-request title apply. These change nothing: a line of another form, a title that
-the queue cannot store. A line of more than 2048 bytes, its newline included,
-ends the wait without a reply. A service before this version ends the wait at
-each later byte.
+request title apply. These change nothing: a line of another form that is not
+a judge line, a title that the queue cannot store. A line of more than 2048
+bytes, its newline included, ends the wait without a reply. A service before
+this version ends the wait at each later byte.
+
+A hook can also send the lines of the judge, see [Judge](#judge).
 
 The hook ends its wait after 1 day. The reply is one JSON line:
 
@@ -334,7 +348,10 @@ The service sends no reply when the hook closes first or when nobody answers in
 after the hook ends. While such a prompt waits in the queue, only the list can
 answer it. The service keeps it only while a list is open. After 3 seconds
 without an open list, the service replies `{"error":"No list is open"}`, so the
-hook ends and the terminal shows the prompt.
+hook ends and the terminal shows the prompt. For a permission prompt, the 3
+seconds start only when the judge state is final and no deadline of the judge
+runs, see [Judge](#judge): a prompt without a judge gets the reply after 5
+seconds.
 
 `user` has the form of an account name: lowercase letters, digits, `_` and `-`.
 The service compares it with the sender of the connection. It refuses the name
@@ -342,6 +359,73 @@ of the owner from another user. It also refuses another name from the owner. So
 a request of another user does not show as a request of the owner. The service
 cannot tell two other users apart: for them, the list shows the name that the
 request states.
+
+### Judge
+
+The service takes the verdicts of a judge for each permission prompt. The
+judge runs in the hook. The service gives it a slot, keeps its state and
+applies its deadlines.
+[design.md](design.md) has the state table and the reasons.
+
+Lines of the hook after the request, each at most 2048 bytes with the newline:
+
+| Line                                                              | Effect                                                     |
+| ----------------------------------------------------------------- | ---------------------------------------------------------- |
+| `{"judge":"started"}`                                             | within 2 seconds of the request: a review starts           |
+| `{"judge":"message"}`                                             | one message of the judged conversation: no state change    |
+| `{"judge":"verdict","verdict":"<word>","reason":"","summary":""}` | the verdict: `capped`, `suspicious` or `dangerous`         |
+| `{"judge":"failed"}`                                              | no verdict: the prompt is `not judged`                     |
+| `{"title_call":"pending"}`, `{"title_call":"failed"}`             | the state of the call that writes the title: no effect yet |
+
+- `reason`: at most 200 characters. `summary`: at most 400 characters.
+  Neither has a character of the Unicode categories Cc and Cf.
+- A judge line of another form, such as the verdict `safe`, ends the review as
+  `not judged`, as does a line that is not UTF-8 during the review. A judge
+  line before `started`, after 2 seconds or after a final state changes
+  nothing.
+
+Lines of the service, only to a hook that sent `started` in time, before the
+reply:
+
+| Line                      | When                                                       |
+| ------------------------- | ---------------------------------------------------------- |
+| `{"judge":"accepted"}`    | at once after `started`                                    |
+| `{"judge":"go"}`          | a judge slot is free. The queue has 2 slots for all users. |
+| `{"judge":"skip"}`        | no slot within 30 seconds: the prompt is `not judged`      |
+| `{"title_call":"wanted"}` | once, after `capped`, `suspicious` or `not judged`         |
+| `{"judge":"auto_answer"}` | right before a reply that is a decline of the judge        |
+
+States, as the list shows them:
+
+| State                   | Until                                       | Approve             | Decline                               |
+| ----------------------- | ------------------------------------------- | ------------------- | ------------------------------------- |
+| `waiting`               | `started`, at most 2 seconds                | grey                | grey                                  |
+| `waiting for a judge`   | a slot                                      | grey                | grey; active for a `list_only` prompt |
+| `in review`             | the verdict, at most 125 seconds after `go` | grey                | grey; active for a `list_only` prompt |
+| `safe`                  | the answer                                  | active              | active                                |
+| `suspicious`            | the answer                                  | active              | active; fills in auto modes           |
+| `dangerous`             | the answer                                  | grey for 10 seconds | active; fills for 12.5 seconds        |
+| `not judged`            | the answer                                  | active              | active                                |
+| `declined by the judge` | the prompt leaves the list                  | grey                | grey                                  |
+
+- `safe`: the mark of the verdict `capped`. The service refuses a verdict
+  `safe`: the hook sends each `safe` verdict as `capped`, so the owner answers
+  each prompt.
+- Auto modes: `auto` and `bypassPermissions`.
+- A prompt without a judge, such as one of a hook before the judge, has the
+  state `none` after the 2 seconds, with active buttons.
+
+Deadlines of the judge, from the time of the verdict, also while no list is
+open:
+
+- `dangerous`: the service declines the prompt after 12.5 seconds.
+- `suspicious` in the auto modes: the service declines it after 65 seconds.
+- The decline is an answer file with the message
+  `The judge declined: <reason>`, or `The judge declined` for an empty reason.
+  The first answer applies: an answer of the owner before the deadline wins.
+  The list shows `declined by the judge` for a prompt that the judge declined.
+  An open message field on that prompt keeps its text.
+- The service approves nothing by itself.
 
 ### Risk
 
@@ -428,6 +512,13 @@ its process takes the lock right after it creates the file.
   service process removes it with the entry.
 - `risks/<id>`: the risk of that entry, when its hook sent one. The service
   process removes it with the entry.
+- `judgments/<id>`: the state of the judge for that entry, with its time in
+  milliseconds since 1970, after the first state. The first state, `waiting`,
+  is the field `judge` of the entry file. The service process removes the file
+  with the entry, except after a decline of the judge: then the file stays for
+  10 seconds, so that a list sees the decline.
+- `judge-slots/0`, `judge-slots/1`: the slots of the judge. A service process
+  keeps a lock on one while its judge runs. The files stay.
 - `answers/<id>.json`: the answer for that entry, in the form of the reply
   line: `{"behavior":"allow"}`, with `answers` for a prompt with questions, or
   `{"behavior":"deny"}`, each with a `message` when the owner typed one. The
@@ -454,6 +545,10 @@ installs them to `$XDG_DATA_HOME/approval-queue`. Its root step creates
 `/run/approval-queue` through `/etc/tmpfiles.d/approval-queue.conf`. The module
 applies only to writable dotfiles on a systemd machine where the `agent` group
 exists.
+
+After an update, close and open the list again. An open list keeps its program
+until it quits. A list of an earlier version shows active buttons during a
+review.
 
 A session needs the hook of its harness to send its prompts. For Claude Code,
 that is `approval-queue.ts` of the `ai-prompts` module.
@@ -543,8 +638,9 @@ The second command waits. Its request shows in `approval-queue`. An answer there
 prints the reply and ends the command. `cargo test` in `approval-queue` tests
 the request form, the files of the queue, whole connections, the keys of the
 list and what the list draws. The tests give the list its terminal events
-directly. No test runs a real terminal, so none covers its bracketed paste and
-focus reporting modes.
+directly. One test runs the list in a pseudo terminal through `setsid --ctty`,
+with a service process for each connection of a stand-in hook. No test covers
+the bracketed paste and focus reporting modes of a real terminal.
 The tests of `approval-queue-notify` run it with stand-ins for `busctl` and
 `systemd-run`. The tests of the tray run it on a session bus of their own
 (`dbus-daemon`) and click its menu through D-Bus (`busctl`). They fail where a

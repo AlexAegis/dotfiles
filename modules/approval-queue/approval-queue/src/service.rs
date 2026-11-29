@@ -9,13 +9,18 @@ use anyhow::{Context, Result, bail, ensure};
 use serde_json::json;
 
 use crate::{
+    clock_reading::ClockReading,
     entry::Entry,
+    judge_lines::{HookLine, ServiceLine},
+    judge_review::{JudgeReview, LinkedAnswer},
+    judge_state::{JudgeState, Judgment},
     log_text,
     outcome::Outcome,
     process_tree::{is_at_or_above, process_folder},
     queue_folder::QueueFolder,
     request::{MAX_REQUEST_BYTES, Request, TitleUpdate},
     session_state::{SessionReport, SessionState},
+    tray_view::EntryKind,
 };
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
@@ -27,7 +32,7 @@ const MAX_UPDATE_BYTES: usize = 2048;
 #[derive(Debug, Clone, PartialEq)]
 pub enum Served {
     /// A prompt, with how its wait ended.
-    Prompt(Entry, Outcome),
+    Prompt(Box<Entry>, Outcome),
     /// A report on the state of a session, with its ID and the state that
     /// the queue now has for it. `None` for a session that ended.
     Session(String, Option<SessionState>),
@@ -41,9 +46,6 @@ pub struct Sender {
     pub pid: u32,
 }
 
-/// Serves the connection of one hook. A request line in, then lines that
-/// give the waiting prompt a new title, and at most one reply line out. Or
-/// one report line on the state of a session in, and no reply.
 #[derive(Debug)]
 pub struct Service<'a> {
     pub queue: &'a QueueFolder,
@@ -56,19 +58,21 @@ pub struct Service<'a> {
     pub poll_interval: Duration,
     /// The service ends without a reply after this time.
     pub longest_wait: Duration,
-    /// A prompt that only the list can answer goes back to its terminal after
-    /// this time without an open list.
     pub no_list_grace: Duration,
 }
 
 impl Service<'_> {
-    /// Puts the request into the queue and waits. Replies the owner's answer
-    /// as one JSON line. A refused request gets `{"error": <reason>}` with the
-    /// outer reason only, and so does a prompt that only the list can answer
-    /// while no list is open. Returns the entry and how its wait ended, for
-    /// the log. A report line on the state of a session changes that state
-    /// and gets a reply only when it is refused.
     pub fn serve(&self, stream: &mut UnixStream, sender: Sender) -> Result<Served> {
+        let origin = Instant::now();
+        self.serve_at(stream, sender, &|| ClockReading::since(origin))
+    }
+
+    pub fn serve_at(
+        &self,
+        stream: &mut UnixStream,
+        sender: Sender,
+        clock: &dyn Fn() -> ClockReading,
+    ) -> Result<Served> {
         let sender_is_own_user = sender.uid == self.own_uid;
         let read = read_line(stream);
         let (line, mut later_bytes) = replied(stream, read)?;
@@ -76,25 +80,45 @@ impl Service<'_> {
             let reported = self.take_report(&line, sender);
             return replied(stream, reported);
         }
+        let added = clock();
         let accepted = self
-            .accept(&line, sender_is_own_user)
-            .and_then(|entry| Ok((self.queue.add(&entry)?, entry)));
-        let (waiting, entry) = replied(stream, accepted)?;
+            .accept(&line, sender_is_own_user, added.wall_millis)
+            .and_then(|entry| Ok((self.queue.add(&entry)?, Box::new(entry))));
+        let (mut waiting, entry) = replied(stream, accepted)?;
+        let mut review = JudgeReview::of(self.queue, waiting.id(), &entry, added.steady_millis);
         let deadline = Instant::now() + self.longest_wait;
         let mut list_seen = Instant::now();
-        self.take_titles(waiting.id(), &mut later_bytes)?;
+        self.take_later_lines(stream, &mut review, waiting.id(), &mut later_bytes, clock())?;
         stream.set_read_timeout(Some(self.poll_interval))?;
         loop {
             if let Some(answer) = self.queue.answer_for(waiting.id())? {
                 reply(stream, &serde_json::to_value(&answer)?);
                 return Ok(Served::Prompt(entry, Outcome::Answered(answer)));
             }
+            let reading = clock();
+            send(stream, review.tick(reading));
+            match review.decline_at_deadline(reading) {
+                Ok(Some(LinkedAnswer::OfJudge(answer))) => {
+                    if review.is_judgment_stored_after_retry() {
+                        waiting.keep_judgment();
+                    }
+                    send(stream, [ServiceLine::AutoAnswer]);
+                    reply(stream, &serde_json::to_value(&answer)?);
+                    return Ok(Served::Prompt(entry, Outcome::DeclinedByJudge(answer)));
+                }
+                Ok(Some(LinkedAnswer::OfOwner(answer))) => {
+                    reply(stream, &serde_json::to_value(&answer)?);
+                    return Ok(Served::Prompt(entry, Outcome::Answered(answer)));
+                }
+                Ok(None) => {}
+                Err(error) => eprintln!("{}", log_text::failed(&error)),
+            }
             let now = Instant::now();
             if now >= deadline {
                 return Ok(Served::Prompt(entry, Outcome::Expired));
             }
             if entry.list_only {
-                if self.queue.has_open_list()? {
+                if self.queue.has_open_list()? || review.holds_back_no_list_grace() {
                     list_seen = now;
                 } else if now.duration_since(list_seen) >= self.no_list_grace {
                     reply(stream, &json!({ "error": "No list is open" }));
@@ -106,7 +130,13 @@ impl Service<'_> {
                 Ok(0) => return Ok(Served::Prompt(entry, Outcome::ClientLeft)),
                 Ok(count) => {
                     later_bytes.extend_from_slice(&chunk[..count]);
-                    self.take_titles(waiting.id(), &mut later_bytes)?;
+                    self.take_later_lines(
+                        stream,
+                        &mut review,
+                        waiting.id(),
+                        &mut later_bytes,
+                        clock(),
+                    )?;
                 }
                 Err(error)
                     if matches!(
@@ -121,33 +151,43 @@ impl Service<'_> {
         }
     }
 
-    /// Takes each whole line out of the bytes that the hook sent after its
-    /// request, and stores the title and the risk of each line that gives
-    /// them. A line of another form and a title that the queue cannot store
-    /// change nothing:
-    /// the prompt keeps its place and its title. Fails for a line above
-    /// `MAX_UPDATE_BYTES`.
-    fn take_titles(&self, id: &str, later_bytes: &mut Vec<u8>) -> Result<()> {
+    fn take_later_lines(
+        &self,
+        stream: &mut UnixStream,
+        review: &mut JudgeReview,
+        id: &str,
+        later_bytes: &mut Vec<u8>,
+        reading: ClockReading,
+    ) -> Result<()> {
         while let Some(end) = later_bytes.iter().position(|byte| *byte == b'\n') {
             let line: Vec<u8> = later_bytes.drain(..=end).collect();
             ensure!(line.len() <= MAX_UPDATE_BYTES, line_too_long());
-            let update = std::str::from_utf8(&line[..end])
-                .context("Update not UTF-8")
-                .and_then(TitleUpdate::parse);
-            let Ok(update) = update else {
+            let Ok(text) = std::str::from_utf8(&line[..end]) else {
+                send(stream, review.take_line(None, reading));
                 continue;
             };
-            let stored = self.queue.set_title(id, &update.title).and_then(|()| {
-                update
-                    .risk
-                    .map_or(Ok(()), |risk| self.queue.set_risk(id, risk))
-            });
-            if let Err(error) = stored {
-                eprintln!("{}", log_text::failed(&error));
+            match HookLine::of(text) {
+                HookLine::Judge(parsed) => send(stream, review.take_line(parsed, reading)),
+                HookLine::TitleCall => {}
+                HookLine::Other => self.take_title(id, text),
             }
         }
         ensure!(later_bytes.len() < MAX_UPDATE_BYTES, line_too_long());
         Ok(())
+    }
+
+    fn take_title(&self, id: &str, text: &str) {
+        let Ok(update) = TitleUpdate::parse(text) else {
+            return;
+        };
+        let stored = self.queue.set_title(id, &update.title).and_then(|()| {
+            update
+                .risk
+                .map_or(Ok(()), |risk| self.queue.set_risk(id, risk))
+        });
+        if let Err(error) = stored {
+            eprintln!("{}", log_text::failed(&error));
+        }
     }
 
     /// Applies the report line of a session. The process that the report
@@ -173,11 +213,17 @@ impl Service<'_> {
         Ok(Served::Session(report.session, state))
     }
 
-    /// The entry of the request line.
-    fn accept(&self, line: &str, sender_is_own_user: bool) -> Result<Entry> {
+    fn accept(&self, line: &str, sender_is_own_user: bool, now_millis: u64) -> Result<Entry> {
         let request = Request::parse(line)?;
         self.check_user(&request.user, sender_is_own_user)?;
-        Ok(Entry::of(request, now()?, sender_is_own_user))
+        let mut entry = Entry::of(request, now()?, sender_is_own_user);
+        if EntryKind::of_tool(&entry.tool) == EntryKind::Permission {
+            entry.judge = Some(Judgment {
+                state: JudgeState::Waiting,
+                at: now_millis,
+            });
+        }
+        Ok(entry)
     }
 
     /// Refuses a line that names the owner of the queue from another
@@ -215,6 +261,12 @@ fn line_too_long() -> String {
 /// The hook can close first, so a failed write only loses the reply.
 fn reply(stream: &mut UnixStream, value: &serde_json::Value) {
     let _ = stream.write_all(format!("{value}\n").as_bytes());
+}
+
+fn send(stream: &mut UnixStream, lines: impl IntoIterator<Item = ServiceLine>) {
+    for line in lines {
+        reply(stream, &line.json());
+    }
 }
 
 /// Reads the first line, without its newline, and the bytes after it that

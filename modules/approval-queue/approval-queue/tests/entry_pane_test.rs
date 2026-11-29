@@ -299,7 +299,7 @@ fn should_show_the_picked_options_and_the_answers_so_far_of_a_question() {
     ] {
         assert_shows(&lines, part);
     }
-    state.show_drawn_pane(drawn_pane);
+    state.show_drawn_pane(drawn_pane, later);
     state.press(Key::PageDown, later);
     let lines = drawn_at_width(&state, 5, 80).0;
     assert_shows(&lines, "│Answers so far, Esc goes back:");

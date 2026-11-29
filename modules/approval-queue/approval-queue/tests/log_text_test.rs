@@ -16,6 +16,7 @@ fn entry(session: &str) -> Entry {
         input: Map::new(),
         reason: None,
         list_only: false,
+        judge: None,
     }
 }
 

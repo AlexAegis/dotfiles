@@ -1,20 +1,24 @@
 use std::{
+    error::Error,
     ffi::OsStr,
-    fs::{self, DirBuilder, File},
+    fmt::{self, Display, Formatter},
+    fs::{self, File},
     io::{self, BufReader, ErrorKind},
-    os::unix::fs::DirBuilderExt,
     path::{Path, PathBuf},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, ensure};
 
 pub use crate::session_store::MAX_SESSIONS_OF_USER;
 use crate::{
     answer::Answer,
     entry::Entry,
     entry_id::{file_name_of, id_in_file_name, is_id, new_id},
-    folder_files::{self, files_of},
+    folder_files::{self, create_private_folders, files_of},
+    judge_slots::JudgeSlot,
+    judge_state::Judgment,
+    judge_store::{JudgeStore, KEPT_JUDGMENT_TIME},
     listed_entry::ListedEntry,
     locked_files::{locked, store_by_link, store_by_rename},
     open_list::OpenList,
@@ -37,8 +41,20 @@ pub struct QueueFolder {
     risks: SideFiles,
     lists: PathBuf,
     session_store: SessionStore,
+    judge_store: JudgeStore,
     mute: PathBuf,
 }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AnswerExists;
+
+impl Display for AnswerExists {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> fmt::Result {
+        formatter.write_str("Prompt has its answer")
+    }
+}
+
+impl Error for AnswerExists {}
 
 impl QueueFolder {
     /// The queue of a user, in the runtime folder of that user.
@@ -52,27 +68,22 @@ impl QueueFolder {
             risks: SideFiles::in_folder(root.join("risks")),
             lists: root.join("lists"),
             session_store: SessionStore::in_folder(root.join("sessions")),
+            judge_store: JudgeStore::in_queue_folder(&root),
             mute: root.join("pings-muted-until"),
         }
     }
 
     /// Creates the folders, for their owner only.
     pub fn create(&self) -> Result<()> {
-        for folder in [
-            self.entries.as_path(),
+        create_private_folders(&[
+            &self.entries,
             &self.answers,
             self.titles.folder(),
             self.risks.folder(),
             &self.lists,
             self.session_store.folder(),
-        ] {
-            DirBuilder::new()
-                .recursive(true)
-                .mode(0o700)
-                .create(folder)
-                .with_context(|| format!("Folder {} not created", folder.display()))?;
-        }
-        Ok(())
+        ])?;
+        self.judge_store.create()
     }
 
     /// Stores the entry of the calling service process. The entry leaves the
@@ -85,6 +96,7 @@ impl QueueFolder {
         Ok(WaitingEntry {
             _answer_file: SideFile::at(self.answer_path(&id)),
             _side_files: vec![self.titles.of_entry(&id), self.risks.of_entry(&id)],
+            judgment_file: self.judge_store.judgment_file(&id),
             id,
             path,
             _lock: lock,
@@ -126,6 +138,9 @@ impl QueueFolder {
                     entry.title = Some(title);
                 }
                 entry.risk = self.risk_of(id);
+                if let Some(judgment) = self.judge_store.judgment_of(id) {
+                    entry.judge = Some(judgment);
+                }
                 listed.push(ListedEntry {
                     id: id.to_owned(),
                     entry,
@@ -212,6 +227,24 @@ impl QueueFolder {
             .with_context(|| format!("Risk {} not stored", self.risks.path_of(id).display()))
     }
 
+    pub fn set_judgment(&self, id: &str, judgment: &Judgment) -> Result<()> {
+        ensure!(is_id(id), "Entry ID {id:?} has another form");
+        self.judge_store.store(id, judgment)
+    }
+
+    #[must_use]
+    pub fn judgment_of(&self, id: &str) -> Option<Judgment> {
+        if !is_id(id) {
+            return None;
+        }
+        self.judge_store.judgment_of(id)
+    }
+
+    #[must_use]
+    pub fn take_judge_slot(&self) -> Option<JudgeSlot> {
+        self.judge_store.take_slot()
+    }
+
     /// The risk of the entry, when its service process stored one.
     fn risk_of(&self, id: &str) -> Option<Risk> {
         Risk::of_name(&self.risks.read(id)?)
@@ -265,7 +298,7 @@ impl QueueFolder {
                     .downcast_ref::<io::Error>()
                     .is_some_and(|error| error.kind() == ErrorKind::AlreadyExists) =>
             {
-                bail!("Prompt has its answer")
+                Err(AnswerExists.into())
             }
             stored => stored.with_context(|| format!("Answer {} not stored", path.display())),
         }
@@ -287,12 +320,14 @@ impl QueueFolder {
         Ok(Some(answer))
     }
 
-    /// Removes each answer, later title and risk whose entry left the queue
-    /// without the end of its service process removing them, and each old
-    /// temporary file.
     pub fn remove_leftovers(&self) -> Result<()> {
         folder_files::remove_leftovers(
-            &[&self.answers, self.titles.folder(), self.risks.folder()],
+            &[
+                (&self.answers, Duration::ZERO),
+                (self.titles.folder(), Duration::ZERO),
+                (self.risks.folder(), Duration::ZERO),
+                (self.judge_store.judgments_folder(), KEPT_JUDGMENT_TIME),
+            ],
             &self.entries,
         )
     }

@@ -10,6 +10,8 @@ use crate::{
     display_text::{visible_line, visible_lines},
     entry::Entry,
     highlight::{self, Language},
+    judge_lines::Verdict,
+    judge_state::{JudgeState, Judgment},
     list_state::ListState,
     question_draft::QuestionDraft,
     request::{MAX_TITLE_CHARACTERS, Risk},
@@ -43,6 +45,64 @@ pub(crate) fn risk_span<'a>(risk: Risk) -> Span<'a> {
             .bg(background)
             .remove_modifier(Modifier::BOLD),
     )
+}
+
+pub(crate) fn mark_span<'a>(entry: &Entry) -> Option<Span<'a>> {
+    judge_span(Judgment::state_of(entry.judge.as_ref())).or_else(|| entry.risk.map(risk_span))
+}
+
+fn judge_span<'a>(state: &JudgeState) -> Option<Span<'a>> {
+    let (foreground, background) = match state {
+        JudgeState::NoJudge => return None,
+        JudgeState::Waiting | JudgeState::NotJudged => (Color::Black, Color::Gray),
+        JudgeState::InReview { .. } => (Color::White, Color::Blue),
+        JudgeState::Judged(given) => match given.verdict {
+            Verdict::Capped => (Color::Black, Color::Green),
+            Verdict::Suspicious => (Color::Black, Color::Yellow),
+            Verdict::Dangerous => (Color::White, Color::Red),
+        },
+        JudgeState::DeclinedByJudge(_) => (Color::White, Color::Red),
+    };
+    Some(Span::styled(
+        format!(" {} ", judge_label(state)?),
+        Style::new()
+            .fg(foreground)
+            .bg(background)
+            .remove_modifier(Modifier::BOLD),
+    ))
+}
+
+fn judge_label(state: &JudgeState) -> Option<&'static str> {
+    Some(match state {
+        JudgeState::NoJudge => return None,
+        JudgeState::Waiting => "waiting",
+        JudgeState::InReview { judging: false, .. } => "waiting for a judge",
+        JudgeState::InReview { judging: true, .. } => "in review",
+        JudgeState::Judged(given) => match given.verdict {
+            Verdict::Capped => "safe",
+            Verdict::Suspicious => "suspicious",
+            Verdict::Dangerous => "dangerous",
+        },
+        JudgeState::NotJudged => "not judged",
+        JudgeState::DeclinedByJudge(_) => "declined by the judge",
+    })
+}
+
+fn push_judgment(lines: &mut Vec<String>, state: &JudgeState) {
+    let Some(label) = judge_label(state) else {
+        return;
+    };
+    lines.push(format!("judge: {label}"));
+    if let JudgeState::Judged(given) | JudgeState::DeclinedByJudge(given) = state {
+        for (name, text) in [
+            ("judge reason", &given.reason),
+            ("judge summary", &given.summary),
+        ] {
+            if !text.is_empty() {
+                push_field(lines, name, text);
+            }
+        }
+    }
 }
 
 pub(crate) fn kind_span<'a>(entry: &Entry) -> Span<'a> {
@@ -124,6 +184,7 @@ pub(crate) fn head(entry: &Entry) -> Vec<Line<'static>> {
     if let Some(reason) = &entry.reason {
         push_field(&mut lines, "reason", reason);
     }
+    push_judgment(&mut lines, Judgment::state_of(entry.judge.as_ref()));
     let mut lines: Vec<Line<'static>> = lines.into_iter().map(Line::from).collect();
     lines.push(Line::default());
     let title = title(entry);

@@ -1,9 +1,18 @@
 mod list_screen;
 
-use std::time::Duration;
+use std::time::{Duration, UNIX_EPOCH};
 
-use approval_queue::{answer::Answer, buttons::AnswerButton, key::Key};
-use list_screen::{push, shown_at_size, shown_state_with, state_with};
+use approval_queue::{
+    answer::Answer,
+    buttons::AnswerButton,
+    judge_state::{JudgeState, Judgment},
+    key::Key,
+};
+use list_screen::{buffer_of, push, shown_at_size, shown_state_with, state_with};
+use ratatui::{
+    buffer::Buffer,
+    style::{Color, Modifier},
+};
 
 #[test]
 fn should_answer_nothing_with_enter_after_the_buttons_left_the_pane() {
@@ -90,4 +99,66 @@ fn should_move_the_focus_back_to_the_list_when_a_kept_message_takes_the_room_of_
         None
     );
     assert_eq!(state.answer_of("1-1"), None);
+}
+
+fn cell_of_legend_key(buffer: &Buffer, legend: &str, key: &str) -> (Color, Color, Modifier) {
+    for y in 0..buffer.area.height {
+        let line: String = (0..buffer.area.width)
+            .map(|x| buffer[(x, y)].symbol())
+            .collect();
+        if let Some(start) = line.find(legend) {
+            let byte = start + legend.find(&format!(" {key} ")).unwrap() + 1;
+            let x = u16::try_from(line[..byte].chars().count()).unwrap();
+            let cell = &buffer[(x, y)];
+            return (cell.fg, cell.bg, cell.modifier);
+        }
+    }
+    panic!("{legend:?} is not on the screen");
+}
+
+#[test]
+fn should_show_the_keys_of_grey_buttons_grey_in_the_line_of_keys_and_name_them_at_a_press() {
+    let mut listed = push();
+    listed.entry.judge = Some(Judgment {
+        state: JudgeState::InReview {
+            judging: true,
+            messages: 0,
+        },
+        at: 0,
+    });
+    let (mut state, later) = state_with(vec![listed]);
+    shown_at_size(&mut state, 80, 16);
+    let (buffer, drawn) = buffer_of(&state, 80, 16, UNIX_EPOCH);
+    assert!(!drawn.shows_buttons);
+    let legend = " a  Approve    d  Decline    m  Message";
+    for key in ["a", "d"] {
+        let (foreground, background, modifier) = cell_of_legend_key(&buffer, legend, key);
+        assert_eq!(
+            (foreground, background),
+            (Color::DarkGray, Color::Gray),
+            "{key}"
+        );
+        assert!(!modifier.contains(Modifier::REVERSED), "{key}");
+    }
+    let (_, _, modifier) = cell_of_legend_key(&buffer, legend, "m");
+    assert!(modifier.contains(Modifier::REVERSED));
+    assert_eq!(state.press(Key::Character('a'), later), None);
+    assert_eq!(state.notice(), Some("Approve is grey and takes no press"));
+    assert_eq!(
+        state.press(Key::Character('d'), later + Duration::from_secs(2)),
+        None
+    );
+    assert_eq!(state.notice(), Some("Decline is grey and takes no press"));
+    assert_eq!(state.answer_of("1-1"), None);
+}
+
+#[test]
+fn should_show_the_keys_of_active_buttons_reversed_in_the_line_of_keys() {
+    let (state, _) = state_with(vec![push()]);
+    let (buffer, _) = buffer_of(&state, 80, 16, UNIX_EPOCH);
+    for key in ["a", "d", "m"] {
+        let (_, _, modifier) =
+            cell_of_legend_key(&buffer, " a  Approve    d  Decline    m  Message", key);
+        assert!(modifier.contains(Modifier::REVERSED), "{key}");
+    }
 }

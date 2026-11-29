@@ -8,6 +8,8 @@ use std::{
 
 use approval_queue::{
     buttons::AnswerButton,
+    judge_lines::{GivenVerdict, Verdict},
+    judge_state::{JudgeState, Judgment},
     key::Key,
     list_clock::{ANIMATION_FRAME, ListClock},
     list_pass::list_pass,
@@ -137,4 +139,35 @@ fn should_draw_the_pressed_look_and_wait_one_frame_while_it_runs() {
     list.moving_clock.now.set(list.moving_clock.after(1400));
     assert_eq!(list.pass(&queue), Duration::from_millis(150));
     assert_shows(&list.lines(), "│ Approve │");
+}
+
+#[test]
+fn should_read_the_judgment_of_a_draft_whose_entry_left_and_show_that_the_judge_declined() {
+    let (_runtime_folder, queue) = queue();
+    let mut waiting = queue.add(&entry("Bash")).unwrap();
+    let mut list = ListLoop::new();
+    list.pass(&queue);
+    let now = list.moving_clock.now.get();
+    for key in ['m', 'w', 'a', 'i', 't'] {
+        list.state.press(Key::Character(key), now);
+    }
+    let declined = Judgment {
+        state: JudgeState::DeclinedByJudge(GivenVerdict {
+            verdict: Verdict::Dangerous,
+            reason: "Not its folder".to_owned(),
+            summary: String::new(),
+        }),
+        at: 1_795_000_012_500,
+    };
+    queue.set_judgment(waiting.id(), &declined).unwrap();
+    waiting.keep_judgment();
+    drop(waiting);
+    list.moving_clock.now.set(list.moving_clock.after(1000));
+    list.pass(&queue);
+    assert_eq!(list.state.entries().len(), 0);
+    assert_eq!(list.state.message(), Some("wait"));
+    assert_shows(
+        &list.lines(),
+        "The judge declined the prompt. Esc closes the message.",
+    );
 }

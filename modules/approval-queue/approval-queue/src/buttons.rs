@@ -11,6 +11,8 @@ use ratatui::{
     widgets::{Block, BorderType},
 };
 
+use crate::button_looks::{ButtonLook, ButtonLooks};
+
 pub const PRESSED_LOOK: Duration = Duration::from_millis(150);
 pub(crate) const BUTTON_AREA_HEIGHT: u16 = 3;
 pub(crate) const BUTTON_AREA_WIDTH: u16 = 2 * BUTTON_WIDTH + BUTTON_GAP;
@@ -18,6 +20,9 @@ const BUTTON_WIDTH: u16 = 11;
 const BUTTON_GAP: u16 = 1;
 const LIGHT_EDGE: Color = Color::White;
 const DARK_EDGE: Color = Color::Black;
+pub(crate) const GREY_TEXT: Color = Color::DarkGray;
+pub(crate) const GREY_FACE: Color = Color::Gray;
+const DECLINE_FILL: Color = Color::LightRed;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AnswerButton {
@@ -26,6 +31,14 @@ pub enum AnswerButton {
 }
 
 impl AnswerButton {
+    #[must_use]
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Approve => "Approve",
+            Self::Decline => "Decline",
+        }
+    }
+
     fn label(self) -> (&'static str, &'static str) {
         match self {
             Self::Approve => ("A", "pprove"),
@@ -33,10 +46,11 @@ impl AnswerButton {
         }
     }
 
-    fn colors(self) -> (Style, Style) {
-        let (foreground, background, pressed) = match self {
-            Self::Approve => (Color::Black, Color::Green, Color::LightGreen),
-            Self::Decline => (Color::White, Color::Red, Color::LightRed),
+    fn colors(self, look: ButtonLook) -> (Style, Style) {
+        let (foreground, background, pressed) = match (self, look) {
+            (_, ButtonLook::Grey) => (GREY_TEXT, GREY_FACE, GREY_FACE),
+            (Self::Approve, _) => (Color::Black, Color::Green, Color::LightGreen),
+            (Self::Decline, _) => (Color::White, Color::Red, Color::LightRed),
         };
         let base = Style::new().fg(foreground).bg(background);
         (base, base.bg(pressed))
@@ -127,7 +141,7 @@ impl AnswerButtons {
             .find(|button| self.state(*button).armed)
     }
 
-    pub(crate) fn draw(&self, frame: &mut Frame, area: Rect) {
+    pub(crate) fn draw(&self, frame: &mut Frame, area: Rect, looks: ButtonLooks) {
         let [approve_area, decline_area] =
             Layout::horizontal([Constraint::Length(BUTTON_WIDTH); 2])
                 .spacing(BUTTON_GAP)
@@ -137,7 +151,13 @@ impl AnswerButtons {
             (AnswerButton::Approve, approve_area),
             (AnswerButton::Decline, decline_area),
         ] {
-            draw_button(frame, button_area, button, self.state(button));
+            draw_button(
+                frame,
+                button_area,
+                button,
+                self.state(button),
+                looks.of_button(button),
+            );
         }
     }
 
@@ -163,8 +183,14 @@ impl AnswerButtons {
     }
 }
 
-fn draw_button(frame: &mut Frame, area: Rect, button: AnswerButton, state: &ButtonState) {
-    let (base, pressed) = button.colors();
+fn draw_button(
+    frame: &mut Frame,
+    area: Rect,
+    button: AnswerButton,
+    state: &ButtonState,
+    look: ButtonLook,
+) {
+    let (base, pressed) = button.colors(look);
     let border = if state.focus.get() {
         BorderType::Thick
     } else {
@@ -185,8 +211,19 @@ fn draw_button(frame: &mut Frame, area: Rect, button: AnswerButton, state: &Butt
         .block(Block::bordered().border_type(border));
     frame.render_stateful_widget(widget, area, &mut state.clone());
     let buffer = frame.buffer_mut();
+    let face = area.inner(Margin::new(1, 1));
     if state.armed {
-        buffer.set_style(area.inner(Margin::new(1, 1)), pressed);
+        buffer.set_style(face, pressed);
+    }
+    if let ButtonLook::Filling(per_mille) = look {
+        let filled = u32::from(face.width) * u32::from(per_mille) / 1000;
+        buffer.set_style(
+            Rect {
+                width: u16::try_from(filled).unwrap_or(face.width),
+                ..face
+            },
+            Style::new().bg(DECLINE_FILL),
+        );
     }
     shade_border(buffer, area, state.armed);
 }

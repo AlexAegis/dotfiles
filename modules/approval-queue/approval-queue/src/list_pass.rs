@@ -29,11 +29,14 @@ where
         state.show_mute(queue.pings_muted_until());
         state.show_sessions(queue.sessions()?);
         state.show_queue_stopped(queue_units::is_stopped());
+        if let Some(id) = state.draft_entry_that_left().map(str::to_owned) {
+            state.show_judgment_of_left_draft(queue.judgment_of(&id));
+        }
         clock.note_read(now());
     }
     state.update_pressed_look(start);
     let mut drawn_pane = DrawnPane::default();
     terminal.draw(|frame| drawn_pane = list_view::draw(frame, state, SystemTime::now()))?;
-    state.show_drawn_pane(drawn_pane);
-    Ok(clock.wait(now(), state.pressed_button().is_some()))
+    state.show_drawn_pane(drawn_pane, start);
+    Ok(clock.wait(now(), state.animates()))
 }

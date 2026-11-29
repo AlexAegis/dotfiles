@@ -3,11 +3,12 @@ use serde_json::{Map, Value};
 
 use crate::{
     display_text::user_text,
+    judge_state::Judgment,
     request::{Request, Risk},
 };
 
 /// One waiting prompt, as the service stores it for the list.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Entry {
     /// Seconds since the Unix epoch at which the service got the request.
     pub received: u64,
@@ -30,6 +31,8 @@ pub struct Entry {
     pub input: Map<String, Value>,
     pub reason: Option<String>,
     pub list_only: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub judge: Option<Judgment>,
 }
 
 impl Entry {
@@ -49,6 +52,7 @@ impl Entry {
             input: request.input,
             reason: request.reason,
             list_only: request.list_only,
+            judge: None,
         }
     }
 

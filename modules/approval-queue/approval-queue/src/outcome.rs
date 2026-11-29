@@ -14,6 +14,7 @@ pub enum Outcome {
     /// No list was open for a prompt that only the list can answer, so the
     /// prompt went back to the terminal of its session.
     NoList,
+    DeclinedByJudge(Answer),
 }
 
 impl Display for Outcome {
@@ -24,6 +25,7 @@ impl Display for Outcome {
             Self::ClientLeft => "left the queue",
             Self::Expired => "expired",
             Self::NoList => "went back to its terminal, no list is open",
+            Self::DeclinedByJudge(_) => "declined by the judge",
         })
     }
 }

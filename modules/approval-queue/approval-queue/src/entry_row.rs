@@ -9,7 +9,7 @@ use ratatui::{
 use crate::{
     answer::Answer,
     display_text::visible_line,
-    entry_text::{SESSION_START, age, folder_name, kind_span, risk_span, title},
+    entry_text::{SESSION_START, age, folder_name, kind_span, mark_span, title},
     list_state::ListState,
     listed_entry::ListedEntry,
 };
@@ -65,8 +65,7 @@ pub(crate) fn draw_entry(
             },
         );
     }
-    if let Some(risk) = entry.risk {
-        let mark = risk_span(risk);
+    if let Some(mark) = mark_span(entry) {
         let mark_width = u16::try_from(mark.width()).unwrap_or(u16::MAX);
         if area.height > 1 && area.width >= KIND_WIDTH.saturating_add(mark_width) {
             frame.render_widget(
