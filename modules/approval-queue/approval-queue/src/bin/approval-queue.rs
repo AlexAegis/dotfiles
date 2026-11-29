@@ -2,13 +2,13 @@ use std::{
     env, io,
     path::Path,
     process::ExitCode,
-    time::{Duration, Instant, SystemTime},
+    time::{Instant, SystemTime},
 };
 
 use anyhow::{Context, Result, ensure};
 use approval_queue::{
-    list_actions, list_state::ListState, list_view, list_window, queue_folder::QueueFolder,
-    queue_units, terminal_event::take_event,
+    list_actions, list_clock::ListClock, list_pass::list_pass, list_state::ListState, list_window,
+    queue_folder::QueueFolder, terminal_event::take_event,
 };
 use ratatui::{
     DefaultTerminal,
@@ -21,8 +21,6 @@ use ratatui::{
         terminal::SetTitle,
     },
 };
-
-const REFRESH_INTERVAL: Duration = Duration::from_millis(250);
 
 fn main() -> ExitCode {
     match run() {
@@ -78,16 +76,10 @@ impl Drop for ListModes {
 
 fn show(terminal: &mut DefaultTerminal, queue: &QueueFolder) -> Result<()> {
     let mut state = ListState::default();
+    let mut clock = ListClock::default();
     loop {
-        queue.remove_leftovers()?;
-        state.refresh(queue.waiting()?, Instant::now());
-        state.show_mute(queue.pings_muted_until());
-        state.show_sessions(queue.sessions()?);
-        state.show_queue_stopped(queue_units::is_stopped());
-        let mut scroll_limit = 0;
-        terminal.draw(|frame| scroll_limit = list_view::draw(frame, &state, SystemTime::now()))?;
-        state.limit_scroll(scroll_limit);
-        if !event::poll(REFRESH_INTERVAL)? {
+        let wait = list_pass(terminal, queue, &mut state, &mut clock, Instant::now)?;
+        if !event::poll(wait)? {
             continue;
         }
         if let Some(action) = take_event(&mut state, event::read()?, Instant::now())

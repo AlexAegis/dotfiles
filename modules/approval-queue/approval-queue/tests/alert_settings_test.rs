@@ -1,4 +1,4 @@
-use std::fs;
+use std::{fs, os::unix::fs::PermissionsExt};
 
 use approval_queue::{
     alert_settings::{AlertSettings, CadencePreset},
@@ -29,6 +29,24 @@ fn should_load_the_settings_that_it_stored() {
     };
     settings.store(&path).unwrap();
     assert_eq!(AlertSettings::load(&path), settings);
+    assert_eq!(fs::read_dir(folder.path()).unwrap().count(), 1);
+}
+
+#[test]
+fn should_store_the_settings_for_their_owner_only_in_place_of_the_settings_before() {
+    let folder = TempDir::new().unwrap();
+    let path = folder.path().join("settings.json");
+    AlertSettings::default().store(&path).unwrap();
+    let settings = AlertSettings {
+        high_alert: true,
+        cadence: CadencePreset::Often,
+    };
+    settings.store(&path).unwrap();
+    assert_eq!(AlertSettings::load(&path), settings);
+    assert_eq!(
+        fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
     assert_eq!(fs::read_dir(folder.path()).unwrap().count(), 1);
 }
 

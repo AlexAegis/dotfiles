@@ -6,7 +6,7 @@ use anyhow::{Context, Result};
 use ping_throttle::Cadence;
 use serde::{Deserialize, Serialize};
 
-use crate::ping_watch::CADENCE;
+use crate::{locked_files::store_by_rename, ping_watch::CADENCE};
 
 /// How often pings come: a named set of cadence values.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -72,12 +72,8 @@ impl AlertSettings {
     }
 
     pub fn store(&self, path: &Path) -> Result<()> {
-        let temporary = path.with_extension("tmp");
-        let stored = fs::write(&temporary, serde_json::to_vec(self)?)
-            .and_then(|()| fs::rename(&temporary, path));
-        if stored.is_err() {
-            let _ = fs::remove_file(&temporary);
-        }
-        stored.with_context(|| format!("Settings {} not stored", path.display()))
+        store_by_rename(path, &serde_json::to_vec(self)?)
+            .with_context(|| format!("Settings {} not stored", path.display()))?;
+        Ok(())
     }
 }

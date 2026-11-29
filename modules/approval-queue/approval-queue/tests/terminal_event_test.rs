@@ -105,7 +105,7 @@ fn should_take_a_key_with_ctrl_as_no_answer() {
 fn should_start_the_quiet_time_at_a_key_that_the_list_does_not_use() {
     for unused in [
         key(KeyCode::Char('d'), KeyModifiers::CONTROL),
-        key(KeyCode::Tab, KeyModifiers::NONE),
+        key(KeyCode::Insert, KeyModifiers::NONE),
     ] {
         let (mut state, now) = list_with_2_entries_and_a_time_after_its_quiet_time();
         assert_eq!(take_event(&mut state, unused, now), None);
@@ -123,7 +123,7 @@ fn should_keep_a_key_that_the_list_does_not_use_out_of_a_message() {
     take_event(&mut state, plain('m'), now);
     for unused in [
         key(KeyCode::Char('d'), KeyModifiers::CONTROL),
-        key(KeyCode::Tab, KeyModifiers::NONE),
+        key(KeyCode::Insert, KeyModifiers::NONE),
     ] {
         assert_eq!(take_event(&mut state, unused, now), None);
     }

@@ -6,6 +6,10 @@ fn should_name_each_key_of_the_list() {
     for (code, key) in [
         (KeyCode::Up, Key::Up),
         (KeyCode::Down, Key::Down),
+        (KeyCode::Left, Key::Left),
+        (KeyCode::Right, Key::Right),
+        (KeyCode::Tab, Key::Tab),
+        (KeyCode::BackTab, Key::BackTab),
         (KeyCode::PageUp, Key::PageUp),
         (KeyCode::PageDown, Key::PageDown),
         (KeyCode::Enter, Key::Enter),
@@ -16,8 +20,12 @@ fn should_name_each_key_of_the_list() {
         assert_eq!(key_of(KeyEvent::new(code, KeyModifiers::NONE)), Some(key));
     }
     assert_eq!(
-        key_of(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE)),
-        Some(Key::Other("Tab".to_owned()))
+        key_of(KeyEvent::new(KeyCode::BackTab, KeyModifiers::SHIFT)),
+        Some(Key::BackTab)
+    );
+    assert_eq!(
+        key_of(KeyEvent::new(KeyCode::Insert, KeyModifiers::NONE)),
+        Some(Key::Other("Insert".to_owned()))
     );
 }
 

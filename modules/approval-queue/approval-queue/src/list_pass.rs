@@ -1,0 +1,39 @@
+use std::time::{Duration, Instant, SystemTime};
+
+use anyhow::Result;
+use ratatui::{Terminal, backend::Backend};
+
+use crate::{
+    list_clock::ListClock,
+    list_state::{DrawnPane, ListState},
+    list_view,
+    queue_folder::QueueFolder,
+    queue_units,
+};
+
+pub fn list_pass<B>(
+    terminal: &mut Terminal<B>,
+    queue: &QueueFolder,
+    state: &mut ListState,
+    clock: &mut ListClock,
+    mut now: impl FnMut() -> Instant,
+) -> Result<Duration>
+where
+    B: Backend,
+    B::Error: Send + Sync + 'static,
+{
+    let start = now();
+    if clock.is_read_due(start) {
+        queue.remove_leftovers()?;
+        state.refresh(queue.waiting()?, start);
+        state.show_mute(queue.pings_muted_until());
+        state.show_sessions(queue.sessions()?);
+        state.show_queue_stopped(queue_units::is_stopped());
+        clock.note_read(now());
+    }
+    state.update_pressed_look(start);
+    let mut drawn_pane = DrawnPane::default();
+    terminal.draw(|frame| drawn_pane = list_view::draw(frame, state, SystemTime::now()))?;
+    state.show_drawn_pane(drawn_pane);
+    Ok(clock.wait(now(), state.pressed_button().is_some()))
+}

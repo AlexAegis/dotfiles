@@ -561,7 +561,7 @@ fn should_keep_the_settings_in_the_folder_of_the_queue_without_a_state_folder() 
     tray.click(HIGH_ALERT);
     let settings = tray.folder.path().join("approval-queue/settings.json");
     until(|| AlertSettings::load(&settings).high_alert.then_some(()));
-    let left: Vec<_> = fs::read_dir(tray.folder.path())
+    let left: Vec<_> = fs::read_dir(settings.parent().unwrap())
         .unwrap()
         .map(|entry| entry.unwrap().file_name().into_string().unwrap())
         .filter(|name| name.starts_with('.'))

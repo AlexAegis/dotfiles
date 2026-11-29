@@ -1,0 +1,47 @@
+use std::{
+    ffi::OsStr,
+    fs::{self, File},
+    path::{Path, PathBuf},
+    time::Duration,
+};
+
+use anyhow::{Context, Result};
+
+use crate::entry_id::{file_name_of, id_in_file_name};
+
+pub(crate) const LEFTOVER_AGE: Duration = Duration::from_secs(60);
+
+pub(crate) fn files_of(folder: &Path) -> Result<Vec<PathBuf>> {
+    fs::read_dir(folder)
+        .with_context(|| format!("Folder {} unreadable", folder.display()))?
+        .map(|item| Ok(item?.path()))
+        .collect()
+}
+
+pub(crate) fn is_older_than(file: &File, age: Duration) -> bool {
+    file.metadata()
+        .and_then(|metadata| metadata.modified())
+        .ok()
+        .and_then(|modified| modified.elapsed().ok())
+        .is_some_and(|elapsed| elapsed > age)
+}
+
+pub(crate) fn remove_leftovers(folders: &[&Path], entries: &Path) -> Result<()> {
+    let mut paths = Vec::new();
+    for folder in folders {
+        paths.extend(files_of(folder)?);
+    }
+    for path in paths {
+        let name = path.file_name().and_then(OsStr::to_str).unwrap_or_default();
+        let id = id_in_file_name(name).unwrap_or(name);
+        let is_leftover = if name.starts_with('.') {
+            File::open(&path).is_ok_and(|file| is_older_than(&file, LEFTOVER_AGE))
+        } else {
+            !entries.join(file_name_of(id)).exists()
+        };
+        if is_leftover {
+            let _ = fs::remove_file(&path);
+        }
+    }
+    Ok(())
+}

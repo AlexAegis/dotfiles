@@ -8,6 +8,8 @@ publish = false
 anyhow = "1.0.104"
 ksni = { version = "0.3.7", default-features = false, features = ["async-io", "blocking"] }
 ping_throttle = { git = "https://github.com/AlexAegis/ping_throttle" }
+rat-focus = "=2.2.1"
+rat-widget = "=3.3.2"
 # unstable-rendered-line-info: Paragraph::line_count, for the count of the
 # lines below the pane of the selected prompt
 ratatui = { version = "0.30.2", default-features = false, features = [

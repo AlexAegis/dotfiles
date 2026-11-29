@@ -22,6 +22,8 @@ hook of a session -> /run/approval-queue/request.sock -> approval-queue@.service
   `/run`, it sees only the folder of the queue. It has no network. Its memory,
   task and time limits are in `approval-queue@.service`.
 
+Design notes, also for the planned changes: [design.md](design.md).
+
 ## List
 
 `approval-queue` opens the list in a terminal. In a terminal of at least 100
@@ -30,7 +32,8 @@ above the right one.
 
 - Left: one entry for each waiting prompt, the oldest first.
   - Line 1: the kind, `PERMISSION` or `QUESTION`. At the right: how long the
-    prompt waits, or its answer, `approved` or `declined`.
+    prompt waits, or its answer, `approved` or `declined`. A list too narrow
+    for both leaves out the wait.
   - Line 2: the title of the request. For a request without one: the tool with
     the command or the file of the call, else with the whole input, at most
     144 characters. At the right: how risky the call looks, when the hook said
@@ -55,9 +58,18 @@ above the right one.
 - Right: the selected prompt in full: user, harness, permission mode, session,
   folder, the reason of a guard hook that asked, the title and the input of the
   tool. A `description` of the input that equals the title is not shown again.
-  The last line names the keys that answer. The border counts the lines above
-  and below. With no prompt: `No prompt waits`, or, while the queue is stopped,
-  the command that starts it.
+  The border counts the lines above and below. With no prompt:
+  `No prompt waits`, or, while the queue is stopped, first the command that
+  starts it, so that a small pane still shows it.
+  - Below the prompt: a green `Approve` and a red `Decline` button in the
+    lower-right corner, each 3 lines tall with its border, with the key `m` at
+    their left. The upper and left edges of a button are light, the lower and
+    right edges dark. The focused button has a thick border. A press shows the
+    button sunken for 150 ms: the light and dark edges swap, the background
+    gets lighter and the label moves one cell to the right. A pane with fewer
+    than 23 columns or 7 lines inside, or 8 lines with a message, shows the
+    keys `a`, `d` and `m` in one line in place of the buttons. A question
+    dialog shows its keys in one line.
   - The command of a `Bash` call has the colors of a shell script.
   - The content of a `Write` call has the colors of the language that the
     extension of its file names, from the default syntaxes of `syntect`. A
@@ -72,50 +84,68 @@ above the right one.
   - The colors are those of the terminal. A comment is dim. A tab shows as
     `\t`. Each other control character shows as its escape. A command or a
     content with a line above 4096 bytes has no colors. After 250 ms, the lines
-    that follow have none.
+    that follow have none. The list keeps the lines of the last prompt that it
+    drew, so it colors a long script one time and not at each draw.
+- The list reads the files of the queue again 250 ms after its last read
+  ended. While a button shows its press, the list draws every 30 ms.
 
-| Key              | Effect                                         |
-| ---------------- | ---------------------------------------------- |
-| `a`              | approves the selected prompt                   |
-| `d`              | declines it                                    |
-| `m`              | opens the message for the answer to the prompt |
-| `j`, `k`, arrows | select                                         |
-| PgUp, PgDn       | scroll the selected prompt                     |
-| `s`              | mutes the pings for 10 minutes                 |
-| `S`              | mutes the pings for 1 hour                     |
-| `u`              | ends the mute                                  |
-| `q`, Ctrl-C      | quit                                           |
+| Key                | Effect                                          |
+| ------------------ | ----------------------------------------------- |
+| `a`                | presses `Approve`: approves the selected prompt |
+| `d`                | presses `Decline`: declines it                  |
+| Enter              | presses the focused button                      |
+| Left, Right        | focus `Approve`, `Decline`                      |
+| Tab, Shift-Tab     | move the focus between the list and the buttons |
+| `m`                | opens the message for the answer to the prompt  |
+| `j`, `k`, Up, Down | select                                          |
+| PgUp, PgDn         | scroll the selected prompt                      |
+| `s`                | mutes the pings for 10 minutes                  |
+| `S`                | mutes the pings for 1 hour                      |
+| `u`                | ends the mute                                   |
+| `q`, Ctrl-C        | quit                                            |
 
 - An answer names its entry by ID. The selection stays on its entry while other
   entries come and go.
 - When the selected entry leaves, the oldest entry gets the selection.
-- The list takes `a`, `d`, `s`, `S`, `u` and `q` only after 1 second
-  without a key press, pasted text, a new selection by the list or a new focus
-  of its window. A key that the list does not use counts as a key press too. A
-  key meant for the entry that left then does not answer the next one. Text
-  typed into the list without a pause of 1 second sends no answer, except
+- The focus starts on the list, where Enter has no function. Tab moves it to
+  the button that had it last, at first `Approve`, and back to the list. `a`
+  and `d` press their button and leave the focus where it is. A press answers
+  at the key press. Left, Right, Tab and Shift-Tab move the focus only while
+  the pane shows the buttons. The focus goes back to the list when another
+  prompt gets the selection and when the pane stops showing the buttons, such
+  as in a smaller window. In an open message or own answer, and in a question
+  dialog, Enter keeps its meaning.
+- The list does not capture the mouse, so the terminal keeps its text
+  selection. A click on a button does nothing.
+- The list takes `a`, `d`, Enter on a button, `s`, `S`, `u` and `q` only after 1
+  second without a key press, pasted text, a new selection by the list or a new
+  focus of its window. A key that the list does not use counts as a key press
+  too. A key meant for the entry that left then does not answer the next one.
+  Text typed into the list without a pause of 1 second sends no answer, except
   with its first key: an `a` or `d` there answers one prompt. An `s` or `S`
   there mutes the pings. An `m` in such text opens a message with the rest of
-  the text, which sends nothing (owner, 2026-11-22). The message field below
-  the actions shows that text, and the next answer to that prompt sends it.
+  the text, which sends nothing (owner, 2026-11-22). The message field above the
+  buttons shows that text, and the next answer to that prompt sends it.
 - A ping gives the window of the list the focus. Keys that the owner types for
   another window in the second after that answer no prompt, change no mute and
   do not quit with `q`. An open message or own answer then takes a key or pasted
-  text only after 1 second without either. The keys that select and scroll, and
-  Ctrl-C, act at once. A terminal that does not report the focus gives no such
-  second.
+  text only after 1 second without either. The keys that select, scroll and
+  move the focus, and Ctrl-C, act at once. A terminal that does not report the
+  focus gives no such second.
 - A key without a function gets a notice with its name, such as
   `Key Alt+a has no function`.
 - With Caps Lock on, `s` arrives as `S` and mutes for 1 hour.
-- `m` opens the message field below the actions. Each key is then text of the
+- `m` opens the message field above the buttons. Each key is then text of the
   message, also when the prompt leaves the queue in that time. Enter or Esc
   closes the field and keeps the text of at most 500 characters. The next answer
-  to that prompt sends the message with it: an `a`, a `d` or the answers to its
-  questions. `m` opens the text again. An empty text takes the message away. The
-  field shows the whole message. In a pane too small for it, the field shows the
-  end of a message that the owner types and the start of a kept one, and the
-  border of the pane counts the lines that do not show. A message whose prompt
-  left shows in the footer and is dropped when it closes.
+  to that prompt sends the message with it: a press of `Approve` or `Decline`,
+  or the answers to its questions. `m` opens the text again. An empty text takes
+  the message away. The field shows the whole message, but leaves at least 4
+  lines of the pane for the prompt, except in a pane with fewer than 6 lines
+  inside, where the field keeps 1 line. In a pane too small for it, the field
+  shows the end of a message that the owner types and the start of a kept one,
+  and the border of the pane counts the lines that do not show. A message whose
+  prompt left shows in the footer and is dropped when it closes.
 - A key with Ctrl or Alt is not its plain key: Ctrl-D is no `d`. Ctrl-C quits.
 - Pasted text is text of an open message or own answer and no key. A terminal
   without bracketed paste sends pasted text as keys.
@@ -142,8 +172,8 @@ above the right one.
     keys that mark an option, show another question or open a text act at
     once: they send nothing.
   - Another prompt of that tool, such as one with an option that the queue
-    does not take as an answer, shows as its input, with the keys of a
-    permission prompt. An `a` there leaves the dialog to the terminal.
+    does not take as an answer, shows as its input, with the buttons of a
+    permission prompt. An approval there leaves the dialog to the terminal.
 - Several lists can run at the same time. The queue takes the first answer to a
   prompt and refuses a later one.
 - After the last list quits, the prompts stay in the queue, except those with
@@ -317,7 +347,9 @@ request states.
 
 A later line of a request can also say how risky the call looks:
 `{"title":"<text>","risk":"<word>"}`. The list shows the risk at the right of
-the title of the entry and in the title bar of the pane of the prompt:
+the title of the entry and in the title bar of the pane of the prompt. The mark
+is not bold, also over the bold title. A row or a title bar too narrow for the
+mark beside the kind and the tool leaves the mark out:
 
 | `risk`       | Mark         | Colors          |
 | ------------ | ------------ | --------------- |
@@ -382,7 +414,12 @@ takes it for a wrong process.
 
 ## Files
 
-`$XDG_RUNTIME_DIR/approval-queue`, for the owner only:
+`$XDG_RUNTIME_DIR/approval-queue`, for the owner only. An `<id>` is the time of
+the add in nanoseconds since 1970 and the process ID, so the IDs sort by age. A
+process gives a locked file its final name only after it took the lock and
+wrote the content, so no reader takes the new file for the leftover of a
+process that ended. A temporary file without a lock goes only after 60 seconds:
+its process takes the lock right after it creates the file.
 
 - `entries/<id>.json`: one waiting prompt. Its service process keeps a lock on
   the file. The list and `approval-queue-notify` remove an entry file that no

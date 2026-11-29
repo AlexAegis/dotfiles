@@ -6,13 +6,15 @@ use std::{
 use crate::{
     action::Action,
     answer::Answer,
-    key::Key,
+    buttons::{AnswerButton, AnswerButtons},
     listed_entry::ListedEntry,
     message_draft::MessageDraft,
     question::questions_of,
-    question_draft::{QuestionDraft, Step},
+    question_draft::QuestionDraft,
     session_state::ListedSession,
 };
+
+mod key_routing;
 
 /// The list takes a key that sends an answer, mutes or unmutes the pings or
 /// quits only after this time without a key press, pasted text, a new
@@ -24,19 +26,19 @@ use crate::{
 /// types into the list by mistake can so fill the message or an own answer
 /// of the selected prompt, which the pane shows.
 const QUIET_TIME: Duration = Duration::from_secs(1);
-const SCROLL_STEP: u16 = 10;
-const SHORT_MUTE: Duration = Duration::from_mins(10);
-const LONG_MUTE: Duration = Duration::from_hours(1);
 const NOT_QUIET: &str = "Too early. Press the key after 1 second without a key.";
 const ANSWERED: &str = "The prompt has its answer";
 const NO_PROMPT: &str = "No prompt waits";
 const DRAFT_ENTRY_LEFT: &str = "The prompt left the queue. Esc closes the message.";
 const QUESTION_ENTRY_LEFT: &str = "The prompt left the queue. Esc closes the text.";
-const QUESTION_KEYS: &str =
-    "A question takes an answer: a number marks an option, t opens a text, Enter goes on.";
-const NO_SUCH_OPTION: &str = "The question has no option with this number";
 const PASTE_IGNORED: &str = "Pasted text is no answer. The m key opens a message.";
 const PASTE_IGNORED_BY_QUESTION: &str = "Pasted text is no answer. The t key opens a text.";
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct DrawnPane {
+    pub scroll_limit: u16,
+    pub shows_buttons: bool,
+}
 
 /// What the list shows: the waiting entries, the selected one and the text
 /// that the owner types.
@@ -61,6 +63,8 @@ pub struct ListState {
     pings_muted_until: Option<SystemTime>,
     sessions: Vec<ListedSession>,
     queue_stopped: bool,
+    buttons: AnswerButtons,
+    buttons_drawn: bool,
 }
 
 impl ListState {
@@ -83,88 +87,10 @@ impl ListState {
         }
         self.selected = self.entries.first().map(|listed| listed.id.clone());
         self.scroll = 0;
+        self.buttons.focus_list();
         if self.selected.is_some() {
             self.start_quiet_time(now);
         }
-    }
-
-    pub fn press(&mut self, key: Key, now: Instant) -> Option<Action> {
-        if key == Key::Interrupt {
-            return Some(Action::Quit);
-        }
-        self.notice = None;
-        if self.draft.is_some() {
-            if self.refuses_after_new_focus(now) {
-                return None;
-            }
-            return self.press_in_message(&key, now);
-        }
-        if self.question_text().is_some() {
-            if self.refuses_after_new_focus(now) {
-                return None;
-            }
-            return self.press_in_question_text(&key, now);
-        }
-        let is_quiet = self.is_quiet(now);
-        self.start_quiet_time(now);
-        if let QuestionKey::Taken(action) = self.press_for_question(&key, is_quiet) {
-            return action;
-        }
-        match key {
-            Key::Up | Key::Character('k') => self.select_neighbor(false),
-            Key::Down | Key::Character('j') => self.select_neighbor(true),
-            Key::PageUp => self.scroll = self.scroll.saturating_sub(SCROLL_STEP),
-            Key::PageDown => {
-                self.scroll = self
-                    .scroll
-                    .saturating_add(SCROLL_STEP)
-                    .min(self.scroll_limit);
-            }
-            Key::Character('a') => {
-                let id = self.target(is_quiet)?;
-                let message = self.messages.get(&id).cloned();
-                let answer = Answer::Allow {
-                    answers: None,
-                    message,
-                };
-                return Some(self.record(id, answer));
-            }
-            Key::Character('d') => {
-                let id = self.target(is_quiet)?;
-                let message = self.messages.get(&id).cloned();
-                return Some(self.record(id, Answer::Deny { message }));
-            }
-            Key::Character('m') => {
-                self.draft = self.unanswered().map(|id| MessageDraft {
-                    text: self.messages.get(&id).cloned().unwrap_or_default(),
-                    id,
-                });
-            }
-            Key::Character('q') => {
-                if is_quiet {
-                    return Some(Action::Quit);
-                }
-                self.notice = Some(NOT_QUIET.to_owned());
-            }
-            Key::Character(character @ ('s' | 'S' | 'u')) => {
-                if is_quiet {
-                    return Some(match character {
-                        's' => Action::MutePings(SHORT_MUTE),
-                        'S' => Action::MutePings(LONG_MUTE),
-                        _ => Action::UnmutePings,
-                    });
-                }
-                self.notice = Some(NOT_QUIET.to_owned());
-            }
-            Key::Character(' ') => self.name_unused_key("space"),
-            Key::Character(character) => self.name_unused_key(&character.to_string()),
-            Key::Enter => self.name_unused_key("Enter"),
-            Key::Escape => self.name_unused_key("Esc"),
-            Key::Backspace => self.name_unused_key("Backspace"),
-            Key::Other(name) => self.name_unused_key(&name),
-            Key::Interrupt => {}
-        }
-        None
     }
 
     /// The window of the list got the focus.
@@ -187,10 +113,6 @@ impl ListState {
             self.notice = Some(NOT_QUIET.to_owned());
         }
         refuses
-    }
-
-    fn name_unused_key(&mut self, name: &str) {
-        self.notice = Some(format!("Key {name} has no function"));
     }
 
     /// Takes text that the terminal marks as pasted: text of the message, and
@@ -272,6 +194,14 @@ impl ListState {
     pub fn limit_scroll(&mut self, limit: u16) {
         self.scroll_limit = limit;
         self.scroll = self.scroll.min(limit);
+    }
+
+    pub fn show_drawn_pane(&mut self, drawn: DrawnPane) {
+        self.limit_scroll(drawn.scroll_limit);
+        self.buttons_drawn = drawn.shows_buttons;
+        if !drawn.shows_buttons {
+            self.buttons.focus_list();
+        }
     }
 
     #[must_use]
@@ -357,136 +287,23 @@ impl ListState {
         self.scroll
     }
 
-    /// Takes a key for the open message field. Enter and Esc close the
-    /// field and keep its text for the next answer to the entry. No key of
-    /// the field sends an answer.
-    fn press_in_message(&mut self, key: &Key, now: Instant) -> Option<Action> {
-        match key {
-            Key::Character(character) => self.draft.as_mut()?.push(*character),
-            Key::Backspace => {
-                self.draft.as_mut()?.text.pop();
-            }
-            Key::Escape | Key::Enter => {
-                let draft = self.draft.take()?;
-                self.start_quiet_time(now);
-                let text = draft.text.trim();
-                if text.is_empty() || !contains(&self.entries, &draft.id) {
-                    self.messages.remove(&draft.id);
-                } else {
-                    self.messages.insert(draft.id, text.to_owned());
-                }
-            }
-            _ => {}
-        }
-        None
+    #[must_use]
+    pub fn focused_button(&self) -> Option<AnswerButton> {
+        self.buttons.focused()
     }
 
-    /// Takes a key for the questions of the selected entry. `NotOne` for a
-    /// key that is none of theirs, and for an entry without questions. Only
-    /// the Enter at the last question sends, so only it needs the quiet
-    /// time.
-    fn press_for_question(&mut self, key: &Key, is_quiet: bool) -> QuestionKey {
-        let Some(mut draft) = self.question_draft() else {
-            return QuestionKey::NotOne;
-        };
-        let position = draft.position();
-        match key {
-            Key::Character('a') => {
-                self.notice = Some(QUESTION_KEYS.to_owned());
-                return QuestionKey::Taken(None);
-            }
-            Key::Character(character @ '1'..='9') => {
-                if self.unanswered().is_none() {
-                    return QuestionKey::Taken(None);
-                }
-                let number = character.to_digit(10).unwrap_or(0) as usize;
-                if !draft.pick(number) {
-                    self.notice = Some(NO_SUCH_OPTION.to_owned());
-                    return QuestionKey::Taken(None);
-                }
-            }
-            Key::Character('t') => {
-                if self.unanswered().is_none() {
-                    return QuestionKey::Taken(None);
-                }
-                draft.open_text();
-            }
-            Key::Escape => {
-                if !draft.go_back() {
-                    return QuestionKey::NotOne;
-                }
-            }
-            Key::Enter => {
-                let target = if draft.is_at_last() {
-                    self.target(is_quiet)
-                } else {
-                    self.unanswered()
-                };
-                let Some(id) = target else {
-                    return QuestionKey::Taken(None);
-                };
-                match draft.go_on() {
-                    Step::Refused(reason) => {
-                        self.notice = Some(reason.to_owned());
-                        return QuestionKey::Taken(None);
-                    }
-                    Step::Next => {}
-                    Step::Finished(answers) => {
-                        let answer = Answer::Allow {
-                            answers: Some(answers),
-                            message: self.messages.get(&id).cloned(),
-                        };
-                        return QuestionKey::Taken(Some(self.record(id, answer)));
-                    }
-                }
-            }
-            _ => return QuestionKey::NotOne,
-        }
-        self.keep(draft, position);
-        QuestionKey::Taken(None)
+    #[must_use]
+    pub fn pressed_button(&self) -> Option<AnswerButton> {
+        self.buttons.pressed()
     }
 
-    /// Takes a key for the open text of an own answer. Enter keeps the text
-    /// as the own answer, Esc closes it without a change. No key of the text
-    /// sends an answer.
-    fn press_in_question_text(&mut self, key: &Key, now: Instant) -> Option<Action> {
-        let id = self
-            .questions
-            .values()
-            .find(|draft| draft.text().is_some())?
-            .id()
-            .to_owned();
-        let mut draft = self.questions.remove(&id)?;
-        let position = draft.position();
-        let entry_left = !contains(&self.entries, &id);
-        match key {
-            Key::Character(character) => draft.push(*character),
-            Key::Backspace => draft.pop(),
-            Key::Escape | Key::Enter if entry_left => {
-                self.start_quiet_time(now);
-                return None;
-            }
-            Key::Escape => {
-                draft.close_text();
-                self.start_quiet_time(now);
-            }
-            Key::Enter => {
-                draft.keep_text();
-                self.start_quiet_time(now);
-            }
-            _ => {}
-        }
-        self.keep(draft, position);
-        None
+    pub fn update_pressed_look(&mut self, now: Instant) {
+        self.buttons
+            .update_pressed_look(self.selected.as_deref(), now);
     }
 
-    /// Keeps the marks so far. The pane starts at its top for another
-    /// question than the one at `position`.
-    fn keep(&mut self, draft: QuestionDraft, position: (usize, usize)) {
-        if draft.position() != position {
-            self.scroll = 0;
-        }
-        self.questions.insert(draft.id().to_owned(), draft);
+    pub(crate) fn buttons(&self) -> &AnswerButtons {
+        &self.buttons
     }
 
     fn draft_entry_left(&self) -> bool {
@@ -499,19 +316,6 @@ impl ListState {
         self.questions
             .values()
             .any(|draft| draft.text().is_some() && !contains(&self.entries, draft.id()))
-    }
-
-    fn select_neighbor(&mut self, later: bool) {
-        let Some(index) = self.selected_index() else {
-            return;
-        };
-        let neighbor = if later {
-            (index + 1).min(self.entries.len() - 1)
-        } else {
-            index.saturating_sub(1)
-        };
-        self.selected = Some(self.entries[neighbor].id.clone());
-        self.scroll = 0;
     }
 
     fn start_quiet_time(&mut self, now: Instant) {
@@ -549,13 +353,6 @@ impl ListState {
         self.answered.insert(id.clone(), answer.clone());
         Action::Answer { id, answer }
     }
-}
-
-/// What the questions of the selected entry did with a key.
-enum QuestionKey {
-    /// The key is none of theirs, or the entry has no questions.
-    NotOne,
-    Taken(Option<Action>),
 }
 
 fn contains(entries: &[ListedEntry], id: &str) -> bool {

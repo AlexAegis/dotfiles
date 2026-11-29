@@ -1,0 +1,212 @@
+use std::time::{Duration, Instant};
+
+use rat_focus::{Focus, FocusBuilder, FocusFlag, Navigation};
+use rat_widget::button::{Button, ButtonState};
+use ratatui::{
+    Frame,
+    buffer::Buffer,
+    layout::{Constraint, Flex, Layout, Margin, Rect},
+    style::{Color, Modifier, Style},
+    text::{Line, Span},
+    widgets::{Block, BorderType},
+};
+
+pub const PRESSED_LOOK: Duration = Duration::from_millis(150);
+pub(crate) const BUTTON_AREA_HEIGHT: u16 = 3;
+pub(crate) const BUTTON_AREA_WIDTH: u16 = 2 * BUTTON_WIDTH + BUTTON_GAP;
+const BUTTON_WIDTH: u16 = 11;
+const BUTTON_GAP: u16 = 1;
+const LIGHT_EDGE: Color = Color::White;
+const DARK_EDGE: Color = Color::Black;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AnswerButton {
+    Approve,
+    Decline,
+}
+
+impl AnswerButton {
+    fn label(self) -> (&'static str, &'static str) {
+        match self {
+            Self::Approve => ("A", "pprove"),
+            Self::Decline => ("D", "ecline"),
+        }
+    }
+
+    fn colors(self) -> (Style, Style) {
+        let (foreground, background, pressed) = match self {
+            Self::Approve => (Color::Black, Color::Green, Color::LightGreen),
+            Self::Decline => (Color::White, Color::Red, Color::LightRed),
+        };
+        let base = Style::new().fg(foreground).bg(background);
+        (base, base.bg(pressed))
+    }
+}
+
+#[derive(Debug)]
+pub(crate) struct AnswerButtons {
+    list: FocusFlag,
+    approve: ButtonState,
+    decline: ButtonState,
+    chosen: AnswerButton,
+    press: Option<Press>,
+}
+
+#[derive(Debug)]
+struct Press {
+    id: String,
+    button: AnswerButton,
+    until: Instant,
+}
+
+impl Default for AnswerButtons {
+    fn default() -> Self {
+        let buttons = Self {
+            list: FocusFlag::new(),
+            approve: ButtonState::new(),
+            decline: ButtonState::new(),
+            chosen: AnswerButton::Approve,
+            press: None,
+        };
+        buttons.list.set(true);
+        buttons
+    }
+}
+
+impl AnswerButtons {
+    pub(crate) fn focused(&self) -> Option<AnswerButton> {
+        [AnswerButton::Approve, AnswerButton::Decline]
+            .into_iter()
+            .find(|button| self.state(*button).focus.get())
+    }
+
+    pub(crate) fn focus_button(&mut self, button: AnswerButton) {
+        self.chosen = button;
+        self.focus().focus(self.state(button));
+    }
+
+    pub(crate) fn focus_list(&mut self) {
+        if !self.list.get() {
+            self.focus().focus(&self.list);
+        }
+    }
+
+    pub(crate) fn focus_next_area(&mut self) {
+        self.focus().next();
+    }
+
+    pub(crate) fn focus_previous_area(&mut self) {
+        self.focus().prev();
+    }
+
+    pub(crate) fn press(&mut self, id: &str, button: AnswerButton, now: Instant) {
+        self.press = Some(Press {
+            id: id.to_owned(),
+            button,
+            until: now + PRESSED_LOOK,
+        });
+        self.update_pressed_look(Some(id), now);
+    }
+
+    pub(crate) fn update_pressed_look(&mut self, selected: Option<&str>, now: Instant) {
+        if self.press.as_ref().is_some_and(|press| now >= press.until) {
+            self.press = None;
+        }
+        let pressed = self
+            .press
+            .as_ref()
+            .filter(|press| Some(press.id.as_str()) == selected)
+            .map(|press| press.button);
+        self.approve.armed = pressed == Some(AnswerButton::Approve);
+        self.decline.armed = pressed == Some(AnswerButton::Decline);
+    }
+
+    pub(crate) fn pressed(&self) -> Option<AnswerButton> {
+        [AnswerButton::Approve, AnswerButton::Decline]
+            .into_iter()
+            .find(|button| self.state(*button).armed)
+    }
+
+    pub(crate) fn draw(&self, frame: &mut Frame, area: Rect) {
+        let [approve_area, decline_area] =
+            Layout::horizontal([Constraint::Length(BUTTON_WIDTH); 2])
+                .spacing(BUTTON_GAP)
+                .flex(Flex::End)
+                .areas(area);
+        for (button, button_area) in [
+            (AnswerButton::Approve, approve_area),
+            (AnswerButton::Decline, decline_area),
+        ] {
+            draw_button(frame, button_area, button, self.state(button));
+        }
+    }
+
+    fn state(&self, button: AnswerButton) -> &ButtonState {
+        match button {
+            AnswerButton::Approve => &self.approve,
+            AnswerButton::Decline => &self.decline,
+        }
+    }
+
+    fn focus(&self) -> Focus {
+        let mut builder = FocusBuilder::new(None);
+        builder.widget(&self.list);
+        for button in [AnswerButton::Approve, AnswerButton::Decline] {
+            let navigation = if button == self.chosen {
+                Navigation::Regular
+            } else {
+                Navigation::Mouse
+            };
+            builder.widget_navigate(self.state(button), navigation);
+        }
+        builder.build()
+    }
+}
+
+fn draw_button(frame: &mut Frame, area: Rect, button: AnswerButton, state: &ButtonState) {
+    let (base, pressed) = button.colors();
+    let border = if state.focus.get() {
+        BorderType::Thick
+    } else {
+        BorderType::Plain
+    };
+    let (key, rest) = button.label();
+    let indent = if state.armed { "  " } else { " " };
+    let label = Line::from(vec![
+        Span::raw(indent),
+        Span::styled(key, Style::new().add_modifier(Modifier::UNDERLINED)),
+        Span::raw(rest),
+    ]);
+    let widget = Button::new(label)
+        .left_aligned()
+        .style(base)
+        .focus_style(base.add_modifier(Modifier::BOLD))
+        .armed_style(pressed)
+        .block(Block::bordered().border_type(border));
+    frame.render_stateful_widget(widget, area, &mut state.clone());
+    let buffer = frame.buffer_mut();
+    if state.armed {
+        buffer.set_style(area.inner(Margin::new(1, 1)), pressed);
+    }
+    shade_border(buffer, area, state.armed);
+}
+
+fn shade_border(buffer: &mut Buffer, area: Rect, is_sunken: bool) {
+    let (upper_left, lower_right) = if is_sunken {
+        (DARK_EDGE, LIGHT_EDGE)
+    } else {
+        (LIGHT_EDGE, DARK_EDGE)
+    };
+    let right = area.right().saturating_sub(1);
+    let bottom = area.bottom().saturating_sub(1);
+    for position in area.positions() {
+        let color = if position.x == right || position.y == bottom {
+            lower_right
+        } else if position.x == area.x || position.y == area.y {
+            upper_left
+        } else {
+            continue;
+        };
+        buffer[position].set_fg(color);
+    }
+}

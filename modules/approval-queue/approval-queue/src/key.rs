@@ -3,6 +3,10 @@
 pub enum Key {
     Up,
     Down,
+    Left,
+    Right,
+    Tab,
+    BackTab,
     PageUp,
     PageDown,
     Enter,
@@ -11,7 +15,5 @@ pub enum Key {
     /// Ctrl-C.
     Interrupt,
     Character(char),
-    /// A key that the list does not use, with its name for a notice, such as
-    /// `Tab` or `Ctrl+d`.
     Other(String),
 }
