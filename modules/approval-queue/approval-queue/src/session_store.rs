@@ -16,6 +16,8 @@ use crate::{
     },
 };
 
+/// The most sessions with a state for the owner, and in total across other
+/// users.
 pub const MAX_SESSIONS_OF_USER: usize = 64;
 
 #[derive(Debug, Clone)]
@@ -60,13 +62,16 @@ impl SessionStore {
             Change::Store(stored) => stored,
         };
         if before.is_none() {
-            let of_user = self
+            let in_bucket = self
                 .sessions()?
                 .iter()
-                .filter(|listed| listed.state.user == report.user)
+                .filter(|listed| {
+                    listed.state.user_is_verified == user_is_verified
+                        && (!user_is_verified || listed.state.user == report.user)
+                })
                 .count();
             ensure!(
-                of_user < MAX_SESSIONS_OF_USER,
+                in_bucket < MAX_SESSIONS_OF_USER,
                 "User has {MAX_SESSIONS_OF_USER} sessions with a state"
             );
         }

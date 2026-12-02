@@ -1,4 +1,7 @@
-use std::time::{Duration, Instant};
+use std::{
+    collections::HashSet,
+    time::{Duration, Instant},
+};
 
 use ping_throttle::{Cadence, Notifier, Ping};
 
@@ -17,7 +20,7 @@ pub const CADENCE: Cadence = Cadence {
 #[derive(Debug)]
 pub struct PingWatch {
     notifier: Notifier<String>,
-    known: Vec<String>,
+    known: HashSet<String>,
 }
 
 impl PingWatch {
@@ -27,7 +30,7 @@ impl PingWatch {
         notifier.subscribe(subscriber);
         Self {
             notifier,
-            known: Vec::new(),
+            known: HashSet::new(),
         }
     }
 
@@ -43,17 +46,21 @@ impl PingWatch {
     /// pings are muted, no ping comes: the prompts keep their wait and ping
     /// when the mute ends.
     pub fn refresh(&mut self, waiting: Vec<String>, now: Instant, is_muted: bool) {
-        for id in &self.known {
-            if !waiting.contains(id) {
+        let waiting_set: HashSet<&str> = waiting.iter().map(String::as_str).collect();
+        self.known.retain(|id| {
+            if waiting_set.contains(id.as_str()) {
+                true
+            } else {
                 self.notifier.leave(id);
+                false
+            }
+        });
+        for id in waiting {
+            if !self.known.contains(&id) {
+                self.known.insert(id.clone());
+                self.notifier.arrive(id, now);
             }
         }
-        for id in &waiting {
-            if !self.known.contains(id) {
-                self.notifier.arrive(id.clone(), now);
-            }
-        }
-        self.known = waiting;
         if !is_muted {
             self.notifier.poll(now);
         }

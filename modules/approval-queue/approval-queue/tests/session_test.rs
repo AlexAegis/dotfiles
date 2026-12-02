@@ -74,11 +74,10 @@ struct Sent {
 }
 
 fn sent(queue: &QueueFolder, line: &Value, sender_is_own_user: bool) -> Sent {
-    let sender = Sender {
-        uid: if sender_is_own_user { 1000 } else { 1001 },
-        pid: process::id(),
-    };
-    sent_by(queue, line, sender, 1000)
+    let uid = rustix::process::getuid().as_raw();
+    let own = uid.wrapping_add(u32::from(!sender_is_own_user));
+    let pid = process::id();
+    sent_by(queue, line, Sender { uid, pid }, own)
 }
 
 fn sent_by(queue: &QueueFolder, line: &Value, sender: Sender, own_uid: u32) -> Sent {
@@ -474,21 +473,20 @@ fn should_refuse_a_new_session_of_a_user_that_has_the_most_sessions() {
             .report_session(&report_of(&format!("s{number}"), "agent"), 1000, false)
             .unwrap();
     }
-    assert_eq!(
-        queue
-            .report_session(&report_of("more", "agent"), 1000, false)
-            .unwrap_err()
-            .to_string(),
-        "User has 64 sessions with a state"
-    );
+    for (session, user) in [("more", "agent"), ("other", "other")] {
+        assert_eq!(
+            queue
+                .report_session(&report_of(session, user), 1000, false)
+                .unwrap_err()
+                .to_string(),
+            "User has 64 sessions with a state"
+        );
+    }
     let mut ended = report_of("more", "agent");
     ended.state = ReportedState::Ended;
     assert_eq!(queue.report_session(&ended, 1000, false).unwrap(), None);
     queue
         .report_session(&report_of("s0", "agent"), 1001, false)
-        .unwrap();
-    queue
-        .report_session(&report_of("other", "other"), 1000, false)
         .unwrap();
 }
 

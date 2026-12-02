@@ -266,12 +266,6 @@ impl QueueFolder {
         Some(title)
     }
 
-    /// Applies the report to the state of its session: stores the new
-    /// state in place of the one before, removes the state of a session that
-    /// ended, or keeps the state that a later report gave. Refuses a report
-    /// for the session of another user, a report that was sent after `now`
-    /// and a new session of a user that has `MAX_SESSIONS_OF_USER`. Returns
-    /// the state that the session has after it.
     pub fn report_session(
         &self,
         report: &SessionReport,

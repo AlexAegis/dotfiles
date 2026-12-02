@@ -457,10 +457,10 @@ seconds.
 
 `user` has the form of an account name: lowercase letters, digits, `_` and `-`.
 The service compares it with the sender of the connection. It refuses the name
-of the owner from another user. It also refuses another name from the owner. So
-a request of another user does not show as a request of the owner. The service
-cannot tell two other users apart: for them, the list shows the name that the
-request states.
+of the owner and `root` from another user. It also refuses another name from
+the owner. So a request of another user does not show as a request of the
+owner. The service cannot tell two other users apart: for them, the list shows
+the name that the request states.
 
 ### Judge
 
@@ -586,7 +586,8 @@ A refused report gets `{"error":"<reason>"}`:
 - a `sent_at` more than 5 seconds after the time of the service
 - `unless_waiting` with a `state` other than `idle`
 - a session whose stored state has another user
-- a new session of a user that has 64 sessions with a state
+- a new session beyond 64 sessions with a state for the owner, or 64 in total
+  across other users
 
 Limit: `pid` and the sender must be process IDs in the PID namespace of the
 service. The service refuses the report of a hook in another PID namespace, or
@@ -742,26 +743,29 @@ systemctl --user stop approval-queue.socket 'approval-queue@*.service' approval-
 systemctl --user status approval-queue.socket
 printf '%s\n' '{"version":1,"host":"check","user":"'"$USER"'","session":"check","folder":"/","mode":"default","tool":"Bash","input":{"command":"true"},"reason":null,"list_only":false}' |
 	socat -,ignoreeof UNIX-CONNECT:/run/approval-queue/request.sock
+printf '%s\n' '{"version":1,"kind":"session","host":"check","user":"'"$USER"'","session":"check","folder":"/","pid":'"$$"',"state":"idle","sent_at":'"$(date +%s)000"'}' |
+	socat -,ignoreeof UNIX-CONNECT:/run/approval-queue/request.sock
 ```
 
 The second command waits. The command center shows its request. An answer there
-prints the reply and ends the command. `cargo test` in `approval-queue` tests
-the request form, the files of the queue, whole connections, the keys of the
-list and what the list draws. The tests give the list its terminal events
-directly. Five tests run the list in a pseudo terminal through `setsid`,
-without a controlling terminal, so a change of the window size sends no
-SIGWINCH. They run a service process for each connection of a stand-in hook.
-Three of them answer the query of the list for key releases. Two of these send
-keys in the form of the keyboard protocol of kitty. One ignores the push of the
-flags and holds `a`. A fourth holds `a` without the protocol. No test covers
-the bracketed paste and focus reporting modes of a real terminal.
-The tests of `approval-queue-notify` run it with stand-ins for `busctl` and
-`systemd-run`. The tests of the sounds start a stand-in for
-`canberra-gtk-play`, so no test plays a sound. The tests of the tray run it on
-a session bus of their own (`dbus-daemon`) and click its menu through D-Bus
-(`busctl`). They and the tests of the sound socket fail where a sandbox refuses
-unix sockets. No test runs KWin, `ghostty`, `focus_list.js`,
-`canberra-gtk-play` or a desktop that draws the icon.
+prints the reply and ends the command. The third command reports an idle session
+without a reply. Send `"state":"ended"` to clear it. `cargo test` in
+`approval-queue` tests the request form, the files of the queue, whole
+connections, the keys of the list and what the list draws. The tests give the
+list its terminal events directly. Five tests run the list in a pseudo terminal
+through `setsid`, without a controlling terminal, so a change of the window size
+sends no SIGWINCH. They run a service process for each connection of a stand-in
+hook. Three of them answer the query of the list for key releases. Two of these
+send keys in the form of the keyboard protocol of kitty. One ignores the push of
+the flags and holds `a`. A fourth holds `a` without the protocol. No test covers
+the bracketed paste and focus reporting modes of a real terminal. The tests of
+`approval-queue-notify` run it with stand-ins for `busctl` and `systemd-run`.
+The tests of the sounds start a stand-in for `canberra-gtk-play`, so no test
+plays a sound. The tests of the tray run it on a session bus of their own
+(`dbus-daemon`) and click its menu through D-Bus (`busctl`). They and the tests
+of the sound socket fail where a sandbox refuses unix sockets. No test runs
+KWin, `ghostty`, `focus_list.js`, `canberra-gtk-play` or a desktop that draws
+the icon.
 
 To see a ping, send the request above: the icon flashes, then turns yellow.
 With high alert and no open list, a terminal with the list also opens and gets

@@ -225,11 +225,9 @@ impl Service<'_> {
         Ok(entry)
     }
 
-    /// Refuses a line that names the owner of the queue from another
-    /// sender, or another user from the owner.
     fn check_user(&self, user: &str, sender_is_own_user: bool) -> Result<()> {
         ensure!(
-            (user == self.own_user) == sender_is_own_user,
+            (user == self.own_user) == sender_is_own_user && (sender_is_own_user || user != "root"),
             "Line names a user other than its sender"
         );
         Ok(())

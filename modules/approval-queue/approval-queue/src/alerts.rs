@@ -1,7 +1,7 @@
 //! The waiting prompts with their pings and the settings of the owner.
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     path::PathBuf,
     sync::mpsc::{self, Receiver},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
@@ -126,7 +126,8 @@ impl Alerts {
             .pings_muted_until()
             .and_then(|until| queue_folder::muted_minutes(until, clock));
         let waiting = self.queue.waiting_ids()?;
-        self.kinds.retain(|id, _| waiting.contains(id));
+        let waiting_set: HashSet<&str> = waiting.iter().map(String::as_str).collect();
+        self.kinds.retain(|id, _| waiting_set.contains(id.as_str()));
         for id in &waiting {
             if !self.kinds.contains_key(id) {
                 let kind = self
