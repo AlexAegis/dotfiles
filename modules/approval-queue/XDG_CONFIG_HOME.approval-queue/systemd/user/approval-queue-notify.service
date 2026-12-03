@@ -11,7 +11,9 @@ After=approval-queue.socket
 # leftovers there. Reads each new entry one time, for its tool. Writes the
 # KWin script and the icons of the tray to the folder of the queue. Shows the
 # tray icon through the session bus. Starts busctl for KWin and systemd-run
-# for the terminal, which need that bus too.
+# for the terminal, which need that bus too. Binds sounds.socket in the folder
+# of the queue and starts canberra-gtk-play for each sound of a float-in, in
+# this unit and with its limits.
 [Service]
 ExecStart=%D/approval-queue/bin/approval-queue-notify
 # KWin keeps a loaded script when the process that loaded it ends
@@ -27,7 +29,7 @@ Restart=on-failure
 RestartSec=5
 MemoryMax=32M
 MemorySwapMax=0
-TasksMax=16
+TasksMax=20
 NoNewPrivileges=yes
 PrivateUsers=self
 ProtectSystem=strict

@@ -11,7 +11,13 @@ use ratatui::{
     widgets::{Block, BorderType},
 };
 
-use crate::button_looks::{ButtonLook, ButtonLooks};
+use crate::{
+    button_effects::{BUTTON_FLASH_MILLIS, moving_border},
+    button_looks::{ButtonLook, ButtonLooks},
+    button_press::{ButtonPress, PressLook},
+    effects,
+    key::Key,
+};
 
 pub const PRESSED_LOOK: Duration = Duration::from_millis(150);
 pub(crate) const BUTTON_AREA_HEIGHT: u16 = 3;
@@ -63,14 +69,8 @@ pub(crate) struct AnswerButtons {
     approve: ButtonState,
     decline: ButtonState,
     chosen: AnswerButton,
-    press: Option<Press>,
-}
-
-#[derive(Debug)]
-struct Press {
-    id: String,
-    button: AnswerButton,
-    until: Instant,
+    press: Option<ButtonPress>,
+    look: PressLook,
 }
 
 impl Default for AnswerButtons {
@@ -81,6 +81,7 @@ impl Default for AnswerButtons {
             decline: ButtonState::new(),
             chosen: AnswerButton::Approve,
             press: None,
+            look: PressLook::default(),
         };
         buttons.list.set(true);
         buttons
@@ -113,26 +114,33 @@ impl AnswerButtons {
         self.focus().prev();
     }
 
-    pub(crate) fn press(&mut self, id: &str, button: AnswerButton, now: Instant) {
-        self.press = Some(Press {
-            id: id.to_owned(),
-            button,
-            until: now + PRESSED_LOOK,
-        });
-        self.update_pressed_look(Some(id), now);
+    pub(crate) fn press(&mut self, press: ButtonPress, now: Instant) {
+        let id = press.id.clone();
+        self.press = Some(press);
+        self.update_pressed_look(Some(&id), now);
+    }
+
+    pub(crate) fn release(&mut self, key: Option<&Key>, now: Instant) {
+        if let Some(press) = &mut self.press {
+            press.release(key, now);
+        }
     }
 
     pub(crate) fn update_pressed_look(&mut self, selected: Option<&str>, now: Instant) {
-        if self.press.as_ref().is_some_and(|press| now >= press.until) {
+        if self.press.as_ref().is_some_and(|press| press.is_over(now)) {
             self.press = None;
         }
-        let pressed = self
+        self.look = self
             .press
             .as_ref()
             .filter(|press| Some(press.id.as_str()) == selected)
-            .map(|press| press.button);
-        self.approve.armed = pressed == Some(AnswerButton::Approve);
-        self.decline.armed = pressed == Some(AnswerButton::Decline);
+            .map_or_else(PressLook::default, |press| press.look_at(now));
+        self.approve.armed = self.look.sunk == Some(AnswerButton::Approve);
+        self.decline.armed = self.look.sunk == Some(AnswerButton::Decline);
+    }
+
+    pub(crate) fn animates(&self) -> bool {
+        self.press.is_some()
     }
 
     pub(crate) fn pressed(&self) -> Option<AnswerButton> {
@@ -141,7 +149,7 @@ impl AnswerButtons {
             .find(|button| self.state(*button).armed)
     }
 
-    pub(crate) fn draw(&self, frame: &mut Frame, area: Rect, looks: ButtonLooks) {
+    pub(crate) fn draw(&self, frame: &mut Frame, area: Rect, looks: ButtonLooks, now_millis: u64) {
         let [approve_area, decline_area] =
             Layout::horizontal([Constraint::Length(BUTTON_WIDTH); 2])
                 .spacing(BUTTON_GAP)
@@ -151,13 +159,31 @@ impl AnswerButtons {
             (AnswerButton::Approve, approve_area),
             (AnswerButton::Decline, decline_area),
         ] {
+            let state = self.state(button);
+            let shake = self
+                .look
+                .shake
+                .filter(|(shaken, _)| *shaken == button)
+                .map_or(0, |(_, offset)| offset);
             draw_button(
                 frame,
                 button_area,
-                button,
-                self.state(button),
-                looks.of_button(button),
+                (button, looks.of_button(button)),
+                state,
+                shake,
             );
+            let buffer = frame.buffer_mut();
+            if state.focus.get() {
+                moving_border(buffer, button_area, now_millis);
+            }
+            if let Some((_, after)) = self.look.flash.filter(|(flashed, _)| *flashed == button) {
+                effects::flash(
+                    buffer,
+                    button_area.inner(Margin::new(1, 1)),
+                    after,
+                    BUTTON_FLASH_MILLIS,
+                );
+            }
         }
     }
 
@@ -186,18 +212,17 @@ impl AnswerButtons {
 fn draw_button(
     frame: &mut Frame,
     area: Rect,
-    button: AnswerButton,
+    (button, look): (AnswerButton, ButtonLook),
     state: &ButtonState,
-    look: ButtonLook,
+    shake: i8,
 ) {
     let (base, pressed) = button.colors(look);
-    let border = if state.focus.get() {
-        BorderType::Thick
-    } else {
-        BorderType::Plain
-    };
     let (key, rest) = button.label();
-    let indent = if state.armed { "  " } else { " " };
+    let indent = match (state.armed, shake) {
+        (true, _) | (false, 1..) => "  ",
+        (false, ..0) => "",
+        (false, 0) => " ",
+    };
     let label = Line::from(vec![
         Span::raw(indent),
         Span::styled(key, Style::new().add_modifier(Modifier::UNDERLINED)),
@@ -208,7 +233,7 @@ fn draw_button(
         .style(base)
         .focus_style(base.add_modifier(Modifier::BOLD))
         .armed_style(pressed)
-        .block(Block::bordered().border_type(border));
+        .block(Block::bordered().border_type(BorderType::Plain));
     frame.render_stateful_widget(widget, area, &mut state.clone());
     let buffer = frame.buffer_mut();
     let face = area.inner(Margin::new(1, 1));

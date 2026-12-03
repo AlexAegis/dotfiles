@@ -40,7 +40,7 @@ fn should_draw_at_each_small_size_without_a_panic() {
                 let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
                 terminal
                     .draw(|frame| {
-                        list_view::draw(frame, &state, UNIX_EPOCH);
+                        list_view::draw(frame, &state, UNIX_EPOCH, 0);
                     })
                     .unwrap();
             }
@@ -129,7 +129,7 @@ fn should_show_the_notice_above_the_keys() {
     let start = Instant::now();
     let mut state = ListState::default();
     state.refresh(vec![push()], start);
-    state.press(Key::Character('a'), start);
+    state.press(Key::Character('q'), start);
     let lines = screen(&state, 5);
     assert_eq!(
         lines[22],

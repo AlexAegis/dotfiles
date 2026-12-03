@@ -3,36 +3,46 @@ mod queue_folder_setup;
 
 use std::{
     cell::Cell,
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 use approval_queue::{
+    button_effects::{MOVING_BORDER_STEP_MILLIS, ring_of},
     buttons::AnswerButton,
+    float_in_sound::FloatInSound,
+    float_ins::{FLOAT_IN_LANDING_MILLIS, FLOAT_IN_SLIDE_MILLIS},
+    judge_deadlines::millis_of,
     judge_lines::{GivenVerdict, Verdict},
     judge_state::{JudgeState, Judgment},
     key::Key,
-    list_clock::{ANIMATION_FRAME, ListClock},
+    list_clock::{ANIMATION_FRAME, ListClock, MOVING_BORDER_FRAME},
     list_pass::list_pass,
     list_state::ListState,
     queue_folder::QueueFolder,
+    verdict_badge::Badge,
 };
 use list_screen::{assert_shows, lines_of};
 use queue_folder_setup::{entry, queue};
-use ratatui::{Terminal, backend::TestBackend};
+use ratatui::{Terminal, backend::TestBackend, layout::Rect};
 
 const CLOCK_STEP: Duration = Duration::from_millis(100);
 
 struct MovingClock {
     start: Instant,
     now: Cell<Instant>,
+    wall: Cell<SystemTime>,
 }
 
 impl MovingClock {
     fn new() -> Self {
         let start = Instant::now();
+        let ring = ring_of(Rect::new(0, 0, 11, 3)).len() as u64;
+        let border_round = MOVING_BORDER_STEP_MILLIS * ring;
+        let real = millis_of(SystemTime::now());
         Self {
             start,
             now: Cell::new(start),
+            wall: Cell::new(UNIX_EPOCH + Duration::from_millis(real - real % border_round)),
         }
     }
 
@@ -72,6 +82,7 @@ impl ListLoop {
             &mut self.state,
             &mut self.list_clock,
             || moving_clock.tick(),
+            || moving_clock.wall.get(),
         )
         .unwrap()
     }
@@ -109,10 +120,11 @@ fn should_let_the_focus_keys_act_on_the_buttons_that_the_pass_drew() {
     let _waiting = queue.add(&entry("Bash")).unwrap();
     let mut list = ListLoop::new();
     list.pass(&queue);
-    assert_shows(&list.lines(), "│ Approve │ │ Decline │");
+    assert_shows(&list.lines(), " Approve │ │ Decline │");
     let now = list.moving_clock.now.get();
-    list.state.press(Key::Tab, now);
     assert_eq!(list.state.focused_button(), Some(AnswerButton::Approve));
+    list.state.press(Key::Right, now);
+    assert_eq!(list.state.focused_button(), Some(AnswerButton::Decline));
     list.terminal.backend_mut().resize(80, 16);
     list.pass(&queue);
     assert!(!list.lines().iter().any(|line| line.contains("│ Approve │")));
@@ -127,18 +139,48 @@ fn should_draw_the_pressed_look_and_wait_one_frame_while_it_runs() {
     let _waiting = queue.add(&entry("Bash")).unwrap();
     let mut list = ListLoop::new();
     list.pass(&queue);
-    let after_quiet_time = list.moving_clock.after(1000);
-    list.moving_clock.now.set(after_quiet_time);
-    assert!(
-        list.state
-            .press(Key::Character('a'), after_quiet_time)
-            .is_some()
-    );
+    let at_once = list.moving_clock.after(1);
+    list.moving_clock.now.set(at_once);
+    assert!(list.state.press(Key::Character('a'), at_once).is_some());
     assert_eq!(list.pass(&queue), ANIMATION_FRAME);
-    assert_shows(&list.lines(), "│  Approve│");
-    list.moving_clock.now.set(list.moving_clock.after(1400));
-    assert_eq!(list.pass(&queue), Duration::from_millis(150));
-    assert_shows(&list.lines(), "│ Approve │");
+    assert_shows(&list.lines(), "  Approve│");
+    list.moving_clock.now.set(list.moving_clock.after(400));
+    assert_eq!(list.pass(&queue), MOVING_BORDER_FRAME);
+    assert_shows(&list.lines(), " Approve │");
+}
+
+#[test]
+fn should_float_in_a_verdict_that_a_pass_reads_and_draw_every_frame_while_it_moves() {
+    let (_runtime_folder, queue) = queue();
+    let waiting = queue.add(&entry("Bash")).unwrap();
+    let review = JudgeState::InReview {
+        judging: false,
+        messages: 0,
+    };
+    queue
+        .set_judgment(
+            waiting.id(),
+            &Judgment {
+                state: review,
+                at: 0,
+            },
+        )
+        .unwrap();
+    let mut list = ListLoop::new();
+    assert_eq!(list.pass(&queue), MOVING_BORDER_FRAME);
+    let verdict = JudgeState::Judged(GivenVerdict {
+        verdict: Verdict::Capped,
+        reason: String::new(),
+        summary: String::new(),
+    });
+    let at = millis_of(list.moving_clock.wall.get());
+    queue
+        .set_judgment(waiting.id(), &Judgment { state: verdict, at })
+        .unwrap();
+    list.moving_clock.now.set(list.moving_clock.after(1000));
+    assert_eq!(list.pass(&queue), ANIMATION_FRAME);
+    let shown = list.state.effects().float_ins().shown(1_000).count();
+    assert_eq!(shown, 1);
 }
 
 #[test]
@@ -170,4 +212,93 @@ fn should_read_the_judgment_of_a_draft_whose_entry_left_and_show_that_the_judge_
         &list.lines(),
         "The judge declined the prompt. Esc closes the message.",
     );
+}
+
+fn given_dangerous() -> GivenVerdict {
+    GivenVerdict {
+        verdict: Verdict::Dangerous,
+        reason: "Not its folder".to_owned(),
+        summary: String::new(),
+    }
+}
+
+#[test]
+fn should_float_in_the_decline_of_the_judge_that_a_pass_reads_for_a_prompt_that_left() {
+    let (_runtime_folder, queue) = queue();
+    let mut waiting = queue.add(&entry("Bash")).unwrap();
+    let dangerous = Judgment {
+        state: JudgeState::Judged(given_dangerous()),
+        at: 0,
+    };
+    queue.set_judgment(waiting.id(), &dangerous).unwrap();
+    let mut list = ListLoop::new();
+    list.pass(&queue);
+    let declined = Judgment {
+        state: JudgeState::DeclinedByJudge(given_dangerous()),
+        at: 12_500,
+    };
+    queue.set_judgment(waiting.id(), &declined).unwrap();
+    waiting.keep_judgment();
+    drop(waiting);
+    list.moving_clock.now.set(list.moving_clock.after(1000));
+    assert_eq!(list.pass(&queue), ANIMATION_FRAME);
+    assert_eq!(list.state.entries().len(), 0);
+    let events: Vec<Badge> = list
+        .state
+        .effects()
+        .float_ins()
+        .shown(1_000)
+        .map(|item| item.event)
+        .collect();
+    assert_eq!(events, [Badge::DeclinedByJudge]);
+    list.moving_clock
+        .now
+        .set(list.moving_clock.after(1000 + FLOAT_IN_SLIDE_MILLIS));
+    list.pass(&queue);
+    assert_shows(&list.lines(), "<!> DECLINED <!>");
+    let sounds = list.state.take_sounds();
+    assert_eq!(
+        sounds
+            .iter()
+            .map(|request| request.sound)
+            .collect::<Vec<_>>(),
+        [FloatInSound::Thud]
+    );
+}
+
+#[test]
+fn should_end_the_motion_of_a_float_in_on_the_monotonic_clock_after_the_wall_clock_steps_back() {
+    let (_runtime_folder, queue) = queue();
+    let waiting = queue.add(&entry("Bash")).unwrap();
+    let review = JudgeState::InReview {
+        judging: false,
+        messages: 0,
+    };
+    queue
+        .set_judgment(
+            waiting.id(),
+            &Judgment {
+                state: review,
+                at: 0,
+            },
+        )
+        .unwrap();
+    let mut list = ListLoop::new();
+    list.pass(&queue);
+    let verdict = Judgment {
+        state: JudgeState::Judged(GivenVerdict {
+            verdict: Verdict::Capped,
+            reason: String::new(),
+            summary: String::new(),
+        }),
+        at: 0,
+    };
+    queue.set_judgment(waiting.id(), &verdict).unwrap();
+    list.moving_clock.now.set(list.moving_clock.after(1000));
+    assert_eq!(list.pass(&queue), ANIMATION_FRAME);
+    let wall = list.moving_clock.wall.get();
+    list.moving_clock.wall.set(wall - Duration::from_secs(3600));
+    let landed = 1000 + FLOAT_IN_SLIDE_MILLIS + FLOAT_IN_LANDING_MILLIS;
+    list.moving_clock.now.set(list.moving_clock.after(landed));
+    assert_eq!(list.pass(&queue), MOVING_BORDER_FRAME);
 }

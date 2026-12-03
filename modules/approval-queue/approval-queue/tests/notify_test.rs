@@ -106,7 +106,7 @@ fn entry() -> Entry {
         mode: "auto".to_owned(),
         tool: "Bash".to_owned(),
         title: None,
-        risk: None,
+        title_pending: false,
         input: Map::new(),
         reason: None,
         list_only: false,

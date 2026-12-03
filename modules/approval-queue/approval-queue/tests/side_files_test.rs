@@ -5,7 +5,7 @@ use std::{
     time::{Duration, SystemTime},
 };
 
-use approval_queue::{answer::Answer, request::Risk};
+use approval_queue::answer::Answer;
 use queue_folder_setup::{answers, entry, names, queue};
 
 #[test]
@@ -42,29 +42,52 @@ fn should_keep_a_new_temporary_answer_and_remove_an_old_one() {
 }
 
 #[test]
-fn should_list_an_entry_with_its_risk_and_remove_the_risk_with_the_entry() {
+fn should_list_an_entry_with_its_pending_title_call_and_remove_the_mark_with_the_entry() {
     let (runtime_folder, queue) = queue();
     let waiting = queue.add(&entry("Bash")).unwrap();
     let other = queue.add(&entry("Bash")).unwrap();
-    queue.set_risk(waiting.id(), Risk::Ok).unwrap();
-    queue.set_risk(waiting.id(), Risk::Dangerous).unwrap();
-    assert!(queue.set_risk("../x", Risk::Ok).is_err());
-    let folder = runtime_folder.path().join("approval-queue/risks");
-    fs::write(folder.join(other.id()), "safe").unwrap();
-    let risks: Vec<Option<Risk>> = queue
-        .waiting()
-        .unwrap()
-        .into_iter()
-        .map(|listed| listed.entry.risk)
-        .collect();
-    assert_eq!(risks, [Some(Risk::Dangerous), None]);
+    let pending = |queue: &approval_queue::queue_folder::QueueFolder| -> Vec<bool> {
+        queue
+            .waiting()
+            .unwrap()
+            .into_iter()
+            .map(|listed| listed.entry.title_pending)
+            .collect()
+    };
+    assert_eq!(pending(&queue), [false, false]);
+    queue.set_title_pending(waiting.id(), true).unwrap();
+    assert!(queue.set_title_pending("../x", true).is_err());
+    let folder = runtime_folder.path().join("approval-queue/title-calls");
+    fs::write(folder.join(other.id()), "failed").unwrap();
+    assert_eq!(pending(&queue), [true, false]);
+    queue.set_title_pending(waiting.id(), false).unwrap();
+    queue.set_title_pending(waiting.id(), false).unwrap();
+    assert_eq!(pending(&queue), [false, false]);
+    queue.set_title_pending(waiting.id(), true).unwrap();
     let id = waiting.id().to_owned();
     drop(waiting);
     assert!(!folder.join(&id).exists());
-    fs::write(folder.join(&id), "ok").unwrap();
+    fs::write(folder.join(&id), "pending").unwrap();
     queue.remove_leftovers().unwrap();
     assert!(!folder.join(&id).exists());
     assert!(folder.join(other.id()).exists());
+}
+
+#[test]
+fn should_create_no_risk_folder_and_remove_the_risks_that_an_older_service_left() {
+    let (runtime_folder, queue) = queue();
+    let folder = runtime_folder.path().join("approval-queue/risks");
+    assert!(!folder.exists());
+    queue.remove_leftovers().unwrap();
+    let waiting = queue.add(&entry("Bash")).unwrap();
+    fs::create_dir(&folder).unwrap();
+    fs::write(folder.join(waiting.id()), "ok").unwrap();
+    fs::write(folder.join("1-1"), "dangerous").unwrap();
+    queue.remove_leftovers().unwrap();
+    assert_eq!(names(&folder), [waiting.id().to_owned()]);
+    drop(waiting);
+    queue.remove_leftovers().unwrap();
+    assert_eq!(names(&folder), Vec::<String>::new());
 }
 
 #[test]

@@ -19,7 +19,10 @@ use approval_queue::{
     alerts::{Alerts, TrayCommand},
     list_window,
     queue_folder::QueueFolder,
-    queue_units, tray_icons,
+    queue_units,
+    sound_player::{CANBERRA_PLAYER, LONGEST_PLAY, Reaped, SoundPlayer},
+    sound_socket::SoundSocket,
+    tray_icons,
     tray_view::TrayView,
 };
 use ksni::{
@@ -196,6 +199,12 @@ fn run() -> Result<()> {
         .with_file_name("approval-queue");
     let queue = QueueFolder::in_runtime_folder(&runtime_folder);
     queue.create()?;
+    match SoundSocket::bind(queue.sound_socket()) {
+        Ok(socket) => {
+            thread::spawn(move || play_sounds(&socket));
+        }
+        Err(error) => eprintln!("Sounds of the list not played: {error:#}"),
+    }
     let mut alerts = Alerts::new(queue, settings_path);
     let (command_sender, commands) = mpsc::channel();
     let has_host = Arc::new(AtomicBool::new(true));
@@ -274,6 +283,28 @@ fn run() -> Result<()> {
                 None
             }
         };
+    }
+}
+
+fn play_sounds(socket: &SoundSocket) {
+    let mut player = SoundPlayer::new(CANBERRA_PLAYER);
+    loop {
+        let received = socket.receive();
+        if player.reap(Instant::now()) == Reaped::Stopped {
+            eprintln!("Sound player stopped after {} s", LONGEST_PLAY.as_secs());
+        }
+        match received {
+            Ok(Some(request)) => {
+                if let Err(error) = player.play(&request, Instant::now()) {
+                    eprintln!("Sound {} not played: {error}", request.sound.word());
+                }
+            }
+            Ok(None) => {}
+            Err(error) => {
+                eprintln!("Socket of the sounds unreadable: {error}");
+                thread::sleep(REFRESH_INTERVAL);
+            }
+        }
     }
 }
 

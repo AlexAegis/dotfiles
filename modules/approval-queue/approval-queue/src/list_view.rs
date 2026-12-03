@@ -14,6 +14,7 @@ use crate::{
     entry_row::draw_entry,
     entry_text::{SESSION_START, age, folder_name},
     judge_deadlines::millis_of,
+    list_clock::DrawClocks,
     list_state::{DrawnPane, ListState},
     queue_folder,
     session_state::{Activity, ListedSession},
@@ -30,7 +31,16 @@ const TWO_COLUMN_WIDTH: u16 = 100;
 /// The most sessions that the part below the prompts shows.
 const SHOWN_SESSIONS: u16 = 8;
 
-pub fn draw(frame: &mut Frame, state: &ListState, now: SystemTime) -> DrawnPane {
+pub fn draw(
+    frame: &mut Frame,
+    state: &ListState,
+    now: SystemTime,
+    effects_millis: u64,
+) -> DrawnPane {
+    let clocks = DrawClocks {
+        wall_millis: millis_of(now),
+        effects_millis,
+    };
     let [body_area, footer_area] =
         Layout::vertical([Constraint::Min(6), Constraint::Length(2)]).areas(frame.area());
     let session_count = u16::try_from(state.sessions().len()).unwrap_or(u16::MAX);
@@ -66,11 +76,11 @@ pub fn draw(frame: &mut Frame, state: &ListState, now: SystemTime) -> DrawnPane 
         .areas(body_area)
     };
     let session_height = session_area.height;
-    draw_list(frame, list_area, state, now);
+    draw_list(frame, list_area, state, now, clocks);
     if session_height > 0 {
         draw_sessions(frame, session_area, state.sessions(), now);
     }
-    let drawn_pane = draw_pane(frame, pane_area, state, millis_of(now));
+    let drawn_pane = draw_pane(frame, pane_area, state, clocks);
     let notice = state.notice().map(visible_line);
     let footer = match (state.message(), state.question_text()) {
         (Some(_), _) if state.message_is_of_selected() => {
@@ -87,16 +97,24 @@ pub fn draw(frame: &mut Frame, state: &ListState, now: SystemTime) -> DrawnPane 
         (None, None) => [notice.unwrap_or_default(), KEYS.to_owned()],
     };
     frame.render_widget(Paragraph::new(footer.map(Line::from).to_vec()), footer_area);
+    let window = frame.area();
+    state
+        .effects()
+        .float_ins()
+        .draw(frame.buffer_mut(), window, effects_millis);
     drawn_pane
 }
 
-fn draw_list(frame: &mut Frame, area: Rect, state: &ListState, now: SystemTime) {
+fn draw_list(
+    frame: &mut Frame,
+    area: Rect,
+    state: &ListState,
+    now: SystemTime,
+    clocks: DrawClocks,
+) {
     let mute = state
         .pings_muted_until()
         .and_then(|until| queue_folder::muted_minutes(until, now));
-    let now = now
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |since| since.as_secs());
     let count = state.entries().len();
     let mut block = Block::bordered().title(format!(" approval-queue: {count} waiting "));
     // A stopped queue sends no pings, so the border leaves out the mute
@@ -130,7 +148,7 @@ fn draw_list(frame: &mut Frame, area: Rect, state: &ListState, now: SystemTime) 
             entry_area,
             listed,
             state,
-            now,
+            clocks,
             selected == Some(index),
         );
         top = top.saturating_add(ENTRY_HEIGHT);

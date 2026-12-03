@@ -37,8 +37,8 @@ above the right one.
   - Line 2: the title of the request. For a request without one: the tool with
     the command or the file of the call, else with the whole input, at most
     144 characters. At the right: the state of the judge, see
-    [Judge](#judge). For a prompt without a judge: how risky the call looks,
-    when the hook said it, see [Risk](#risk).
+    [Judge](#judge). The title moves while its hook writes a better one, see
+    [Motion](#motion).
   - Line 3: user, tool, name of the folder, start of the session ID.
   - The border counts the entries above and below the shown ones. Its lower
     edge shows `queue stopped` while the socket is gone, see
@@ -57,23 +57,30 @@ above the right one.
     then, for `waits` the first thing that the session waits for and the count
     of the others, user, start of the session ID.
 - Right: the selected prompt in full: user, harness, permission mode, session,
-  folder, the reason of a guard hook that asked, the state of the judge with
-  the reason and the summary of its verdict, the title and the input of the
-  tool. A `description` of the input that equals the title is not shown again.
-  The border counts the lines above and below. With no prompt:
-  `No prompt waits`, or, while the queue is stopped, first the command that
-  starts it, so that a small pane still shows it.
+  folder, the reason of a guard hook that asked, the state of the judge, the
+  title and the input of the tool. A `description` of the input that equals
+  the title is not shown again. The border counts the lines above and below.
+  With no prompt: `No prompt waits`, or, while the queue is stopped, first the
+  command that starts it, so that a small pane still shows it.
+  - A verdict shows as a badge of 3 lines in the upper-right corner, one line
+    below the first line of the prompt, with the summary and the reason of the
+    judge below it. The text of the prompt wraps beside that column. A pane
+    with fewer than 50 columns inside shows the verdict, its reason and its
+    summary as lines of text in place of the badge. See [Motion](#motion).
   - Below the prompt: a green `Approve` and a red `Decline` button in the
     lower-right corner, each 3 lines tall with its border, with the key `m` at
     their left. The upper and left edges of a button are light, the lower and
-    right edges dark. The focused button has a thick border. A press shows the
-    button sunken for 150 ms: the light and dark edges swap, the background
-    gets lighter and the label moves one cell to the right. A pane with fewer
+    right edges dark. On the border of the focused button, a thick part of 4
+    cells moves around. A press shows the button sunken until its key goes up,
+    or for 150 ms in a terminal that reports no key release: the light and
+    dark edges swap, the background gets lighter and the label moves one cell
+    to the right. Then its face flashes light for 200 ms. A pane with fewer
     than 23 columns or 7 lines inside, or 8 lines with a message, shows the
     keys `a`, `d` and `m` in one line in place of the buttons. A question
     dialog shows its keys in one line.
   - A button is grey while the judge keeps it from an answer, see
-    [Judge](#judge). A grey button takes no press. The line of keys shows the
+    [Judge](#judge). A grey button takes no press: its label shakes left and
+    right for 300 ms. The line of keys shows the
     key of a grey button grey too. Before a decline of the judge, the face of
     `Decline` fills in light red from the left, up to the deadline.
   - The command of a `Bash` call has the colors of a shell script.
@@ -93,8 +100,10 @@ above the right one.
     that follow have none. The list keeps the lines of the last prompt that it
     drew, so it colors a long script one time and not at each draw.
 - The list reads the files of the queue again 250 ms after its last read
-  ended. While a button shows its press or `Decline` fills, the list draws
-  every 30 ms.
+  ended. While something moves, the list draws every 30 ms: a press, the fill
+  of `Decline`, a review, a pending title and each motion of
+  [Motion](#motion). While only the border of a focused button moves, it draws
+  every 80 ms.
 
 | Key                | Effect                                          |
 | ------------------ | ----------------------------------------------- |
@@ -114,39 +123,50 @@ above the right one.
 - An answer names its entry by ID. The selection stays on its entry while other
   entries come and go.
 - When the selected entry leaves, the oldest entry gets the selection.
-- The focus starts on the list, where Enter has no function. Tab moves it to
-  the button that had it last, at first `Approve`, and back to the list. `a`
-  and `d` press their button and leave the focus where it is. A press answers
-  at the key press. Left, Right, Tab and Shift-Tab move the focus only while
-  the pane shows the buttons. The focus goes back to the list when another
-  prompt gets the selection and when the pane stops showing the buttons, such
-  as in a smaller window. In an open message or own answer, and in a question
-  dialog, Enter keeps its meaning.
+- The focus starts on `Approve` for each prompt that gets the selection, so
+  Enter approves it. Tab moves the focus to the list and back to the button
+  that had it last. `a` and `d` press their button and leave the focus where
+  it is. Left, Right, Tab and Shift-Tab move the focus only while the pane
+  shows the buttons. The focus goes back to the list when the pane stops
+  showing the buttons, such as in a smaller window, and stays there when they
+  come back. In an open message or own answer, and in a question dialog, Enter
+  keeps its meaning.
 - The list does not capture the mouse, so the terminal keeps its text
   selection. A click on a button does nothing.
-- The list takes `a`, `d`, Enter on a button, `s`, `S`, `u` and `q` only after 1
-  second without a key press, pasted text, a new selection by the list, a new
-  state of the judge for the selected prompt, a grey button of that prompt that
-  turned active or a new focus of its window. A key that the list does not use
-  counts as a key press too. A key meant for the entry that left then does not
-  answer the next one.
-  Text typed into the list without a pause of 1 second sends no answer, except
-  with its first key: an `a` or `d` there answers one prompt. An `s` or `S`
-  there mutes the pings. An `m` in such text opens a message with the rest of
-  the text, which sends nothing (owner, 2026-11-22). The message field above the
-  buttons shows that text, and the next answer to that prompt sends it.
+- `a`, `d` and Enter on a button answer at the key press, also right after a
+  new selection, a new state of the judge or a ping.
+- In a terminal with the keyboard protocol of kitty, such as `ghostty`, the
+  list turns on the reports of key releases and repeats, and turns them off
+  when it quits. A button then stays sunken while its key is down. A held
+  `a`, `d` or Enter answers one time: its repeats and its release answer
+  nothing. The other keys repeat as usual. While a message or own answer is
+  open, the reports are off, so AltGr and dead keys type their characters.
+- In a terminal without key releases, a press of `a`, `d` or Enter within 0.7
+  seconds of the last press of the same key answers nothing, with the notice
+  `No answer: the same key came again within 0.7 seconds`. So the repeats of
+  a held key do not answer the next prompt. A press that waited in the input
+  while the list was busy counts from the time when the list last found no
+  waiting input. So the repeats that wait through a stall of the list count as
+  one hold. The list uses this rule also in a terminal with the protocol of
+  kitty until the first key release arrives, at the start and after a message
+  or own answer closes.
+- The list takes `s`, `S`, `u` and `q` only after 1 second without a key press,
+  pasted text, a new selection by the list, a new state of the judge for the
+  selected prompt, a grey button of that prompt that turned active or a new
+  focus of its window. A key that the list does not use counts as a key press
+  too.
 - A ping gives the window of the list the focus. Keys that the owner types for
-  another window in the second after that answer no prompt, change no mute and
-  do not quit with `q`. An open message or own answer then takes a key or pasted
-  text only after 1 second without either. The keys that select, scroll and
-  move the focus, and Ctrl-C, act at once. A terminal that does not report the
-  focus gives no such second.
+  another window in the second after that change no mute and do not quit with
+  `q`. An open message or own answer then takes a key or pasted text only
+  after 1 second without either. A terminal that does not report the focus
+  gives no such second.
 - A key without a function gets a notice with its name, such as
   `Key Alt+a has no function`.
 - With Caps Lock on, `s` arrives as `S` and mutes for 1 hour.
 - `a`, `d` and Enter on a button act on the buttons as the last draw showed
   them: a grey button answers nothing, with the notice
-  `Approve is grey and takes no press` or the same for `Decline`.
+  `Approve is grey and takes no press` or the same for `Decline`. Its label
+  shakes.
 - `m` opens the message field above the buttons. Each key is then text of the
   message, also when the prompt leaves the queue in that time. Enter or Esc
   closes the field and keeps the text of at most 500 characters. The next answer
@@ -180,9 +200,6 @@ above the right one.
     selected.
   - Enter at the last question sends the answers. `d` declines the prompt, as
     for a permission prompt. `a` does not answer a question.
-  - The Enter that sends and `d` obey the rule of 1 second without a key. The
-    keys that mark an option, show another question or open a text act at
-    once: they send nothing.
   - Another prompt of that tool, such as one with an option that the queue
     does not take as an answer, shows as its input, with the buttons of a
     permission prompt. An approval there leaves the dialog to the terminal.
@@ -190,6 +207,53 @@ above the right one.
   prompt and refuses a later one.
 - After the last list quits, the prompts stay in the queue, except those with
   `list_only`.
+
+### Motion
+
+Motion changes only what the list shows. No key acts in another way while
+something moves. The list answers nothing by itself.
+
+- Badge of a verdict:
+
+  | Verdict                 | Badge                                 |
+  | ----------------------- | ------------------------------------- |
+  | `capped`                | `SAFE` and `auto approval off`, green |
+  | `suspicious`            | `SUSPICIOUS`, yellow                  |
+  | `dangerous`             | `DANGEROUS`, red                      |
+  | `declined by the judge` | `DECLINED` and `by the judge`, red    |
+
+  The badge slides in from the right in 300 ms when the verdict comes while
+  the list is open. A new verdict of the same prompt slides the badge out in
+  200 ms, then the new badge slides in. The verdicts that the list finds at
+  its first read show at once. An answer of the owner does not change the
+  badge: the float-in of the prompt shows the answer.
+
+- Float-ins: an event of 1 or 2 words in the middle of the upper edge of the
+  window, on a light background with a white lower edge. A verdict that comes
+  while the list is open adds one: `SAFE`, `SUSPICIOUS` or the large
+  `DANGEROUS` of 3 lines. The decline of the judge adds the large `DECLINED`,
+  also when the prompt left the queue before the list read that state. Each
+  new one goes below the others, at most 5.
+  - It slides in from the right in 400 ms with sparkles. A small one then
+    flashes for 150 ms. A large one then drops half a line: a shadow line
+    shows between its text and its white edge.
+  - At the end of the slide, `approval-queue-notify` plays a click for a small
+    one and a thud for a large one, see [Sounds](#sounds).
+  - An answer of the owner changes the first event of that prompt in place,
+    with sparkles and a flash of 400 ms: `LGTM!` or `DECLINED`. A prompt
+    without an event gets none. The decline of the judge changes a shown
+    event of its prompt in the same way.
+  - Each event leaves 10 seconds after its last change.
+- In review: the state of the row and of the title bar of the pane shows white
+  text on blue stripes that move one cell every 120 ms. Every 1.5 seconds, for
+  200 ms, one or two letters of the state of the row jump one line up. The
+  state in the title bar stays in its line. Every 2 seconds a small bubble
+  grows and pops at one end, in 450 ms. Each message of the conversation
+  flashes the mark for 200 ms. `waiting for a judge` stays still.
+- Title: while the hook writes a title (`{"title_call":"pending"}`), a wave of
+  light and dark moves over the title in the row and in the pane. A new title
+  then shows with a bright band that moves from left to right in 600 ms.
+- A focused button and a pressed button, see the buttons above.
 
 ## Notify
 
@@ -295,6 +359,26 @@ still runs:
 journalctl --user -u approval-queue-notify.service
 ```
 
+### Sounds
+
+`approval-queue-notify` plays the sounds of the float-ins of an open list, as
+sounds of the freedesktop theme through `canberra-gtk-play`:
+
+| Float-in | Sound                 |
+| -------- | --------------------- |
+| small    | `audio-volume-change` |
+| large    | `dialog-warning`      |
+
+- The list sends each sound to `sounds.socket` in the queue folder when the
+  float-in lands. A list that sees the landing 1 second late or later sends
+  none.
+- The service starts the player and does not wait for it. It plays the same
+  sound of a prompt one time in 2 seconds, so two open lists give one sound.
+- One sound plays at a time. A sound that comes while another plays is
+  dropped. The service stops a player that still runs after 3 seconds.
+- Without `canberra-gtk-play`, or without the theme, the journal has the
+  failure and no sound plays.
+
 ## Requests
 
 One JSON line, at most 65536 bytes with the newline. Each field but `title` is
@@ -369,13 +453,14 @@ applies its deadlines.
 
 Lines of the hook after the request, each at most 2048 bytes with the newline:
 
-| Line                                                              | Effect                                                     |
-| ----------------------------------------------------------------- | ---------------------------------------------------------- |
-| `{"judge":"started"}`                                             | within 2 seconds of the request: a review starts           |
-| `{"judge":"message"}`                                             | one message of the judged conversation: no state change    |
-| `{"judge":"verdict","verdict":"<word>","reason":"","summary":""}` | the verdict: `capped`, `suspicious` or `dangerous`         |
-| `{"judge":"failed"}`                                              | no verdict: the prompt is `not judged`                     |
-| `{"title_call":"pending"}`, `{"title_call":"failed"}`             | the state of the call that writes the title: no effect yet |
+| Line                                                              | Effect                                                  |
+| ----------------------------------------------------------------- | ------------------------------------------------------- |
+| `{"judge":"started"}`                                             | within 2 seconds of the request: a review starts        |
+| `{"judge":"message"}`                                             | one message of the judged conversation: no state change |
+| `{"judge":"verdict","verdict":"<word>","reason":"","summary":""}` | the verdict: `capped`, `suspicious` or `dangerous`      |
+| `{"judge":"failed"}`                                              | no verdict: the prompt is `not judged`                  |
+| `{"title_call":"pending"}`                                        | the call that writes the title runs: the title moves    |
+| `{"title_call":"failed"}`                                         | that call ended without a title: the title stops moving |
 
 - `reason`: at most 200 characters. `summary`: at most 400 characters.
   Neither has a character of the Unicode categories Cc and Cf.
@@ -427,24 +512,17 @@ open:
   An open message field on that prompt keeps its text.
 - The service approves nothing by itself.
 
-### Risk
+### Marks
 
-A later line of a request can also say how risky the call looks:
-`{"title":"<text>","risk":"<word>"}`. The list shows the risk at the right of
-the title of the entry and in the title bar of the pane of the prompt. The mark
-is not bold, also over the bold title. A row or a title bar too narrow for the
-mark beside the kind and the tool leaves the mark out:
+The state of the judge shows at the right of the title of the entry and in the
+title bar of the pane of the prompt. The mark is not bold, also over the bold
+title. A row or a title bar too narrow for the mark beside the kind and the
+tool leaves the mark out. A verdict also shows as the badge of the pane, see
+[Motion](#motion).
 
-| `risk`       | Mark         | Colors          |
-| ------------ | ------------ | --------------- |
-| `ok`         | `okay`       | black on green  |
-| `suspicious` | `suspicious` | black on yellow |
-| `dangerous`  | `dangerous`  | white on red    |
-
-A line with another word is a line of another form. A service before this
-version takes no line with a `risk`. The mark is a hint and no check: the
-program that chose it read text that the session wrote. That text can try to
-mislead it. A later line without a `risk` keeps the risk before.
+A title line of a hook before the judge can have the key `risk`, such as
+`{"title":"<text>","risk":"ok"}`. The service takes the title and ignores the
+key: the verdict of the judge replaces that mark.
 
 ### Session Reports
 
@@ -510,8 +588,12 @@ its process takes the lock right after it creates the file.
   process locks.
 - `titles/<id>`: the later title of that entry, when its hook sent one. The
   service process removes it with the entry.
-- `risks/<id>`: the risk of that entry, when its hook sent one. The service
-  process removes it with the entry.
+- `title-calls/<id>`: `pending` while the hook of that entry writes its title,
+  from `{"title_call":"pending"}` to its title line or
+  `{"title_call":"failed"}`. The service process removes it with the entry.
+- `risks/<id>`: the risk mark of a service process of an earlier version. The
+  service creates no such folder. The lists and the service processes remove
+  each file whose entry left.
 - `judgments/<id>`: the state of the judge for that entry, with its time in
   milliseconds since 1970, after the first state. The first state, `waiting`,
   is the field `judge` of the entry file. The service process removes the file
@@ -533,6 +615,8 @@ its process takes the lock right after it creates the file.
 - `focus-list.js`: the KWin script of the last ping.
 - `icons/`: the icons of the tray, as an icon theme folder.
 - `pings-muted-until`: the end of a mute, in seconds since 1970.
+- `sounds.socket`: the datagram socket of `approval-queue-notify` for the
+  sounds of the float-ins. A list sends `click <id>` or `thud <id>` there.
 
 `$XDG_STATE_HOME/approval-queue`:
 
@@ -638,14 +722,20 @@ The second command waits. Its request shows in `approval-queue`. An answer there
 prints the reply and ends the command. `cargo test` in `approval-queue` tests
 the request form, the files of the queue, whole connections, the keys of the
 list and what the list draws. The tests give the list its terminal events
-directly. One test runs the list in a pseudo terminal through `setsid --ctty`,
-with a service process for each connection of a stand-in hook. No test covers
+directly. Five tests run the list in a pseudo terminal through `setsid`,
+without a controlling terminal, so a change of the window size sends no
+SIGWINCH. They run a service process for each connection of a stand-in hook.
+Three of them answer the query of the list for key releases. Two of these send
+keys in the form of the keyboard protocol of kitty. One ignores the push of the
+flags and holds `a`. A fourth holds `a` without the protocol. No test covers
 the bracketed paste and focus reporting modes of a real terminal.
 The tests of `approval-queue-notify` run it with stand-ins for `busctl` and
-`systemd-run`. The tests of the tray run it on a session bus of their own
-(`dbus-daemon`) and click its menu through D-Bus (`busctl`). They fail where a
-sandbox refuses unix sockets. No test runs KWin, `ghostty`, `focus_list.js` or a
-desktop that draws the icon.
+`systemd-run`. The tests of the sounds start a stand-in for
+`canberra-gtk-play`, so no test plays a sound. The tests of the tray run it on
+a session bus of their own (`dbus-daemon`) and click its menu through D-Bus
+(`busctl`). They and the tests of the sound socket fail where a sandbox refuses
+unix sockets. No test runs KWin, `ghostty`, `focus_list.js`,
+`canberra-gtk-play` or a desktop that draws the icon.
 
 To see a ping, send the request above: the icon flashes, then turns yellow.
 With high alert and no open list, a terminal with the list also opens and gets

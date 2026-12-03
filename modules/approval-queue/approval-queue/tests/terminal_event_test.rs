@@ -20,7 +20,7 @@ fn listed(id: &str) -> ListedEntry {
             mode: "auto".to_owned(),
             tool: "Bash".to_owned(),
             title: None,
-            risk: None,
+            title_pending: false,
             input: Map::new(),
             reason: None,
             list_only: false,
@@ -103,7 +103,7 @@ fn should_take_a_key_with_ctrl_as_no_answer() {
 }
 
 #[test]
-fn should_start_the_quiet_time_at_a_key_that_the_list_does_not_use() {
+fn should_start_the_quiet_time_of_q_at_a_key_that_the_list_does_not_use() {
     for unused in [
         key(KeyCode::Char('d'), KeyModifiers::CONTROL),
         key(KeyCode::Insert, KeyModifiers::NONE),
@@ -111,10 +111,13 @@ fn should_start_the_quiet_time_at_a_key_that_the_list_does_not_use() {
         let (mut state, now) = list_with_2_entries_and_a_time_after_its_quiet_time();
         assert_eq!(take_event(&mut state, unused, now), None);
         assert_eq!(
-            take_event(&mut state, plain('a'), now + Duration::from_millis(999)),
+            take_event(&mut state, plain('q'), now + Duration::from_millis(999)),
             None
         );
-        assert_eq!(state.answer_of("1-1"), None);
+        assert_eq!(
+            state.notice(),
+            Some("Too early. Press the key after 1 second without a key.")
+        );
     }
 }
 
@@ -154,17 +157,17 @@ fn should_take_no_key_from_another_event() {
 }
 
 #[test]
-fn should_take_no_answer_right_after_the_window_got_the_focus() {
+fn should_quit_only_1_second_after_the_window_got_the_focus_but_answer_at_once() {
     let (mut state, now) = list_with_2_entries_and_a_time_after_its_quiet_time();
     assert_eq!(take_event(&mut state, Event::FocusGained, now), None);
     assert_eq!(
-        take_event(&mut state, plain('a'), now + Duration::from_millis(999)),
+        take_event(&mut state, plain('q'), now + Duration::from_millis(999)),
         None
     );
     let (mut state, now) = list_with_2_entries_and_a_time_after_its_quiet_time();
     take_event(&mut state, Event::FocusGained, now);
     assert_eq!(
-        take_event(&mut state, plain('a'), now + Duration::from_millis(1000)),
+        take_event(&mut state, plain('a'), now + Duration::from_millis(1)),
         Some(Action::Answer {
             id: "1-1".to_owned(),
             answer: Answer::ALLOW
@@ -173,7 +176,7 @@ fn should_take_no_answer_right_after_the_window_got_the_focus() {
 }
 
 #[test]
-fn should_keep_the_quiet_time_when_the_window_loses_the_focus() {
+fn should_answer_after_the_window_lost_the_focus() {
     let (mut state, now) = list_with_2_entries_and_a_time_after_its_quiet_time();
     assert_eq!(take_event(&mut state, Event::FocusLost, now), None);
     assert!(take_event(&mut state, plain('a'), now).is_some());

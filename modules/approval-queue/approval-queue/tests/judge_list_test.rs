@@ -7,7 +7,6 @@ use approval_queue::{
     judge_state::{JudgeState, Judgment},
     list_state::ListState,
     listed_entry::ListedEntry,
-    request::Risk,
 };
 use list_screen::{RECEIVED, assert_shows, buffer_of, lines_of, push, state_with};
 use ratatui::{buffer::Buffer, style::Color};
@@ -50,27 +49,34 @@ fn backgrounds_of_row(buffer: &Buffer, text: &str) -> Vec<Color> {
 }
 
 #[test]
-fn should_show_each_judge_state_in_place_of_the_risk_mark_in_the_row_and_the_pane() {
+fn should_show_each_judge_state_as_the_mark_of_the_row_and_the_pane() {
     let review = |judging| JudgeState::InReview {
         judging,
         messages: 0,
     };
-    for (state, mark) in [
-        (JudgeState::Waiting, "waiting"),
-        (review(false), "waiting for a judge"),
-        (review(true), "in review"),
-        (JudgeState::Judged(given(Verdict::Capped)), "safe"),
-        (JudgeState::Judged(given(Verdict::Suspicious)), "suspicious"),
-        (JudgeState::Judged(given(Verdict::Dangerous)), "dangerous"),
-        (JudgeState::NotJudged, "not judged"),
+    for (state, mark, is_in_head) in [
+        (JudgeState::Waiting, "waiting", true),
+        (review(false), "waiting for a judge", true),
+        (review(true), "in review", true),
+        (JudgeState::Judged(given(Verdict::Capped)), "safe", false),
+        (
+            JudgeState::Judged(given(Verdict::Suspicious)),
+            "suspicious",
+            false,
+        ),
+        (
+            JudgeState::Judged(given(Verdict::Dangerous)),
+            "dangerous",
+            false,
+        ),
+        (JudgeState::NotJudged, "not judged", true),
         (
             JudgeState::DeclinedByJudge(given(Verdict::Dangerous)),
             "declined by the judge",
+            false,
         ),
     ] {
-        let mut listed = with_state(state);
-        listed.entry.risk = Some(Risk::Ok);
-        let (state, _) = state_with(vec![listed]);
+        let (state, _) = state_with(vec![with_state(state)]);
         let lines = shown(&state, 0);
         assert!(
             lines[2].contains(&format!(" {mark} ││")),
@@ -82,23 +88,27 @@ fn should_show_each_judge_state_in_place_of_the_risk_mark_in_the_row_and_the_pan
             "{mark}: {}",
             lines[0]
         );
-        assert_shows(&lines, &format!("│judge: {mark} "));
-        assert!(!lines.iter().any(|line| line.contains(" okay ")), "{mark}");
+        assert_eq!(
+            lines.iter().any(|line| line.contains("│judge: ")),
+            is_in_head,
+            "{mark}"
+        );
     }
 }
 
 #[test]
-fn should_show_the_reason_and_the_summary_of_a_verdict_in_the_pane() {
+fn should_show_the_summary_and_the_reason_of_a_verdict_below_the_badge() {
     let (state, _) = state_with(vec![with_state(JudgeState::Judged(given(
         Verdict::Suspicious,
     )))]);
     let lines = shown(&state, 0);
-    assert_shows(&lines, "│judge reason: Not its folder ");
-    assert_shows(&lines, "│judge summary: Removes the worktree ");
+    assert_shows(&lines, "master           Removes the worktree │");
+    assert_shows(&lines, "1a2b:master       judge: Not its folder│");
+    assert!(!lines.iter().any(|line| line.contains("judge reason")));
 }
 
 #[test]
-fn should_keep_the_risk_mark_of_a_prompt_without_a_judge() {
+fn should_show_no_mark_for_a_prompt_without_a_judge() {
     for judge in [
         None,
         Some(Judgment {
@@ -108,10 +118,13 @@ fn should_keep_the_risk_mark_of_a_prompt_without_a_judge() {
     ] {
         let mut listed = push();
         listed.entry.judge = judge;
-        listed.entry.risk = Some(Risk::Suspicious);
         let (state, _) = state_with(vec![listed]);
         let lines = shown(&state, 0);
-        assert!(lines[2].contains(" suspicious ││"), "{}", lines[2]);
+        assert!(
+            lines[2].starts_with("│Bash git push origin 1a2b:master          ││"),
+            "{}",
+            lines[2]
+        );
         assert!(!lines.iter().any(|line| line.contains("judge")));
     }
 }
@@ -128,9 +141,9 @@ fn should_draw_the_pane_of_a_prompt_in_review_with_grey_buttons() {
         lines[17..23],
         [
             "│                                          ││                                                                │",
-            "│                                          ││                                         ┌─────────┐ ┌─────────┐│",
-            "│                                          ││ m  Message                              │ Approve │ │ Decline ││",
-            "│                                          ││                                         └─────────┘ └─────────┘│",
+            "│                                          ││                                         ┏─────────┐ ┌─────────┐│",
+            "│                                          ││ m  Message                              ┃ Approve │ │ Decline ││",
+            "│                                          ││                                         ┗━────────┘ └─────────┘│",
             "└──────────────────────────────────────────┘└────────────────────────────────────────────────────────────────┘",
             "",
         ]

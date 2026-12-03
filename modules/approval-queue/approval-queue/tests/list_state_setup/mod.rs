@@ -24,7 +24,7 @@ pub fn listed(id: &str) -> ListedEntry {
             mode: "auto".to_owned(),
             tool: "Bash".to_owned(),
             title: None,
-            risk: None,
+            title_pending: false,
             input: Map::new(),
             reason: None,
             list_only: false,
@@ -65,34 +65,4 @@ pub fn typed(state: &mut ListState, text: &str, now: Instant) {
     for character in text.chars() {
         assert_eq!(state.press(Key::Character(character), now), None);
     }
-}
-
-pub const TYPING_PACE: Duration = Duration::from_millis(200);
-
-pub fn type_at_5_keys_per_second(
-    state: &mut ListState,
-    waiting: &mut Vec<&str>,
-    text: &str,
-    start: Instant,
-) -> (Vec<Action>, Instant) {
-    let mut actions = Vec::new();
-    let mut now = start;
-    let mut last = start;
-    for character in text.chars() {
-        let key = if character == '\n' {
-            Key::Enter
-        } else {
-            Key::Character(character)
-        };
-        if let Some(action) = state.press(key, now) {
-            if let Action::Answer { id, .. } = &action {
-                waiting.retain(|listed| listed != id);
-                state.refresh(entries(waiting), now + milliseconds(50));
-            }
-            actions.push(action);
-        }
-        last = now;
-        now += TYPING_PACE;
-    }
-    (actions, last)
 }

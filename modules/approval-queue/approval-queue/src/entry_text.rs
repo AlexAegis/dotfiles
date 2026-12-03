@@ -1,5 +1,3 @@
-use std::sync::{Mutex, PoisonError};
-
 use ratatui::{
     style::{Color, Modifier, Style},
     text::{Line, Span},
@@ -14,7 +12,7 @@ use crate::{
     judge_state::{JudgeState, Judgment},
     list_state::ListState,
     question_draft::QuestionDraft,
-    request::{MAX_TITLE_CHARACTERS, Risk},
+    request::MAX_TITLE_CHARACTERS,
     tray_view::EntryKind,
 };
 
@@ -32,23 +30,8 @@ pub(crate) fn message_field(state: &ListState) -> (String, bool) {
     }
 }
 
-pub(crate) fn risk_span<'a>(risk: Risk) -> Span<'a> {
-    let (text, foreground, background) = match risk {
-        Risk::Ok => (" okay ", Color::Black, Color::Green),
-        Risk::Suspicious => (" suspicious ", Color::Black, Color::Yellow),
-        Risk::Dangerous => (" dangerous ", Color::White, Color::Red),
-    };
-    Span::styled(
-        text,
-        Style::new()
-            .fg(foreground)
-            .bg(background)
-            .remove_modifier(Modifier::BOLD),
-    )
-}
-
 pub(crate) fn mark_span<'a>(entry: &Entry) -> Option<Span<'a>> {
-    judge_span(Judgment::state_of(entry.judge.as_ref())).or_else(|| entry.risk.map(risk_span))
+    judge_span(Judgment::state_of(entry.judge.as_ref()))
 }
 
 fn judge_span<'a>(state: &JudgeState) -> Option<Span<'a>> {
@@ -151,23 +134,7 @@ fn summary(entry: &Entry) -> String {
         )
 }
 
-pub(crate) fn detail_of(entry: &Entry) -> Vec<Line<'static>> {
-    static LAST: Mutex<Option<(String, Vec<Line<'static>>)>> = Mutex::new(None);
-    let Ok(key) = serde_json::to_string(entry) else {
-        return detail(entry);
-    };
-    let mut last = LAST.lock().unwrap_or_else(PoisonError::into_inner);
-    match &*last {
-        Some((last_key, lines)) if *last_key == key => lines.clone(),
-        _ => {
-            let lines = detail(entry);
-            *last = Some((key, lines.clone()));
-            lines
-        }
-    }
-}
-
-pub(crate) fn head(entry: &Entry) -> Vec<Line<'static>> {
+pub(crate) fn head(entry: &Entry, has_badge_column: bool) -> (Vec<Line<'static>>, usize) {
     let mut lines = vec![
         format!(
             "user {}   host {}   mode {}",
@@ -184,16 +151,18 @@ pub(crate) fn head(entry: &Entry) -> Vec<Line<'static>> {
     if let Some(reason) = &entry.reason {
         push_field(&mut lines, "reason", reason);
     }
-    push_judgment(&mut lines, Judgment::state_of(entry.judge.as_ref()));
+    if !has_badge_column {
+        push_judgment(&mut lines, Judgment::state_of(entry.judge.as_ref()));
+    }
     let mut lines: Vec<Line<'static>> = lines.into_iter().map(Line::from).collect();
     lines.push(Line::default());
-    let title = title(entry);
+    let title_index = lines.len();
     lines.push(Line::from(Span::styled(
-        title.clone(),
+        title(entry),
         Style::new().add_modifier(Modifier::BOLD),
     )));
     lines.push(Line::default());
-    lines
+    (lines, title_index)
 }
 
 pub(crate) fn question_lines(draft: &QuestionDraft) -> Vec<Line<'static>> {
@@ -250,8 +219,8 @@ pub(crate) fn question_lines(draft: &QuestionDraft) -> Vec<Line<'static>> {
     lines
 }
 
-fn detail(entry: &Entry) -> Vec<Line<'static>> {
-    let mut lines = head(entry);
+pub(crate) fn detail(entry: &Entry, has_badge_column: bool) -> (Vec<Line<'static>>, usize) {
+    let (mut lines, title_index) = head(entry, has_badge_column);
     let title = title(entry);
     for (key, value) in &entry.input {
         let name = visible_line(key);
@@ -272,7 +241,7 @@ fn detail(entry: &Entry) -> Vec<Line<'static>> {
             ))),
         }
     }
-    lines
+    (lines, title_index)
 }
 
 enum Code {

@@ -66,7 +66,7 @@ fn should_take_no_focus_key_and_no_enter_before_the_first_draw() {
     let (mut state, later) = state_with(vec![push()]);
     assert_eq!(state.press(Key::Right, later), None);
     assert_eq!(state.notice(), Some("Key Right has no function"));
-    assert_eq!(state.focused_button(), None);
+    assert_eq!(state.focused_button(), Some(AnswerButton::Approve));
     assert_eq!(
         state.press(Key::Enter, later + Duration::from_secs(1)),
         None

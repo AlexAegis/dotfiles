@@ -1,11 +1,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
-use crate::{
-    display_text::user_text,
-    judge_state::Judgment,
-    request::{Request, Risk},
-};
+use crate::{display_text::user_text, judge_state::Judgment, request::Request};
 
 /// One waiting prompt, as the service stores it for the list.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -24,10 +20,8 @@ pub struct Entry {
     /// The title that the request had.
     #[serde(default)]
     pub title: Option<String>,
-    /// How risky the call looks, when a later line of the hook said it. The
-    /// queue folder keeps it apart from the entry.
     #[serde(skip)]
-    pub risk: Option<Risk>,
+    pub title_pending: bool,
     pub input: Map<String, Value>,
     pub reason: Option<String>,
     pub list_only: bool,
@@ -48,7 +42,7 @@ impl Entry {
             mode: request.mode,
             tool: request.tool,
             title: request.title,
-            risk: None,
+            title_pending: false,
             input: request.input,
             reason: request.reason,
             list_only: request.list_only,

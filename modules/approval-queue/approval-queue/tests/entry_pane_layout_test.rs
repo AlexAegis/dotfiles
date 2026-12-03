@@ -35,7 +35,7 @@ fn should_draw_the_buttons_on_the_last_three_lines_of_the_pane_below_a_kept_mess
             full_line,
             full_line,
             LAST_MESSAGE_LINE,
-            "│                                                       ┌─────────┐ ┌─────────┐│",
+            "│                                                       ┏━━━──────┐ ┌─────────┐│",
             "│ m  Message                                            │ Approve │ │ Decline ││",
             "│                                                       └─────────┘ └─────────┘│",
             "└──────────────────────────────────────────────────────────────────────────────┘",

@@ -108,13 +108,7 @@ fn should_keep_the_message_open_as_text_when_its_prompt_left() {
     );
     assert_eq!(state.press(Key::Enter, end), None);
     assert_eq!(state.message(), None);
-    assert_eq!(state.press(Key::Character('a'), end), None);
-    assert_eq!(state.answer_of("2-1"), None);
-    assert_answers(
-        state.press(Key::Character('a'), end + milliseconds(1000)),
-        "2-1",
-        Answer::ALLOW,
-    );
+    assert_answers(state.press(Key::Character('a'), end), "2-1", Answer::ALLOW);
 }
 
 #[test]

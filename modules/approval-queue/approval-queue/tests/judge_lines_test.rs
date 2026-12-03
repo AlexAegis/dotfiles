@@ -136,7 +136,11 @@ fn should_tell_the_judge_lines_from_the_title_lines() {
     );
     assert_eq!(
         HookLine::of(r#"{"title_call":"pending"}"#),
-        HookLine::TitleCall
+        HookLine::TitleCall(TitleCall::Pending {})
+    );
+    assert_eq!(
+        HookLine::of(r#"{"title_call":"failed"}"#),
+        HookLine::TitleCall(TitleCall::Failed {})
     );
     for line in [
         r#"{"title_call":"x"}"#,

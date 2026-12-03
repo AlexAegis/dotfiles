@@ -22,7 +22,7 @@ use crate::{
     listed_entry::ListedEntry,
     locked_files::{locked, store_by_link, store_by_rename},
     open_list::OpenList,
-    request::{Risk, check_title},
+    request::check_title,
     session_state::{ListedSession, SessionReport, SessionState},
     session_store::SessionStore,
     side_files::{SideFile, SideFiles},
@@ -38,12 +38,16 @@ pub struct QueueFolder {
     entries: PathBuf,
     answers: PathBuf,
     titles: SideFiles,
-    risks: SideFiles,
+    title_calls: SideFiles,
+    risks_of_older_services: PathBuf,
     lists: PathBuf,
     session_store: SessionStore,
     judge_store: JudgeStore,
     mute: PathBuf,
+    sound_socket: PathBuf,
 }
+
+const TITLE_CALL_PENDING: &str = "pending";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AnswerExists;
@@ -65,11 +69,13 @@ impl QueueFolder {
             entries: root.join("entries"),
             answers: root.join("answers"),
             titles: SideFiles::in_folder(root.join("titles")),
-            risks: SideFiles::in_folder(root.join("risks")),
+            title_calls: SideFiles::in_folder(root.join("title-calls")),
+            risks_of_older_services: root.join("risks"),
             lists: root.join("lists"),
             session_store: SessionStore::in_folder(root.join("sessions")),
             judge_store: JudgeStore::in_queue_folder(&root),
             mute: root.join("pings-muted-until"),
+            sound_socket: root.join("sounds.socket"),
         }
     }
 
@@ -79,7 +85,7 @@ impl QueueFolder {
             &self.entries,
             &self.answers,
             self.titles.folder(),
-            self.risks.folder(),
+            self.title_calls.folder(),
             &self.lists,
             self.session_store.folder(),
         ])?;
@@ -95,7 +101,7 @@ impl QueueFolder {
             .with_context(|| format!("Entry {} not stored", path.display()))?;
         Ok(WaitingEntry {
             _answer_file: SideFile::at(self.answer_path(&id)),
-            _side_files: vec![self.titles.of_entry(&id), self.risks.of_entry(&id)],
+            _side_files: vec![self.titles.of_entry(&id), self.title_calls.of_entry(&id)],
             judgment_file: self.judge_store.judgment_file(&id),
             id,
             path,
@@ -137,7 +143,8 @@ impl QueueFolder {
                 if let Some(title) = self.later_title(id) {
                     entry.title = Some(title);
                 }
-                entry.risk = self.risk_of(id);
+                entry.title_pending =
+                    self.title_calls.read(id).as_deref() == Some(TITLE_CALL_PENDING);
                 if let Some(judgment) = self.judge_store.judgment_of(id) {
                     entry.judge = Some(judgment);
                 }
@@ -180,6 +187,11 @@ impl QueueFolder {
         Some(entry.tool)
     }
 
+    #[must_use]
+    pub fn sound_socket(&self) -> &Path {
+        &self.sound_socket
+    }
+
     /// Mutes the pings until the time. A later call replaces the time.
     pub fn mute_pings_until(&self, until: SystemTime) -> Result<()> {
         let seconds = until
@@ -192,12 +204,8 @@ impl QueueFolder {
     }
 
     pub fn unmute_pings(&self) -> Result<()> {
-        match fs::remove_file(&self.mute) {
-            Err(error) if error.kind() != ErrorKind::NotFound => {
-                Err(error).with_context(|| format!("Mute {} not removed", self.mute.display()))
-            }
-            _ => Ok(()),
-        }
+        folder_files::remove_if_present(&self.mute)
+            .with_context(|| format!("Mute {} not removed", self.mute.display()))
     }
 
     /// The time until which the pings are muted. `None` without a mute, and
@@ -218,13 +226,18 @@ impl QueueFolder {
             .with_context(|| format!("Title {} not stored", self.titles.path_of(id).display()))
     }
 
-    /// Stores how risky the call of the waiting entry looks, in place of an
-    /// earlier risk. The lists show it with the entry.
-    pub fn set_risk(&self, id: &str, risk: Risk) -> Result<()> {
+    pub fn set_title_pending(&self, id: &str, is_pending: bool) -> Result<()> {
         ensure!(is_id(id), "Entry ID {id:?} has another form");
-        self.risks
-            .store(id, risk.name().as_bytes())
-            .with_context(|| format!("Risk {} not stored", self.risks.path_of(id).display()))
+        let path = self.title_calls.path_of(id);
+        if is_pending {
+            return self
+                .title_calls
+                .store(id, TITLE_CALL_PENDING.as_bytes())
+                .with_context(|| format!("Title call {} not stored", path.display()));
+        }
+        self.title_calls
+            .remove(id)
+            .with_context(|| format!("Title call {} not removed", path.display()))
     }
 
     pub fn set_judgment(&self, id: &str, judgment: &Judgment) -> Result<()> {
@@ -243,11 +256,6 @@ impl QueueFolder {
     #[must_use]
     pub fn take_judge_slot(&self) -> Option<JudgeSlot> {
         self.judge_store.take_slot()
-    }
-
-    /// The risk of the entry, when its service process stored one.
-    fn risk_of(&self, id: &str) -> Option<Risk> {
-        Risk::of_name(&self.risks.read(id)?)
     }
 
     /// The later title of the entry, when its service process stored one
@@ -321,15 +329,16 @@ impl QueueFolder {
     }
 
     pub fn remove_leftovers(&self) -> Result<()> {
-        folder_files::remove_leftovers(
-            &[
-                (&self.answers, Duration::ZERO),
-                (self.titles.folder(), Duration::ZERO),
-                (self.risks.folder(), Duration::ZERO),
-                (self.judge_store.judgments_folder(), KEPT_JUDGMENT_TIME),
-            ],
-            &self.entries,
-        )
+        let mut folders = vec![
+            (self.answers.as_path(), Duration::ZERO),
+            (self.titles.folder(), Duration::ZERO),
+            (self.title_calls.folder(), Duration::ZERO),
+            (self.judge_store.judgments_folder(), KEPT_JUDGMENT_TIME),
+        ];
+        if self.risks_of_older_services.is_dir() {
+            folders.push((&self.risks_of_older_services, Duration::ZERO));
+        }
+        folder_files::remove_leftovers(&folders, &self.entries)
     }
 
     fn entry_path(&self, id: &str) -> PathBuf {

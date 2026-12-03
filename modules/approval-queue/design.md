@@ -83,9 +83,13 @@ Lines before the answer line:
   another form: `TitleUpdate` refuses both.
 - A line that is not UTF-8 counts as a refused judge line. It ends a review as
   `not judged`. In the other states it changes nothing.
-- The service checks the form of a `title_call` line and stores nothing for it.
-  PR 4 keeps the pending state of a title call in a side folder
-  `title-calls/<id>`.
+- The service keeps the pending state of a title call in the side folder
+  `title-calls/<id>`: it stores `pending` at `{"title_call":"pending"}` and
+  removes the file at `{"title_call":"failed"}` and after it stored a title.
+  The list moves the title while the file says `pending`.
+- A title line of a hook before PR 3 can have the key `risk`. `TitleUpdate`
+  takes the title and ignores that key, so the titles of such a hook still
+  show.
 
 ### What The Service Expects From The Hook
 
@@ -252,8 +256,15 @@ judge can end the prompt:
 ### Libraries
 
 - Buttons: the `button` of rat-widget. Focus order: rat-focus.
-- Effects (PR 4): tachyonfx 0.25.2, a layer after the render that changes the
-  colors and characters of cells over time.
+- Effects: tachyonfx 0.25.2, a layer after the render that changes the colors
+  and characters of cells over time. The list uses its `slide_in`, `slide_out`
+  and `lighten`. The stripes, the bounce, the bubbles, the sparkles, the
+  brightness of a title and the moving border are cell changes of
+  `effects.rs` and `button_effects.rs`: tachyonfx has no such effects.
+- Each draw builds the effects again and runs each one once for the time since
+  its start. So a draw depends only on the state and the clocks. A test sets
+  both. tachyonfx seeds its random numbers from the clock by default: the
+  list gives each effect a fixed seed and no randomness.
 - Versions at least two weeks old, pinned with `=`. Cargo.lock keeps one
   `ratatui-core`: tachyonfx needs 0.1.2, the version that the lock has.
 - The transitive crates of rat-widget are in Cargo.lock at versions at least
@@ -264,22 +275,74 @@ judge can end the prompt:
 Built in PR 1. The keys and the looks are in [List](readme.md#list).
 
 - The list does not feed keys to the button. `ListState::press` takes each
-  key, so the quiet time of 1 s stays for every key that answers. The button
-  shows the pressed look through the `armed` flag of its `ButtonState`.
-- No keyboard enhancement: the button then reports a press at the key press,
-  without a sleep. With the enhancement, it waits for the release and sleeps
-  for its `armed_delay`.
+  key. The button shows the pressed look through the `armed` flag of its
+  `ButtonState`.
+- No quiet time for the keys that answer: `a`, `d`, Enter on a button and the
+  Enter and `d` of a question act at the key press.
+- `q`, `s`, `S` and `u` keep the quiet time of 1 s. Each key, pasted text, a
+  new selection and a new focus of the window start it again.
+- An open text takes a key or pasted text only after 1 s without either after
+  a new focus of the window.
+- A change of the judge state of the selected entry starts the quiet time of
+  `q`, `s`, `S` and `u`, as a new selection does. So does a draw that shows a
+  button of the selected entry active after the draw before showed it grey,
+  such as `Approve` 10 s after a `dangerous` verdict.
+- Keyboard enhancement (from PR 4): where the terminal answers the query of
+  crossterm, the list pushes `REPORT_EVENT_TYPES`,
+  `REPORT_ALL_KEYS_AS_ESCAPE_CODES` and `REPORT_ALTERNATE_KEYS`, and pops them
+  before it leaves the alternate screen. The terminal keeps a stack of flags
+  for each screen, so a pop after that would pop the flags of the shell. A
+  panic hook pops them before the hook of ratatui leaves the screen, when they
+  are pushed.
+  - Event types: the release of a key, for the pressed look from the press to
+    the release. A repeat or a release of `a`, `d` or Enter answers nothing,
+    so a held key answers one prompt. The repeats of other keys act as
+    presses. A release matches the press of its key without its modifiers,
+    so a release with Ctrl still ends the press.
+  - First release: a terminal can answer the query and ignore the push. The
+    list takes key releases as reported only after the first release that
+    arrives while the flags are pushed. Until then it acts as in a terminal
+    without key releases.
+  - Open text: the list pops the flags while a message or the text of an own
+    answer is open, and pushes them again when it closes. With all keys as
+    escape codes and without the associated text, which crossterm 0.29 does
+    not parse, ghostty sends a key with AltGr or a dead key as its key
+    without them, so `@` of a Hungarian layout arrives as `v`. After the push,
+    the list waits for the first release again.
+  - All keys as escape codes: without it, the terminal sends no release of a
+    key that types text.
+  - Alternate keys: crossterm makes a letter with Shift a capital only from
+    the alternate code of the key. A letter with Caps Lock comes lowercase
+    with the state `CAPS_LOCK`, so `key_of` swaps its case. The press of a
+    modifier or lock key alone is no key of the list.
+  - A loss of the focus of the window ends a held pressed look, because the
+    terminal sends the release to the other window.
+- Without key releases: the pressed look lasts 150 ms. A press of the same
+  answer key within 0.7 s of its last press answers nothing, so the press
+  events of a held key do not answer the next prompt. This works only while
+  the repeat delay of the keyboard is shorter than 0.7 s.
+- Stalls: the list takes no time stamp of a key from the terminal. A press
+  that waited in the input while the list stalled, such as at a slow read of
+  the folder, can be older than its processing. So the window of a press
+  counts from these times, which `InputWait::wait_for_input` and
+  `ListState::note_keys_queued_since` set:
+  - a press that ends the wait of the list for input: the end of the wait,
+    which is its arrival
+  - a press that the list finds waiting: the time when the list last found
+    no waiting input, at a poll or at the end of a wait without input. The
+    presses of one key that wait through a stall count
+    as one hold. The window then runs from the last of them. So a second press
+    that the owner makes during the stall answers nothing either.
 - No mouse capture. A click would fire at the mouse release.
 - Focus order: the list, `Approve`, `Decline`. Of the two buttons, the one
   that had the focus last stays in reach of Tab. The other gets
   `Navigation::Mouse`, so Tab moves between the list and one button. Later
   pages join this order.
-- The focus starts on the list, where Enter answers nothing: a stray Enter
-  cannot approve.
-- A new selection moves the focus back to the list: `j`, `k`, Up, Down, or
-  the selected entry leaves. An Enter meant for one prompt then cannot answer
-  the next. A key that keeps the selection, such as Up on the first entry,
-  keeps the focus.
+- The focus starts on `Approve` for each prompt that gets the selection: `j`,
+  `k`, Up, Down or a selected entry that leaves. Enter there approves. A key
+  that keeps the selection, such as Up on the first entry, keeps the focus.
+- A press of a grey button shakes its label one cell left and right for 300
+  ms and answers nothing.
 - One decision for drawn buttons: the draw of the pane decides whether the
   buttons fit and returns it with the scroll limit as `DrawnPane`.
   `ListState::show_drawn_pane` keeps it. The loop draws after each key, so the
@@ -319,19 +382,17 @@ From PR 2:
 - `capped`: a `safe` verdict that the cap lowered. The badge and the float-in
   show `SAFE`. Only the badge adds `auto approval off`: a float-in has 1 or 2
   words.
-- A row with a judge state other than `none` shows that state in place of the
-  risk mark, see [Risk](readme.md#risk). The pane shows the reason and the
-  summary as text. PR 4 makes them the badge.
-- A `none` row of an old hook keeps the risk mark until PR 4. A `none` row of a
-  new hook has none: the hook stops sending a risk. PR 4 removes `risks/` and
-  `Risk`.
+- A row with a judge state other than `none` shows that state as its mark, see
+  [Marks](readme.md#marks). A verdict also shows as the badge of the pane,
+  with the reason and the summary below it.
+- PR 4 removed the risk mark of the title call, `risks/` and `Risk` (D11): the
+  verdict replaces it. A row of `none` has no mark.
+- Leftovers of that mark: a service process of an earlier version can still
+  write `risks/<id>` for up to 26 h. `QueueFolder::create` no longer makes the
+  folder. When it exists, the leftover removal removes each file whose entry
+  left, as for the other side files.
 - Decline stays active during the review of a `list_only` prompt: its terminal
   shows no dialog while the hook runs.
-- A change of the judge state of the selected entry starts the quiet time, as
-  a new selection does. A key meant for grey buttons then does not answer.
-- A draw that shows a button of the selected entry active, after the draw
-  before showed it grey, starts the quiet time too, such as `Approve` 10 s
-  after a `dangerous` verdict.
 - `a` and `d` do nothing while their button is grey. The notice names the
   button, such as `Approve is grey and takes no press`. The line of keys of a
   narrow pane shows the keys of grey buttons grey, from the same
@@ -353,38 +414,102 @@ From PR 2:
 
 ### In Review
 
-- The status slot shows `In review` in white on blue moving stripes, with
-  letters that bounce one line up and small bubbles that pop.
-- A flash at each `message` line.
-- While the prompt waits for a slot: `Waiting for a judge`.
+- The status slots, the mark of the row and the mark in the title bar of the
+  pane, show `in review` in white on blue stripes that move, with letters that
+  bounce one line up and small bubbles that pop. A letter bounces only into a
+  cell of the area that holds its mark: the rows of the entry in the list, or
+  the pane. The mark in the title bar has no line above it in the pane, so its
+  letters do not bounce, also in the stacked layout below the list.
+- A flash at each `message` line: the list compares the count of messages in
+  `judgments/<id>` between its reads.
+- While the prompt waits for a slot: `waiting for a judge`, without motion.
+- The motion counts from the time of the state in `judgments/<id>`, so two
+  lists show the same frame.
 
 ### Pane
 
-From PR 4:
-
 - Verdict badge: 3 lines, colored, in the upper right of the pane, one line
-  below its first content line. The layout of the pane reserves its width, so
-  the text wraps around it. It slides in and out. A decision of the owner
-  replaces it with an event, such as `LGTM!`. Below it: the summary of the
-  judge.
-- Buttons: a moving border on the focused one, in place of the thick border. A
-  press also flashes the button.
-- Title: a brightness animation over the subject while the title is pending. A
-  new title pops in with a wave of brightness, then settles.
+  below its first content line. A column of the pane at its right keeps the
+  width of the badge for the whole height of the text, so the text wraps
+  beside it. Below the badge: the summary of the judge, then its reason.
+- The badge slides in when the list sees the verdict come. A new verdict of
+  the same entry, such as the decline of the judge after `dangerous`, slides
+  the badge out, then the new badge in: `DECLINED` with `by the judge`.
+- An answer of the owner does not change the badge, by the decision of the
+  owner of 2026-12-03 ("Float-in swap only"). The swap of the float-in to
+  `LGTM!` or `DECLINED` confirms the answer. The pane does not wait for an
+  effect: it moves on to the next prompt when the entry leaves the queue. A
+  slide of the badge at the answer was mostly cut off, because the entry
+  leaves 0 to 450 ms after the key.
+- A pane too narrow for the column keeps the verdict, the reason and the
+  summary as lines of text, as before PR 4.
+- Buttons: a moving thick part of the border on the focused one, in place of
+  the thick border. The colors of the edges stay, so the pressed look keeps
+  its shading. A press flashes the face after the pressed look.
+- Title: a brightness animation over the subject while the title is pending.
+  A new title pops in with a wave of brightness, then settles. The pane finds
+  the rows of the title from the wrapped lines before it.
+- Text: `pane_text.rs` keeps the lines of the selected entry with the count of
+  wrapped rows of each line. It builds them again only when the entry, the
+  width or the badge column changes. Each draw takes only the lines in view,
+  so the moving border and the effects draw each frame at a small cost. One
+  draw of a `Write` entry with 869 KB of text took 25 ms before and 0.5 ms
+  with it, in a release build (`large_entry_draw_test.rs`).
 
 ### Float-Ins
 
-From PR 4:
-
 - A stack of events of 1 or 2 words: colored, with a light background and a
-  white lower border. They slide in with a sparkle and end with a click.
-- Large events: 3 lines tall. They can show colored ASCII art. They end with a
-  thud. The half-line effect: a shadow line and a border moved below the text.
+  white lower border, in the middle of the upper edge of the window. The
+  upper right holds the badge of the pane.
+- The list adds an event for a verdict that it sees come, not for the
+  verdicts of its first read. A swap changes the first event of the prompt:
+  an answer of the owner gives `LGTM!` or `DECLINED`, a decline of the judge
+  `DECLINED`. A prompt without an event gets no event for an answer.
+- Decline of the judge: the service drops the entry within one reply of the
+  decline, so a read of the list rarely finds that state in the entry. At each
+  read, the list also reads `judgments/<id>` of each entry that left since its
+  last read, as for a message draft. The service keeps that file for 10 s.
+  When it says `declined by the judge`, the list adds the large `DECLINED`
+  with its thud, without a badge: the entry is gone. It swaps a shown event
+  of the prompt instead, without a sound. A decline that the list saw before
+  the entry left adds nothing more.
+- They slide in with a sparkle. A small event ends with a flash, the visible
+  part of the click. Large events, `DANGEROUS` and the decline of the judge,
+  are 3 lines tall and frame the word with `<!>`. They end with the drop of
+  half a line, the visible part of the thud: a shadow line shows between the
+  text and the border.
 - Each event leaves after 10 s. An update changes it in place and starts its
-  10 s again.
-- Example: `SAFE` or `DANGEROUS` from the judge, then `LGTM!` at the approval
-  of the owner. For the swap, the first float-in found for the entry counts.
-- The notify service plays the click and the thud.
+  10 s again. The stack keeps at most 5, the oldest at the top.
+- A float-in is drawn into a layer of its own, so the slide shows the screen
+  below the part that has not come in yet.
+- Sound (D6): the notify service plays the click and the thud as sounds of
+  the freedesktop theme with `canberra-gtk-play`.
+  - The list knows when a float-in lands. At the first pass at or after the
+    end of the slide, it sends `click <id>` or `thud <id>` as a datagram to
+    `sounds.socket` in the queue folder. A landing that the list notes 1 s
+    late or later makes no sound. A swap makes none.
+  - `approval-queue-notify` binds the socket and reads it in a thread of its
+    own, so a sound does not wait for the next read of the queue.
+  - It starts the player and does not wait for it. It reaps an ended player
+    after each datagram and each second.
+  - Two open lists send the same datagram: the service plays a sound of a
+    prompt one time in 2 s.
+  - One player runs at a time. The service drops a sound that comes while a
+    player runs. At the reap, it stops a player that runs 3 s or longer, so a
+    player that hangs keeps its tasks for at most 4 s.
+  - Tasks: one `canberra-gtk-play` needs 8 tasks, its GLib and GDK threads
+    included. With `TasksMax` from 1 to 6 it aborts with a core dump, with 7
+    it hangs. Several players at once under `TasksMax=16` aborted or hung,
+    and a hung player made the starts of `busctl` and `systemd-run` fail. The
+    service itself has 6 threads: 4 with the name of the program,
+    `blocking-1` and `async-io` (counted in `/proc/<pid>/task` of the program
+    on a session bus of its own, without a host of tray icons). It runs
+    `busctl`, `systemctl` and `systemd-run` one at a time and waits for each.
+    Each has 1 task (measured for `busctl`). The need: 6 + 8 + 1 = 15 tasks.
+    `TasksMax=20` leaves 5 for the threads that the bus library starts for a
+    time, such as at a new connection.
+  - A missing player is an error in the log and no sound. The tests start a
+    stand-in program in place of `canberra-gtk-play`.
 - The top draw of the window in `list_view.rs` draws the stack through
   `float_ins.rs`. PR 6 moves that draw into `command_window.rs`, so the stack
   shows on every page. `list_window.rs` already names the desktop window of the
@@ -397,7 +522,22 @@ From PR 4:
   notes a read at its end, so a read that takes 250 ms or longer does not start
   the next one at once.
 - The frame clock is about 30 ms while an effect or a fill runs. Else the loop
-  waits until the next read. In PR 1 the pressed look is the only effect.
+  waits until the next read. A review that runs and a pending title keep the
+  frame clock at 30 ms for as long as they last. While only the border of a
+  focused button moves, the frame clock is 80 ms, one step of the border:
+  with the focus on `Approve` from the start, the border moves while any
+  prompt waits.
+- The effects that the list starts itself run on the monotonic clock, in
+  milliseconds since the first pass (`ListClock::effects_millis`): the
+  float-ins, the slides of the badge, the wave of a new title and the flash of
+  a message. The start of each one is the time of the pass that saw its cause
+  (`ListState::note_effects`). A step of the wall clock does not stop or
+  stretch them.
+- The fills and the motion of `in review` count from the times in
+  `judgments/<id>`, so they run on the wall clock. The pressed look and the
+  flash of a button run on the monotonic clock of the keys. `list_pass` takes
+  both clocks as arguments. The draw takes the wall clock and the clock of the
+  effects (`DrawClocks`).
 
 ### Pings
 
@@ -444,7 +584,30 @@ From PR 4:
   steps of the wall clock go to `judge_review_store_test.rs` and
   `judge_review_clock_test.rs`. `judge_end_to_end_test.rs` runs the service
   program for each connection and the list in a pseudo terminal.
-- PR 4: `verdict_badge.rs`, `float_ins.rs` and `effects.rs`.
+- PR 4: `verdict_badge.rs`, `float_ins.rs` and `effects.rs`. Also:
+  - `button_effects.rs`: the moving border of a focused button.
+  - `list_effects.rs`: what the list noted at its last pass and the starts of
+    the effects that a change between two passes begins.
+  - `pane_motion.rs`: the badge column and the motion of the pane.
+  - `list_state/effects_view.rs`: the effects part of `ListState`.
+  - Tests: `verdict_badge_test.rs`, `float_ins_test.rs`,
+    `review_effects_test.rs`, `title_effects_test.rs`,
+    `button_effects_test.rs`, `list_effects_test.rs` and `title_calls_test.rs`.
+  - `button_press.rs`: one press of a button, its end at the key release or
+    after 150 ms, its flash and the shake of a refused press.
+  - `list_state/answer_keys.rs`: the repeats and releases of keys, and the
+    window of 0.7 s for the same answer key.
+  - `keyboard_modes.rs`: the push and the pop of the keyboard flags, and
+    whether they are pushed.
+  - `float_in_sound.rs`, `sound_socket.rs` and `sound_player.rs`: the sounds
+    of the float-ins, their datagram and the player.
+  - `pane_text.rs`: the lines of the pane and their wrapped rows, kept until
+    the entry or the width changes.
+  - Tests: `held_keys_test.rs`, `key_release_end_to_end_test.rs`,
+    `held_key_end_to_end_test.rs`, `key_release_flags_test.rs`,
+    `key_backlog_test.rs`, `float_in_sounds_test.rs`,
+    `sound_player_test.rs`, `pane_text_test.rs` and
+    `large_entry_draw_test.rs`.
 - Each new module has its own test file.
 
 ## Command Center
@@ -486,8 +649,8 @@ Later: auto approval, a design of its own. Telemetry.
 ## Limits And Risks
 
 - Prompt text: the judge reads text that the session wrote. That text can try
-  to mislead it, as for the [risk mark](readme.md#risk). Limit: no auto
-  approval, so the judge can only inform and decline.
+  to mislead it. Limit: no auto approval, so the judge can only inform and
+  decline.
 - Wrong declines: a `dangerous` verdict, or a `suspicious` one in the modes
   `auto` and `bypassPermissions`, declines without the owner. The session gets
   the reason and can ask again.
@@ -511,6 +674,11 @@ Later: auto approval, a design of its own. Telemetry.
   list shows that the prompt left. A folder that cannot be written keeps the
   old file until the folder takes writes again. The leftover removal then
   deletes the file.
-- Not probed: the tachyonfx effects. PR 4 tests each one in a buffer snapshot.
+- Effects: the tests check each effect in a buffer of the `TestBackend`, at
+  set times. No test looks at a real terminal: the colors that tachyonfx
+  mixes are RGB values, which a terminal without true color shows as the
+  nearest color it has.
+- Effects and keys: an effect changes no key. A key acts on the looks of the
+  buttons, which the effects leave as they are.
 - CPU: the 30 ms frame clock runs only while something moves. The folder reads
   stay at 250 ms.

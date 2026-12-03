@@ -1,14 +1,16 @@
 use std::{
-    env, io,
+    env, io, panic,
     path::Path,
     process::ExitCode,
+    thread,
     time::{Instant, SystemTime},
 };
 
 use anyhow::{Context, Result, ensure};
 use approval_queue::{
-    list_actions, list_clock::ListClock, list_pass::list_pass, list_state::ListState, list_window,
-    queue_folder::QueueFolder, terminal_event::take_event,
+    input_wait::InputWait, keyboard_modes::PushedKeyReleaseFlags, list_actions,
+    list_clock::ListClock, list_pass::list_pass, list_state::ListState, list_window,
+    queue_folder::QueueFolder, sound_socket::send_sound, terminal_event::take_event,
 };
 use ratatui::{
     DefaultTerminal,
@@ -18,7 +20,7 @@ use ratatui::{
             EnableFocusChange,
         },
         execute,
-        terminal::SetTitle,
+        terminal::{self, SetTitle},
     },
 };
 
@@ -42,8 +44,9 @@ fn run() -> Result<()> {
     queue.create()?;
     let _open_list = queue.open_list()?;
     let mut terminal = ratatui::try_init().context("Terminal not usable")?;
-    let modes = ListModes::turn_on();
-    let result = show(&mut terminal, &queue);
+    let reports_key_releases = matches!(terminal::supports_keyboard_enhancement(), Ok(true));
+    let modes = ListModes::turn_on(reports_key_releases);
+    let result = show(&mut terminal, &queue, &modes);
     drop(modes);
     ratatui::restore();
     result
@@ -51,22 +54,46 @@ fn run() -> Result<()> {
 
 /// The terminal modes of the list. They end with the value, also when the
 /// list panics.
-struct ListModes;
+struct ListModes {
+    reports_key_releases: bool,
+    key_release_flags: PushedKeyReleaseFlags,
+}
 
 impl ListModes {
-    fn turn_on() -> Self {
+    fn turn_on(reports_key_releases: bool) -> Self {
+        let key_release_flags = PushedKeyReleaseFlags::default();
         // A terminal without this mode sends pasted text as keys
         let _ = execute!(io::stdout(), EnableBracketedPaste);
         // The list starts its quiet time when its window gets the focus
         let _ = execute!(io::stdout(), EnableFocusChange);
         // The window title by which approval-queue-notify finds the list
         let _ = execute!(io::stdout(), SetTitle(list_window::TITLE));
-        Self
+        if reports_key_releases {
+            let pushed = key_release_flags.clone();
+            let restore_on_panic = panic::take_hook();
+            panic::set_hook(Box::new(move |info| {
+                let _ = pushed.follow(false, &mut io::stdout());
+                restore_on_panic(info);
+            }));
+        }
+        Self {
+            reports_key_releases,
+            key_release_flags,
+        }
+    }
+
+    fn follow_text_fields(&self, state: &ListState) {
+        let _ = self
+            .key_release_flags
+            .follow(state.wants_key_release_flags(), &mut io::stdout());
     }
 }
 
 impl Drop for ListModes {
     fn drop(&mut self) {
+        if !thread::panicking() {
+            let _ = self.key_release_flags.follow(false, &mut io::stdout());
+        }
         let _ = execute!(io::stdout(), DisableFocusChange);
         let _ = execute!(io::stdout(), DisableBracketedPaste);
         // A shell that sets no title of its own would keep the title of the list
@@ -74,14 +101,31 @@ impl Drop for ListModes {
     }
 }
 
-fn show(terminal: &mut DefaultTerminal, queue: &QueueFolder) -> Result<()> {
+fn show(terminal: &mut DefaultTerminal, queue: &QueueFolder, modes: &ListModes) -> Result<()> {
     let mut state = ListState::default();
+    if modes.reports_key_releases {
+        state.expect_key_releases();
+    }
     let mut clock = ListClock::default();
+    let mut input_wait = InputWait::starting_at(Instant::now());
     loop {
-        let wait = list_pass(terminal, queue, &mut state, &mut clock, Instant::now)?;
-        if !event::poll(wait)? {
-            continue;
+        modes.follow_text_fields(&state);
+        let wait = list_pass(
+            terminal,
+            queue,
+            &mut state,
+            &mut clock,
+            Instant::now,
+            SystemTime::now,
+        )?;
+        for sound in state.take_sounds() {
+            let _ = send_sound(queue.sound_socket(), &sound);
         }
+        let Some(keys_queued_since) = input_wait.wait_for_input(wait, event::poll, Instant::now)?
+        else {
+            continue;
+        };
+        state.note_keys_queued_since(keys_queued_since);
         if let Some(action) = take_event(&mut state, event::read()?, Instant::now())
             && list_actions::carry_out(action, queue, &mut state, SystemTime::now())
         {

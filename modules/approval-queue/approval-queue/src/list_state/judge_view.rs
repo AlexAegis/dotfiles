@@ -12,6 +12,7 @@ impl ListState {
     #[must_use]
     pub fn animates(&self) -> bool {
         self.pressed_button().is_some()
+            || self.effects_animate()
             || (self.buttons_drawn
                 && self.selected().is_some_and(|listed| {
                     ButtonLooks::of(&listed.entry, self.drawn_at_millis).fills()
@@ -36,14 +37,6 @@ impl ListState {
 
     pub(super) fn selected_judge_state(&self) -> Option<JudgeState> {
         self.selected().map(|listed| judge_state_of(listed).clone())
-    }
-
-    pub(super) fn note_draft_judgment(&mut self) {
-        if let Some(draft) = &self.draft
-            && let Some(listed) = self.entries.iter().find(|listed| listed.id == draft.id)
-        {
-            self.draft_judgment = Some((draft.id.clone(), judge_state_of(listed).clone()));
-        }
     }
 
     pub(super) fn start_quiet_time_at_judge_change(
@@ -73,6 +66,14 @@ impl ListState {
             self.start_quiet_time(now);
         }
         self.drawn_looks = drawn;
+    }
+
+    pub(super) fn note_draft_judgment(&mut self) {
+        if let Some(draft) = &self.draft
+            && let Some(listed) = self.entries.iter().find(|listed| listed.id == draft.id)
+        {
+            self.draft_judgment = Some((draft.id.clone(), judge_state_of(listed).clone()));
+        }
     }
 
     pub(super) fn draft_was_declined_by_judge(&self) -> bool {

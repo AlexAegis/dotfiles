@@ -14,7 +14,7 @@ use approval_queue::{
     listed_entry::ListedEntry,
     outcome::Outcome,
     queue_folder::QueueFolder,
-    request::{MAX_REQUEST_BYTES, Risk},
+    request::MAX_REQUEST_BYTES,
     service::{Sender, Served, Service},
 };
 use serde_json::{Value, json};
@@ -324,13 +324,13 @@ fn should_give_the_waiting_prompt_the_title_of_a_later_line() {
 }
 
 #[test]
-fn should_give_the_waiting_prompt_the_risk_of_a_later_line() {
+fn should_take_the_title_of_a_later_line_of_an_older_hook_with_its_risk() {
     let result = sent_later(
-        b"{\"title\":\"A\",\"risk\":\"dangerous\"}\n{\"title\":\"B\",\"risk\":\"unknown\"}\n{\"title\":\"C\"}\n",
+        b"{\"title\":\"A\",\"risk\":\"dangerous\"}\n{\"title\":\"B\",\"risk\":\"unknown\"}\n",
     );
-    assert_eq!(result.listed[0].entry.risk, None);
-    assert_eq!(result.listed_later[0].entry.risk, Some(Risk::Dangerous));
-    assert_eq!(result.listed_later[0].entry.title.as_deref(), Some("C"));
+    assert_eq!(result.listed[0].entry.title, None);
+    assert_eq!(result.listed_later[0].entry.title.as_deref(), Some("B"));
+    assert_eq!(result.served.unwrap().1, Outcome::Expired);
 }
 
 #[test]

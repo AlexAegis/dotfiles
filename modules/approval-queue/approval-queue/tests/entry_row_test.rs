@@ -2,7 +2,12 @@ mod list_screen;
 
 use std::time::{Duration, UNIX_EPOCH};
 
-use approval_queue::{key::Key, list_view, request::Risk};
+use approval_queue::{
+    judge_lines::{GivenVerdict, Verdict},
+    judge_state::{JudgeState, Judgment},
+    key::Key,
+    list_view,
+};
 use list_screen::{
     RECEIVED, assert_shows, colors_of, drawn_at_width, listed, marks_with_modifier, push, screen,
     state_with,
@@ -45,7 +50,12 @@ fn should_show_only_the_selected_entry_reversed() {
     let mut terminal = Terminal::new(TestBackend::new(110, 24)).unwrap();
     terminal
         .draw(|frame| {
-            list_view::draw(frame, &state, UNIX_EPOCH + Duration::from_secs(RECEIVED));
+            list_view::draw(
+                frame,
+                &state,
+                UNIX_EPOCH + Duration::from_secs(RECEIVED),
+                RECEIVED * 1000,
+            );
         })
         .unwrap();
     let buffer = terminal.backend().buffer();
@@ -109,25 +119,32 @@ fn should_show_the_start_of_a_long_session_id_in_the_row_and_the_whole_id_below(
 }
 
 #[test]
-fn should_mark_the_risk_of_a_call_with_its_own_calm_text_and_colors_in_the_list_and_the_pane() {
+fn should_mark_a_verdict_with_its_own_calm_text_and_colors_in_the_list_and_the_pane() {
     let marks = [
-        (Risk::Ok, " okay ", (Color::Black, Color::Green), 19),
+        (Verdict::Capped, " safe ", (Color::Black, Color::Green), 19),
         (
-            Risk::Suspicious,
+            Verdict::Suspicious,
             " suspicious ",
             (Color::Black, Color::Yellow),
             25,
         ),
         (
-            Risk::Dangerous,
+            Verdict::Dangerous,
             " dangerous ",
             (Color::White, Color::Red),
             24,
         ),
     ];
-    for (risk, text, colors, first_width) in marks {
+    for (verdict, text, colors, first_width) in marks {
         let mut prompt = push();
-        prompt.entry.risk = Some(risk);
+        prompt.entry.judge = Some(Judgment {
+            state: JudgeState::Judged(GivenVerdict {
+                verdict,
+                reason: String::new(),
+                summary: String::new(),
+            }),
+            at: 0,
+        });
         prompt.entry.title = Some(
             "Push the commit of the release branch to the master branch of origin with tags"
                 .repeat(2),
@@ -149,7 +166,12 @@ fn should_mark_the_risk_of_a_call_with_its_own_calm_text_and_colors_in_the_list_
         assert_shows(&narrow, text);
         let narrower = drawn_at_width(&state, 5, first_width - 1).0.join("\n");
         assert!(narrower.contains("PERMISSION"), "{narrower}");
-        assert!(!narrower.contains(text.trim()), "{narrower}");
+        assert!(
+            !narrower
+                .lines()
+                .any(|line| line.contains(text.trim()) && !line.contains("judge: ")),
+            "{narrower}"
+        );
     }
     let (state, _) = state_with(vec![push()]);
     for (_, text, _, _) in marks {

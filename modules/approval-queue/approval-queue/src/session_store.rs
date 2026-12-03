@@ -1,14 +1,14 @@
 use std::{
     ffi::OsStr,
     fs::{self, File},
-    io::{BufReader, ErrorKind},
+    io::BufReader,
     path::{Path, PathBuf},
 };
 
 use anyhow::{Context, Result, ensure};
 
 use crate::{
-    folder_files::{LEFTOVER_AGE, files_of, is_older_than},
+    folder_files::{LEFTOVER_AGE, files_of, is_older_than, remove_if_present},
     locked_files::store_by_rename,
     process_tree::process_folder,
     session_state::{
@@ -53,12 +53,9 @@ impl SessionStore {
         let stored = match SessionState::after(before.as_ref(), report, now, user_is_verified) {
             Change::Keep => return Ok(before),
             Change::Remove => {
-                return match fs::remove_file(&path) {
-                    Err(error) if error.kind() != ErrorKind::NotFound => {
-                        Err(error).with_context(|| format!("State {} not removed", path.display()))
-                    }
-                    _ => Ok(None),
-                };
+                remove_if_present(&path)
+                    .with_context(|| format!("State {} not removed", path.display()))?;
+                return Ok(None);
             }
             Change::Store(stored) => stored,
         };

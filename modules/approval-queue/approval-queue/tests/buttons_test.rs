@@ -3,13 +3,13 @@ mod list_screen;
 use std::time::{Duration, Instant, UNIX_EPOCH};
 
 use approval_queue::{
+    button_effects::BUTTON_FLASH_MILLIS,
     buttons::{AnswerButton, PRESSED_LOOK},
     key::Key,
     list_state::ListState,
 };
 use list_screen::{
-    assert_shows, buffer_of, colors_of, drawn_at_size, drawn_at_width, push, shown_at_size,
-    shown_state_with,
+    assert_shows, buffer_of, colors_of, drawn_at_size, drawn_at_width, push, shown_state_with,
 };
 use ratatui::{
     buffer::Buffer,
@@ -65,7 +65,8 @@ fn label_of(buffer: &Buffer, left: u16) -> (String, Vec<(Color, Color)>) {
 
 #[test]
 fn should_draw_approve_and_decline_in_the_lower_right_corner_of_the_pane_beside_the_m_key() {
-    let (state, _) = shown_state_with(vec![push()]);
+    let (mut state, later) = shown_state_with(vec![push()]);
+    state.press(Key::Tab, later);
     assert_eq!(
         bottom_of_the_pane(&state),
         [
@@ -120,21 +121,20 @@ fn should_draw_a_raised_button_with_light_upper_and_left_edges_and_dark_lower_an
 }
 
 #[test]
-fn should_mark_the_focused_button_with_a_thick_border() {
+fn should_mark_the_focused_button_with_a_moving_border() {
     let (mut state, later) = shown_state_with(vec![push()]);
-    state.press(Key::Tab, later);
     assert_eq!(
         bottom_of_the_pane(&state)[..3],
         [
-            "│                                                       ┏━━━━━━━━━┓ ┌─────────┐│",
-            "│ m  Message                                            ┃ Approve ┃ │ Decline ││",
-            "│                                                       ┗━━━━━━━━━┛ └─────────┘│",
+            "│                                                       ┏━────────┐ ┌─────────┐│",
+            "│ m  Message                                            ┃ Approve │ │ Decline ││",
+            "│                                                       ┗─────────┘ └─────────┘│",
         ]
     );
     state.press(Key::Right, later);
     assert_eq!(
         bottom_of_the_pane(&state)[1],
-        "│ m  Message                                            │ Approve │ ┃ Decline ┃│"
+        "│ m  Message                                            │ Approve │ ┃ Decline ││"
     );
     state.press(Key::Tab, later);
     assert!(
@@ -152,9 +152,9 @@ fn should_sink_a_pressed_button_with_its_label_one_cell_right_until_the_pressed_
     assert_eq!(
         bottom_of_the_pane(&state),
         [
-            "│                                                       ┌─────────┐ ┏━━━━━━━━━┓│",
-            "│ m  Message                                            │ Approve │ ┃  Decline┃│",
-            "│                                                       └─────────┘ ┗━━━━━━━━━┛│",
+            "│                                                       ┌─────────┐ ┏━────────┐│",
+            "│ m  Message                                            │ Approve │ ┃  Decline││",
+            "│                                                       └─────────┘ ┗─────────┘│",
             "└──────────────────────────────────────────────────────────────────────────────┘",
         ]
     );
@@ -180,6 +180,7 @@ fn should_sink_a_pressed_button_with_its_label_one_cell_right_until_the_pressed_
     assert_eq!(state.pressed_button(), Some(AnswerButton::Decline));
     state.update_pressed_look(now + PRESSED_LOOK);
     assert_eq!(state.pressed_button(), None);
+    state.update_pressed_look(now + PRESSED_LOOK + Duration::from_millis(BUTTON_FLASH_MILLIS));
     let buffer = buffer_at_80_columns(&state);
     assert_eq!(
         label_of(&buffer, DECLINE_LEFT),
@@ -194,25 +195,28 @@ fn should_sink_a_pressed_button_with_its_label_one_cell_right_until_the_pressed_
 #[test]
 fn should_show_the_press_of_a_key_on_its_button_without_a_move_of_the_focus() {
     let (mut state, later) = shown_state_with(vec![push()]);
+    state.press(Key::Right, later);
     assert!(state.press(Key::Character('a'), later).is_some());
     assert_eq!(
         bottom_of_the_pane(&state)[1],
-        "│ m  Message                                            │  Approve│ │ Decline ││"
+        "│ m  Message                                            │  Approve│ ┃ Decline ││"
     );
     assert_eq!(
         colors_of(&state, "Approve"),
         [(Color::Black, Color::LightGreen)]
     );
-    assert_eq!(state.focused_button(), None);
+    assert_eq!(state.focused_button(), Some(AnswerButton::Decline));
 }
 
 #[test]
-fn should_show_no_pressed_look_for_a_refused_press() {
-    let start = Instant::now();
-    let mut state = ListState::default();
-    state.refresh(vec![push()], start);
-    shown_at_size(&mut state, 80, 24);
-    assert_eq!(state.press(Key::Character('a'), start), None);
+fn should_show_no_pressed_look_for_a_press_on_a_prompt_with_its_answer() {
+    let (mut state, later) = shown_state_with(vec![push()]);
+    state.press(Key::Tab, later);
+    assert!(state.press(Key::Character('a'), later).is_some());
+    let again = later + Duration::from_secs(1);
+    state.update_pressed_look(again);
+    assert_eq!(state.press(Key::Character('a'), again), None);
+    assert_eq!(state.notice(), Some("The prompt has its answer"));
     assert_eq!(state.pressed_button(), None);
     assert_shows(
         &drawn_at_width(&state, 5, 80).0,

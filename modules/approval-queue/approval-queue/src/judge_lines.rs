@@ -89,7 +89,7 @@ impl TitleCall {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HookLine {
     Judge(Option<JudgeLine>),
-    TitleCall,
+    TitleCall(TitleCall),
     Other,
 }
 
@@ -104,11 +104,11 @@ impl HookLine {
             return Self::Other;
         };
         if object.contains_key("judge") {
-            Self::Judge(JudgeLine::parse(line).ok())
-        } else if object.contains_key("title_call") && TitleCall::parse(line).is_ok() {
-            Self::TitleCall
-        } else {
-            Self::Other
+            return Self::Judge(JudgeLine::parse(line).ok());
+        }
+        match TitleCall::parse(line) {
+            Ok(call) if object.contains_key("title_call") => Self::TitleCall(call),
+            _ => Self::Other,
         }
     }
 }

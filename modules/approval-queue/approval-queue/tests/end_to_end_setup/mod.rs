@@ -124,7 +124,6 @@ impl ListInTerminal {
         )
         .unwrap();
         let list = Command::new("setsid")
-            .arg("--ctty")
             .arg(env!("CARGO_BIN_EXE_approval-queue"))
             .env("XDG_RUNTIME_DIR", runtime_folder)
             .env("TERM", "xterm-256color")
@@ -182,6 +181,30 @@ impl ListInTerminal {
 
     pub fn press(&mut self, keys: &str) {
         self.master.write_all(keys.as_bytes()).unwrap();
+    }
+
+    pub fn writer(&self) -> File {
+        self.master.try_clone().unwrap()
+    }
+
+    pub fn wait_for_output(&self, text: &str) {
+        let deadline = Instant::now() + LINE_WAIT;
+        while !self.output().contains(text) {
+            assert!(Instant::now() < deadline, "{text:?} not written in time");
+            thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    pub fn output(&self) -> String {
+        String::from_utf8_lossy(&self.output.lock().unwrap()).into_owned()
+    }
+
+    pub fn wait_for_exit(&mut self) {
+        let deadline = Instant::now() + LINE_WAIT;
+        while self.list.try_wait().unwrap().is_none() {
+            assert!(Instant::now() < deadline, "list did not quit in time");
+            thread::sleep(Duration::from_millis(20));
+        }
     }
 
     pub fn close(mut self) {

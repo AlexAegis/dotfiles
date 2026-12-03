@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use ratatui::{
     Frame,
     layout::{Constraint, Layout, Rect},
@@ -10,9 +12,16 @@ use crate::{
     button_looks::ButtonLooks,
     buttons::{AnswerButton, BUTTON_AREA_HEIGHT, BUTTON_AREA_WIDTH, GREY_FACE, GREY_TEXT},
     display_text::visible_line,
-    entry_text::{detail_of, head, kind_span, mark_span, message_field, question_lines},
+    entry::Entry,
+    entry_text::{head, kind_span, mark_span, message_field, question_lines},
+    list_clock::DrawClocks,
     list_state::{DrawnPane, ListState},
+    listed_entry::ListedEntry,
+    pane_motion::{PaneParts, draw_pane_motion, split_badge_column},
+    pane_text::PaneLines,
+    question_draft::QuestionDraft,
     queue_units::START_COMMAND,
+    verdict_badge::{Badge, fits_column},
 };
 
 const MIN_DETAIL_HEIGHT: u16 = 4;
@@ -54,8 +63,9 @@ pub(crate) fn draw_pane(
     frame: &mut Frame,
     area: Rect,
     state: &ListState,
-    now_millis: u64,
+    clocks: DrawClocks,
 ) -> DrawnPane {
+    let now_millis = clocks.wall_millis;
     let Some(listed) = state.selected() else {
         draw_empty_pane(frame, area, state);
         return DrawnPane {
@@ -64,18 +74,7 @@ pub(crate) fn draw_pane(
         };
     };
     let entry = &listed.entry;
-    let pane_title = Line::from(vec![
-        Span::raw(" "),
-        kind_span(entry),
-        Span::raw(format!(": {} ", visible_line(&entry.tool))),
-    ]);
-    let pane_title_width = pane_title.width();
-    let mut pane = Block::bordered().title(pane_title);
-    if let Some(mark) = mark_span(entry)
-        && usize::from(area.width) >= pane_title_width + mark.width() + 3
-    {
-        pane = pane.title_top(Line::from(mark).right_aligned());
-    }
+    let (mut pane, mut mark_area) = pane_block(entry, area);
     let inner = pane.inner(area);
     let questions = state.question_draft();
     let (message, is_typed) = message_field(state);
@@ -98,20 +97,22 @@ pub(crate) fn draw_pane(
         Constraint::Length(action_height),
     ])
     .areas(inner);
-    let lines = match &questions {
-        Some(draft) => {
-            let mut lines = head(entry);
-            lines.extend(question_lines(draft));
-            lines
-        }
-        None => detail_of(entry),
-    };
-    let detail = Paragraph::new(lines).wrap(Wrap { trim: false });
-    let scroll_limit = u16::try_from(detail.line_count(detail_area.width))
+    let badge =
+        Badge::verdict_of(entry).filter(|_| questions.is_none() && fits_column(inner.width));
+    let (text_area, column) = split_badge_column(detail_area, badge);
+    let text = pane_lines(
+        state,
+        listed,
+        questions.as_ref(),
+        badge.is_some(),
+        text_area.width,
+    );
+    let scroll_limit = u16::try_from(text.row_count())
         .unwrap_or(u16::MAX)
-        .saturating_sub(detail_area.height);
+        .saturating_sub(text_area.height);
     let scroll = state.scroll().min(scroll_limit);
     if scroll > 0 {
+        mark_area = None;
         pane = pane.title_top(Line::from(format!(" lines above: {scroll}, PgUp ")).right_aligned());
     }
     if scroll < scroll_limit {
@@ -126,7 +127,16 @@ pub(crate) fn draw_pane(
         );
     }
     frame.render_widget(pane, area);
-    frame.render_widget(detail.scroll((scroll, 0)), detail_area);
+    draw_lines_in_view(frame, text_area, &text, scroll);
+    let parts = PaneParts {
+        area,
+        text_area,
+        column,
+        title_rows: text.title_rows(),
+        scroll,
+        mark: mark_area,
+    };
+    draw_pane_motion(frame.buffer_mut(), listed, state.effects(), &parts, clocks);
     let actions = match &questions {
         Some(draft) if draft.is_at_last() => &LAST_QUESTION_ACTIONS[..],
         Some(_) => &QUESTION_ACTIONS[..],
@@ -134,20 +144,15 @@ pub(crate) fn draw_pane(
         None => &ACTIONS[..],
     };
     let looks = ButtonLooks::of(entry, now_millis);
-    if has_buttons {
-        let [hint_area, button_area] =
-            Layout::horizontal([Constraint::Fill(1), Constraint::Length(BUTTON_AREA_WIDTH)])
-                .areas(action_area);
-        let label_row = Rect {
-            y: hint_area.y + 1,
-            height: 1,
-            ..hint_area
-        };
-        frame.render_widget(Paragraph::new(legend(actions, looks)), label_row);
-        state.buttons().draw(frame, button_area, looks);
-    } else {
-        frame.render_widget(Paragraph::new(legend(actions, looks)), action_area);
-    }
+    draw_actions(
+        frame,
+        action_area,
+        state,
+        actions,
+        looks,
+        has_buttons,
+        now_millis,
+    );
     let above = if is_typed { message_lines_hidden } else { 0 };
     frame.render_widget(message.scroll((above, 0)), message_area);
     DrawnPane {
@@ -155,6 +160,79 @@ pub(crate) fn draw_pane(
         shows_buttons: has_buttons,
         at_millis: now_millis,
     }
+}
+
+fn pane_lines(
+    state: &ListState,
+    listed: &ListedEntry,
+    questions: Option<&QuestionDraft>,
+    has_badge_column: bool,
+    width: u16,
+) -> Arc<PaneLines> {
+    match questions {
+        Some(draft) => {
+            let (mut lines, title_index) = head(&listed.entry, has_badge_column);
+            lines.extend(question_lines(draft));
+            Arc::new(PaneLines::wrap(lines, title_index, width))
+        }
+        None => state.pane_text().detail_of(listed, has_badge_column, width),
+    }
+}
+
+fn draw_lines_in_view(frame: &mut Frame, area: Rect, text: &PaneLines, scroll: u16) {
+    let (shown_lines, first_row) = text.visible(usize::from(scroll), usize::from(area.height));
+    frame.render_widget(
+        Paragraph::new(shown_lines)
+            .wrap(Wrap { trim: false })
+            .scroll((first_row, 0)),
+        area,
+    );
+}
+
+fn pane_block(entry: &Entry, area: Rect) -> (Block<'static>, Option<Rect>) {
+    let pane_title = Line::from(vec![
+        Span::raw(" "),
+        kind_span(entry),
+        Span::raw(format!(": {} ", visible_line(&entry.tool))),
+    ]);
+    let pane_title_width = pane_title.width();
+    let pane = Block::bordered().title(pane_title);
+    match mark_span(entry) {
+        Some(mark) if usize::from(area.width) >= pane_title_width + mark.width() + 3 => {
+            let width = u16::try_from(mark.width()).unwrap_or(0);
+            let mark_area = Rect::new(area.right() - 1 - width, area.y, width, 1);
+            (
+                pane.title_top(Line::from(mark).right_aligned()),
+                Some(mark_area),
+            )
+        }
+        _ => (pane, None),
+    }
+}
+
+fn draw_actions(
+    frame: &mut Frame,
+    action_area: Rect,
+    state: &ListState,
+    actions: &[(&str, &str)],
+    looks: ButtonLooks,
+    has_buttons: bool,
+    now_millis: u64,
+) {
+    if !has_buttons {
+        frame.render_widget(Paragraph::new(legend(actions, looks)), action_area);
+        return;
+    }
+    let [hint_area, button_area] =
+        Layout::horizontal([Constraint::Fill(1), Constraint::Length(BUTTON_AREA_WIDTH)])
+            .areas(action_area);
+    let label_row = Rect {
+        y: hint_area.y + 1,
+        height: 1,
+        ..hint_area
+    };
+    frame.render_widget(Paragraph::new(legend(actions, looks)), label_row);
+    state.buttons().draw(frame, button_area, looks, now_millis);
 }
 
 fn shown_message_lines(message_lines: u16, inner_height: u16, action_height: u16) -> u16 {

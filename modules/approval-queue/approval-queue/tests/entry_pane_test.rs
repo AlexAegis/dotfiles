@@ -23,7 +23,7 @@ fn should_show_the_selected_prompt_in_full() {
         "command: git push origin 1a2b:master",
         "timeout: 5000",
         " m  Message",
-        "│ Approve │ │ Decline │",
+        " Approve │ │ Decline │",
         "j/k select   PgUp/PgDn scroll   s/S mute pings 10 min/1 hour   u unmute   q quit",
     ] {
         assert_shows(&lines, part);
@@ -251,7 +251,7 @@ fn should_show_each_key_in_a_terminal_of_80_columns() {
     let (state, _) = state_with(vec![push()]);
     let lines = drawn_at_width(&state, 5, 80).0;
     for key in [
-        "│ Approve │",
+        " Approve │",
         "│ Decline │",
         " m  Message",
         "j/k select",
@@ -333,5 +333,5 @@ fn should_show_a_question_prompt_that_the_list_cannot_answer_as_its_input() {
     let (state, _) = state_with(vec![odd]);
     let lines = drawn_at_width(&state, 5, 80).0;
     assert_shows(&lines, "│questions: []");
-    assert_shows(&lines, "│ Approve │ │ Decline │");
+    assert_shows(&lines, " Approve │ │ Decline │");
 }

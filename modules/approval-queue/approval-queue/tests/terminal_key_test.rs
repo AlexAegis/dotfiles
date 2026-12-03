@@ -1,5 +1,7 @@
 use approval_queue::{key::Key, terminal_key::key_of};
-use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+use ratatui::crossterm::event::{
+    KeyCode, KeyEvent, KeyEventKind, KeyEventState, KeyModifiers, ModifierKeyCode,
+};
 
 #[test]
 fn should_name_each_key_of_the_list() {
@@ -74,13 +76,45 @@ fn should_take_ctrl_c_as_the_interrupt_key() {
 }
 
 #[test]
-fn should_take_no_key_from_a_release() {
-    assert_eq!(
-        key_of(KeyEvent::new_with_kind(
-            KeyCode::Char('a'),
-            KeyModifiers::NONE,
-            KeyEventKind::Release
-        )),
-        None
-    );
+fn should_name_the_key_of_a_repeat_and_of_a_release() {
+    for kind in [KeyEventKind::Repeat, KeyEventKind::Release] {
+        assert_eq!(
+            key_of(KeyEvent::new_with_kind(
+                KeyCode::Char('a'),
+                KeyModifiers::NONE,
+                kind
+            )),
+            Some(Key::Character('a'))
+        );
+    }
+}
+
+#[test]
+fn should_take_no_key_from_a_modifier_or_lock_key_alone() {
+    for code in [
+        KeyCode::Modifier(ModifierKeyCode::LeftShift),
+        KeyCode::Modifier(ModifierKeyCode::RightControl),
+        KeyCode::CapsLock,
+        KeyCode::NumLock,
+        KeyCode::ScrollLock,
+    ] {
+        for kind in [KeyEventKind::Press, KeyEventKind::Release] {
+            let event = KeyEvent::new_with_kind(code, KeyModifiers::SHIFT, kind);
+            assert_eq!(key_of(event), None, "{code:?} {kind:?}");
+        }
+    }
+}
+
+#[test]
+fn should_swap_the_case_of_a_letter_while_caps_lock_is_on() {
+    let with_caps_lock = |character| {
+        let mut event = KeyEvent::new(KeyCode::Char(character), KeyModifiers::NONE);
+        event.state = KeyEventState::CAPS_LOCK;
+        key_of(event)
+    };
+    assert_eq!(with_caps_lock('s'), Some(Key::Character('S')));
+    assert_eq!(with_caps_lock('S'), Some(Key::Character('s')));
+    assert_eq!(with_caps_lock('é'), Some(Key::Character('É')));
+    assert_eq!(with_caps_lock('1'), Some(Key::Character('1')));
+    assert_eq!(with_caps_lock('ß'), Some(Key::Character('ß')));
 }

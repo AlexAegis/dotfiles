@@ -4,6 +4,7 @@ use super::{ListState, NOT_QUIET, contains};
 use crate::{
     action::Action,
     answer::Answer,
+    button_press::ButtonPress,
     buttons::AnswerButton,
     key::Key,
     message_draft::MessageDraft,
@@ -19,10 +20,17 @@ const NO_SUCH_OPTION: &str = "The question has no option with this number";
 
 impl ListState {
     pub fn press(&mut self, key: Key, now: Instant) -> Option<Action> {
+        let action = self.route_press(key, now);
+        self.note_popped_key_release_flags();
+        action
+    }
+
+    fn route_press(&mut self, key: Key, now: Instant) -> Option<Action> {
         if key == Key::Interrupt {
             return Some(Action::Quit);
         }
         self.notice = None;
+        let is_again = self.is_same_answer_key_again(&key, now);
         if self.draft.is_some() {
             if self.refuses_after_new_focus(now) {
                 return None;
@@ -37,7 +45,7 @@ impl ListState {
         }
         let is_quiet = self.is_quiet(now);
         self.start_quiet_time(now);
-        if let QuestionKey::Taken(action) = self.press_for_question(&key, is_quiet) {
+        if let QuestionKey::Taken(action) = self.press_for_question(&key, is_again) {
             return action;
         }
         match key {
@@ -50,11 +58,15 @@ impl ListState {
                     .saturating_add(SCROLL_STEP)
                     .min(self.scroll_limit);
             }
-            Key::Character('a') => return self.press_button(AnswerButton::Approve, is_quiet, now),
-            Key::Character('d') => return self.press_button(AnswerButton::Decline, is_quiet, now),
+            Key::Character('a') => {
+                return self.press_button(AnswerButton::Approve, key, is_again, now);
+            }
+            Key::Character('d') => {
+                return self.press_button(AnswerButton::Decline, key, is_again, now);
+            }
             Key::Enter => match self.buttons.focused() {
                 Some(button) if self.buttons_drawn => {
-                    return self.press_button(button, is_quiet, now);
+                    return self.press_button(button, key, is_again, now);
                 }
                 _ => self.name_unused_key("Enter"),
             },
@@ -100,12 +112,17 @@ impl ListState {
     fn press_button(
         &mut self,
         button: AnswerButton,
-        is_quiet: bool,
+        key: Key,
+        is_again: bool,
         now: Instant,
     ) -> Option<Action> {
-        let id = self.target(is_quiet)?;
+        let id = self.target(is_again)?;
         if !self.looks_of(&id).of_button(button).takes_press() {
             self.notice = Some(format!("{} is grey and takes no press", button.name()));
+            if self.buttons_drawn {
+                self.buttons
+                    .press(ButtonPress::refused(&id, button, key, now), now);
+            }
             return None;
         }
         let message = self.messages.get(&id).cloned();
@@ -117,7 +134,8 @@ impl ListState {
             AnswerButton::Decline => Answer::Deny { message },
         };
         if self.buttons_drawn {
-            self.buttons.press(&id, button, now);
+            let press = ButtonPress::taken(&id, button, key, now, self.press_end());
+            self.buttons.press(press, now);
         }
         Some(self.record(id, answer))
     }
@@ -147,7 +165,7 @@ impl ListState {
         None
     }
 
-    fn press_for_question(&mut self, key: &Key, is_quiet: bool) -> QuestionKey {
+    fn press_for_question(&mut self, key: &Key, is_again: bool) -> QuestionKey {
         let Some(mut draft) = self.question_draft() else {
             return QuestionKey::NotOne;
         };
@@ -180,7 +198,7 @@ impl ListState {
             }
             Key::Enter => {
                 let target = if draft.is_at_last() {
-                    self.target(is_quiet)
+                    self.target(is_again)
                 } else {
                     self.unanswered()
                 };
@@ -257,7 +275,7 @@ impl ListState {
         };
         if neighbor != index {
             self.selected = Some(self.entries[neighbor].id.clone());
-            self.buttons.focus_list();
+            self.buttons.focus_button(AnswerButton::Approve);
         }
         self.scroll = 0;
     }

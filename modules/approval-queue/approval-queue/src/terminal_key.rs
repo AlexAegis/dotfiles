@@ -1,13 +1,13 @@
-use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyEventState, KeyModifiers};
 
 use crate::key::Key;
 
-/// The key of a terminal event, when the event is a key press. A key with
-/// Ctrl, Alt or a similar modifier is not its plain key: Ctrl-D is no `d`.
-/// Ctrl-C is the one such key of the list.
 #[must_use]
 pub fn key_of(event: KeyEvent) -> Option<Key> {
-    if event.kind != KeyEventKind::Press {
+    if matches!(
+        event.code,
+        KeyCode::Modifier(_) | KeyCode::CapsLock | KeyCode::NumLock | KeyCode::ScrollLock
+    ) {
         return None;
     }
     let modifiers = event.modifiers.difference(KeyModifiers::SHIFT);
@@ -29,9 +29,32 @@ pub fn key_of(event: KeyEvent) -> Option<Key> {
         KeyCode::Enter => Key::Enter,
         KeyCode::Esc => Key::Escape,
         KeyCode::Backspace => Key::Backspace,
+        KeyCode::Char(character) if event.state.contains(KeyEventState::CAPS_LOCK) => {
+            Key::Character(with_caps_lock(character))
+        }
         KeyCode::Char(character) => Key::Character(character),
         code => Key::Other(name(code, modifiers)),
     })
+}
+
+#[must_use]
+pub fn released_key_of(event: KeyEvent) -> Option<Key> {
+    key_of(KeyEvent {
+        modifiers: KeyModifiers::NONE,
+        ..event
+    })
+}
+
+fn with_caps_lock(character: char) -> char {
+    let mut swapped = if character.is_lowercase() {
+        character.to_uppercase().collect::<Vec<char>>()
+    } else {
+        character.to_lowercase().collect()
+    };
+    match (swapped.pop(), swapped.is_empty()) {
+        (Some(single), true) => single,
+        _ => character,
+    }
 }
 
 /// The name of a key for a notice: its modifiers, then its code.

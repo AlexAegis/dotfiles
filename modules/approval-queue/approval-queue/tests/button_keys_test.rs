@@ -34,22 +34,23 @@ fn selected_id(state: &ListState) -> Option<&str> {
 }
 
 #[test]
-fn should_start_with_the_focus_on_the_list_where_enter_has_no_function() {
+fn should_start_with_the_focus_on_approve_where_enter_approves_at_once() {
     let (mut state, later) = shown_state_with(vec![push()]);
-    assert_eq!(state.focused_button(), None);
-    assert_eq!(state.press(Key::Enter, later), None);
-    assert_eq!(state.notice(), Some("Key Enter has no function"));
-    assert_eq!(state.answer_of("1-1"), None);
+    assert_eq!(state.focused_button(), Some(AnswerButton::Approve));
+    assert_eq!(
+        answer_of(state.press(Key::Enter, later)),
+        Some(Answer::ALLOW)
+    );
 }
 
 #[test]
 fn should_move_the_focus_between_the_list_and_the_last_focused_button_with_tab() {
     let (mut state, later) = shown_state_with(vec![push()]);
     for (key, focused) in [
-        (Key::Tab, Some(AnswerButton::Approve)),
         (Key::Tab, None),
-        (Key::BackTab, Some(AnswerButton::Approve)),
+        (Key::Tab, Some(AnswerButton::Approve)),
         (Key::BackTab, None),
+        (Key::BackTab, Some(AnswerButton::Approve)),
         (Key::Right, Some(AnswerButton::Decline)),
         (Key::Tab, None),
         (Key::Tab, Some(AnswerButton::Decline)),
@@ -77,14 +78,15 @@ fn should_focus_approve_with_left_and_decline_with_right() {
 }
 
 #[test]
-fn should_move_the_focus_back_to_the_list_only_when_a_key_selects_another_prompt() {
+fn should_move_the_focus_to_approve_only_when_a_key_selects_another_prompt() {
     let second = listed("1-2", "agent", "Bash", &json!({ "command": "ls" }), None);
+    let approve = Some(AnswerButton::Approve);
     let decline = Some(AnswerButton::Decline);
     for (first, key, selected, focused) in [
-        ("1-1", Key::Down, "1-2", None),
-        ("1-1", Key::Character('j'), "1-2", None),
-        ("1-2", Key::Up, "1-1", None),
-        ("1-2", Key::Character('k'), "1-1", None),
+        ("1-1", Key::Down, "1-2", approve),
+        ("1-1", Key::Character('j'), "1-2", approve),
+        ("1-2", Key::Up, "1-1", approve),
+        ("1-2", Key::Character('k'), "1-1", approve),
         ("1-1", Key::Up, "1-1", decline),
         ("1-1", Key::Character('k'), "1-1", decline),
         ("1-2", Key::Down, "1-2", decline),
@@ -102,7 +104,7 @@ fn should_move_the_focus_back_to_the_list_only_when_a_key_selects_another_prompt
 }
 
 #[test]
-fn should_move_the_focus_back_to_the_list_when_the_selected_prompt_leaves() {
+fn should_move_the_focus_to_approve_when_the_selected_prompt_leaves() {
     let second = listed("1-2", "agent", "Bash", &json!({ "command": "ls" }), None);
     let third = listed("1-3", "agent", "Bash", &json!({ "command": "ls" }), None);
     let (mut state, later) = shown_state_with(vec![push(), second.clone()]);
@@ -111,27 +113,19 @@ fn should_move_the_focus_back_to_the_list_when_the_selected_prompt_leaves() {
     assert_eq!(state.focused_button(), Some(AnswerButton::Decline));
     state.refresh(vec![second], later);
     assert_eq!(selected_id(&state), Some("1-2"));
-    assert_eq!(state.focused_button(), None);
-    let after_the_quiet_time = later + Duration::from_secs(3);
-    assert_eq!(state.press(Key::Enter, after_the_quiet_time), None);
-    assert_eq!(state.notice(), Some("Key Enter has no function"));
-    assert_eq!(state.answer_of("1-2"), None);
+    assert_eq!(state.focused_button(), Some(AnswerButton::Approve));
 }
 
 #[test]
-fn should_press_the_focused_button_with_enter_only_after_the_quiet_time() {
+fn should_press_the_focused_button_with_enter_at_once() {
     for (focus_key, answer) in [
         (Key::Left, Answer::ALLOW),
         (Key::Right, Answer::Deny { message: None }),
     ] {
         let (mut state, later) = shown_state_with(vec![push()]);
         state.press(focus_key, later);
-        let early = later + Duration::from_millis(999);
-        assert_eq!(state.press(Key::Enter, early), None);
-        assert_eq!(state.notice(), Some(NOT_QUIET));
-        assert_eq!(state.pressed_button(), None);
-        let quiet = after_quiet_time(early);
-        assert_eq!(answer_of(state.press(Key::Enter, quiet)), Some(answer));
+        let at_once = later + Duration::from_millis(1);
+        assert_eq!(answer_of(state.press(Key::Enter, at_once)), Some(answer));
         assert_eq!(state.pressed_button(), state.focused_button());
     }
 }
@@ -143,9 +137,7 @@ fn should_press_approve_with_a_and_decline_with_d_with_the_kept_message() {
         state.press(Key::Character('m'), later);
         state.press(Key::Character('x'), later);
         state.press(Key::Enter, later);
-        assert_eq!(state.press(Key::Character(key), later), None);
-        assert_eq!(state.pressed_button(), None);
-        let answer = answer_of(state.press(Key::Character(key), after_quiet_time(later)));
+        let answer = answer_of(state.press(Key::Character(key), later));
         let message = Some("x".to_owned());
         let expected = match button {
             AnswerButton::Approve => Answer::Allow {
@@ -156,7 +148,7 @@ fn should_press_approve_with_a_and_decline_with_d_with_the_kept_message() {
         };
         assert_eq!(answer, Some(expected));
         assert_eq!(state.pressed_button(), Some(button));
-        assert_eq!(state.focused_button(), None);
+        assert_eq!(state.focused_button(), Some(AnswerButton::Approve));
     }
 }
 
@@ -196,8 +188,8 @@ fn should_keep_enter_and_the_focus_keys_for_a_question_dialog() {
     shown_at_size(&mut state, 80, 24);
     state.press(Key::Left, later);
     state.press(Key::Up, later);
-    assert_eq!(state.focused_button(), None);
     shown_at_size(&mut state, 80, 24);
+    assert_eq!(state.focused_button(), None);
     state.press(Key::Character('2'), later);
     assert_eq!(state.press(Key::Enter, after_quiet_time(later)), None);
     assert_eq!(
@@ -247,13 +239,14 @@ fn should_name_the_focus_keys_while_no_prompt_waits() {
 }
 
 #[test]
-fn should_start_the_quiet_time_at_each_focus_key() {
+fn should_keep_the_quiet_time_for_q_but_not_for_a_after_each_focus_key() {
     for key in [Key::Tab, Key::BackTab, Key::Left, Key::Right] {
         let (mut state, later) = shown_state_with(vec![push()]);
         state.press(key.clone(), later);
-        assert!(state.focused_button().is_some(), "{key:?}");
         let early = later + Duration::from_millis(999);
-        assert_eq!(state.press(Key::Character('a'), early), None, "{key:?}");
+        assert_eq!(state.press(Key::Character('q'), early), None, "{key:?}");
         assert_eq!(state.notice(), Some(NOT_QUIET), "{key:?}");
+        let approved = state.press(Key::Character('a'), early);
+        assert_eq!(answer_of(approved), Some(Answer::ALLOW), "{key:?}");
     }
 }

@@ -1,6 +1,7 @@
 use std::{
     ffi::OsStr,
     fs::{self, DirBuilder, File},
+    io::{self, ErrorKind},
     os::unix::fs::DirBuilderExt,
     path::{Path, PathBuf},
     time::Duration,
@@ -28,6 +29,13 @@ pub(crate) fn files_of(folder: &Path) -> Result<Vec<PathBuf>> {
         .with_context(|| format!("Folder {} unreadable", folder.display()))?
         .map(|item| Ok(item?.path()))
         .collect()
+}
+
+pub(crate) fn remove_if_present(path: &Path) -> io::Result<()> {
+    match fs::remove_file(path) {
+        Err(error) if error.kind() != ErrorKind::NotFound => Err(error),
+        _ => Ok(()),
+    }
 }
 
 pub(crate) fn is_older_than(file: &File, age: Duration) -> bool {

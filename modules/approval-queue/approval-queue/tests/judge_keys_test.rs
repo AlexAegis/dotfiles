@@ -67,6 +67,15 @@ fn is_answer(action: Option<&Action>, expected: &Answer) -> bool {
     matches!(action, Some(Action::Answer { answer, .. }) if answer == expected)
 }
 
+fn quiet_keys() -> [(char, Action); 4] {
+    [
+        ('q', Action::Quit),
+        ('s', Action::MutePings(Duration::from_mins(10))),
+        ('S', Action::MutePings(Duration::from_hours(1))),
+        ('u', Action::UnmutePings),
+    ]
+}
+
 #[test]
 fn should_answer_nothing_at_a_and_d_while_both_buttons_are_grey() {
     for state in [JudgeState::Waiting, in_review(0)] {
@@ -91,7 +100,6 @@ fn should_answer_nothing_at_a_and_d_while_both_buttons_are_grey() {
 fn should_answer_nothing_at_enter_on_a_focused_grey_button() {
     let (mut list, later) = refreshed(vec![with_state(in_review(0))]);
     draw_at(&mut list, 0, later);
-    list.press(Key::Tab, later);
     assert_eq!(list.focused_button(), Some(AnswerButton::Approve));
     assert_eq!(list.press(Key::Enter, later + Duration::from_secs(2)), None);
     assert_eq!(list.notice(), Some(GREY_APPROVE));
@@ -126,17 +134,27 @@ fn should_take_a_only_10_seconds_after_a_dangerous_verdict_as_the_last_draw_show
 }
 
 #[test]
-fn should_start_the_quiet_time_when_approve_turns_active_after_a_dangerous_verdict() {
+fn should_take_a_at_once_when_approve_turns_active_after_a_dangerous_verdict() {
     let (mut list, later) = refreshed(vec![with_state(dangerous())]);
     draw_at(&mut list, 9_999, later);
-    let turned_active = later + Duration::from_secs(2);
-    draw_at(&mut list, 10_000, turned_active);
-    let early = turned_active + Duration::from_millis(50);
-    assert_eq!(list.press(Key::Character('a'), early), None);
-    assert_eq!(list.notice(), Some(NOT_QUIET));
-    assert_eq!(list.answer_of("1-1"), None);
-    let approved = list.press(Key::Character('a'), early + Duration::from_secs(1));
+    draw_at(&mut list, 10_000, later);
+    let approved = list.press(Key::Character('a'), later + Duration::from_millis(1));
     assert!(is_answer(approved.as_ref(), &Answer::ALLOW));
+}
+
+#[test]
+fn should_start_the_quiet_time_of_q_s_and_u_when_approve_turns_active() {
+    for (key, action) in quiet_keys() {
+        let (mut list, later) = refreshed(vec![with_state(dangerous())]);
+        draw_at(&mut list, 9_999, later);
+        let turned_active = later + Duration::from_secs(2);
+        draw_at(&mut list, 10_000, turned_active);
+        let early = turned_active + Duration::from_millis(50);
+        assert_eq!(list.press(Key::Character(key), early), None, "{key}");
+        assert_eq!(list.notice(), Some(NOT_QUIET), "{key}");
+        let quiet = early + Duration::from_secs(1);
+        assert_eq!(list.press(Key::Character(key), quiet), Some(action));
+    }
 }
 
 #[test]
@@ -144,11 +162,8 @@ fn should_start_no_quiet_time_at_a_draw_that_turns_no_button_active() {
     let (mut list, later) = refreshed(vec![with_state(dangerous())]);
     draw_at(&mut list, 10_000, later);
     draw_at(&mut list, 11_000, later + Duration::from_secs(2));
-    let approved = list.press(
-        Key::Character('a'),
-        later + Duration::from_secs(2) + Duration::from_millis(50),
-    );
-    assert!(is_answer(approved.as_ref(), &Answer::ALLOW));
+    let early = later + Duration::from_secs(2) + Duration::from_millis(50);
+    assert_eq!(list.press(Key::Character('q'), early), Some(Action::Quit));
 }
 
 #[test]
@@ -163,33 +178,38 @@ fn should_take_d_during_the_fill_of_a_dangerous_verdict() {
 }
 
 #[test]
-fn should_start_the_quiet_time_when_the_judge_state_of_the_selected_entry_changes() {
+fn should_take_a_at_once_after_a_change_of_the_judge_state_of_the_selected_entry() {
     let (mut list, later) = refreshed(vec![with_state(JudgeState::Waiting)]);
+    assert_eq!(list.press(Key::Character('d'), later), None);
     list.refresh(vec![with_state(JudgeState::NoJudge)], later);
-    assert_eq!(
-        list.press(Key::Character('a'), later + Duration::from_millis(900)),
-        None
-    );
-    assert_eq!(list.notice(), Some(NOT_QUIET));
-    let approved = list.press(Key::Character('a'), later + Duration::from_millis(2_000));
+    let approved = list.press(Key::Character('a'), later + Duration::from_millis(1));
     assert!(is_answer(approved.as_ref(), &Answer::ALLOW));
 }
 
 #[test]
-fn should_keep_the_quiet_time_at_a_message_of_the_judge() {
+fn should_start_the_quiet_time_of_q_s_and_u_when_the_judge_state_of_the_selected_entry_changes() {
+    for (key, action) in quiet_keys() {
+        let (mut list, later) = refreshed(vec![with_state(JudgeState::Waiting)]);
+        list.refresh(vec![with_state(JudgeState::NoJudge)], later);
+        let early = later + Duration::from_millis(900);
+        assert_eq!(list.press(Key::Character(key), early), None, "{key}");
+        assert_eq!(list.notice(), Some(NOT_QUIET), "{key}");
+        let quiet = later + Duration::from_millis(2_000);
+        assert_eq!(list.press(Key::Character(key), quiet), Some(action));
+    }
+}
+
+#[test]
+fn should_keep_the_quiet_time_of_q_at_a_message_of_the_judge() {
     let mut listed = with_state(in_review(0));
-    listed.entry.list_only = true;
     let (mut list, later) = refreshed(vec![listed.clone()]);
     listed.entry.judge = Some(Judgment {
         state: in_review(1),
         at: VERDICT_AT + 500,
     });
     list.refresh(vec![listed], later);
-    let declined = list.press(Key::Character('d'), later + Duration::from_millis(100));
-    assert!(is_answer(
-        declined.as_ref(),
-        &Answer::Deny { message: None }
-    ));
+    let early = later + Duration::from_millis(100);
+    assert_eq!(list.press(Key::Character('q'), early), Some(Action::Quit));
 }
 
 fn draft_on_dangerous() -> (ListState, Instant) {

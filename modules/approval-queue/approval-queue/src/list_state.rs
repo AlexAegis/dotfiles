@@ -9,27 +9,27 @@ use crate::{
     button_looks::ButtonLooks,
     buttons::{AnswerButton, AnswerButtons},
     judge_state::JudgeState,
+    key::Key,
+    list_effects::ListEffects,
     listed_entry::ListedEntry,
     message_draft::MessageDraft,
+    pane_text::PaneTextCache,
     question::questions_of,
     question_draft::QuestionDraft,
     session_state::ListedSession,
 };
 
+mod answer_keys;
+mod effects_view;
 mod judge_view;
 mod key_routing;
 
-/// The list takes a key that sends an answer, mutes or unmutes the pings or
-/// quits only after this time without a key press, pasted text, a new
-/// selection by the list or a new focus of its window. A key that the owner
-/// pressed for an entry that left then does not answer the next one. Text
-/// that someone types into the list without such a pause sends no answer.
-/// The keys that mark an option, show another question or open a text send
-/// nothing, so they act at once (owner, 2026-11-22). Text that someone
-/// types into the list by mistake can so fill the message or an own answer
-/// of the selected prompt, which the pane shows.
+use answer_keys::KeyReleases;
+pub use answer_keys::SAME_KEY_WINDOW;
+
 const QUIET_TIME: Duration = Duration::from_secs(1);
 const NOT_QUIET: &str = "Too early. Press the key after 1 second without a key.";
+const SAME_KEY_AGAIN: &str = "No answer: the same key came again within 0.7 seconds";
 const ANSWERED: &str = "The prompt has its answer";
 const NO_PROMPT: &str = "No prompt waits";
 const DRAFT_ENTRY_LEFT: &str = "The prompt left the queue. Esc closes the message.";
@@ -73,6 +73,12 @@ pub struct ListState {
     drawn_at_millis: u64,
     drawn_looks: Option<(String, ButtonLooks)>,
     draft_judgment: Option<(String, JudgeState)>,
+    effects: ListEffects,
+    effects_at_millis: u64,
+    pane_text: PaneTextCache,
+    key_releases: KeyReleases,
+    last_answer_key: Option<(Key, Instant)>,
+    keys_queued_since: Option<Instant>,
 }
 
 impl ListState {
@@ -98,9 +104,11 @@ impl ListState {
         }
         self.selected = self.entries.first().map(|listed| listed.id.clone());
         self.scroll = 0;
-        self.buttons.focus_list();
         if self.selected.is_some() {
+            self.buttons.focus_button(AnswerButton::Approve);
             self.start_quiet_time(now);
+        } else {
+            self.buttons.focus_list();
         }
     }
 
@@ -129,8 +137,7 @@ impl ListState {
     /// Takes text that the terminal marks as pasted: text of the message, and
     /// never keys of the list. A line break becomes a space.
     pub fn paste(&mut self, text: &str, now: Instant) {
-        let has_text = self.draft.is_some() || self.question_text().is_some();
-        if has_text && self.refuses_after_new_focus(now) {
+        if self.takes_text() && self.refuses_after_new_focus(now) {
             return;
         }
         let pasted = text.chars().map(|character| {
@@ -323,6 +330,10 @@ impl ListState {
         &self.buttons
     }
 
+    pub(crate) fn pane_text(&self) -> &PaneTextCache {
+        &self.pane_text
+    }
+
     fn draft_entry_left(&self) -> bool {
         self.draft
             .as_ref()
@@ -343,12 +354,10 @@ impl ListState {
         self.quiet_from.is_none_or(|from| now >= from)
     }
 
-    /// The selected entry when a key can send its answer: it has no answer,
-    /// and the key came after the quiet time. Else sets the notice.
-    fn target(&mut self, is_quiet: bool) -> Option<String> {
+    fn target(&mut self, is_same_key_again: bool) -> Option<String> {
         let id = self.unanswered()?;
-        if !is_quiet {
-            self.notice = Some(NOT_QUIET.to_owned());
+        if is_same_key_again {
+            self.notice = Some(SAME_KEY_AGAIN.to_owned());
             return None;
         }
         Some(id)

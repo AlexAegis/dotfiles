@@ -152,6 +152,7 @@ fn should_read_the_questions_whose_longest_answer_the_queue_takes() {
 }
 
 const TOO_EARLY: &str = "Too early. Press the key after 1 second without a key.";
+const SAME_KEY_AGAIN: &str = "No answer: the same key came again within 0.7 seconds";
 
 fn draft_of(entry: &Entry) -> QuestionDraft {
     QuestionDraft::new("1-0".to_owned(), questions_of(entry).unwrap())
@@ -282,7 +283,7 @@ fn should_go_back_to_the_question_before_and_keep_its_marks() {
 }
 
 #[test]
-fn should_mark_and_unmark_options_at_once_and_send_only_after_the_quiet_time() {
+fn should_mark_and_unmark_options_at_once_and_send_only_0_7_seconds_after_the_last_enter() {
     let (mut state, time) = state_with(vec![two_questions()]);
     state.gain_focus(time);
     for key in ['2', '1', '1', '2'] {
@@ -295,7 +296,7 @@ fn should_mark_and_unmark_options_at_once_and_send_only_after_the_quiet_time() {
         state.press(Key::Character(key), time);
     }
     assert_eq!(state.press(Key::Enter, time), None);
-    assert_eq!(state.notice(), Some(TOO_EARLY));
+    assert_eq!(state.notice(), Some(SAME_KEY_AGAIN));
     assert_eq!(state.answer_of("1-0"), None);
     let later = time + Duration::from_secs(1);
     let expected = allow(
@@ -348,7 +349,7 @@ fn should_keep_an_own_text_with_enter_and_send_it_with_the_last_enter() {
         Some("a1dq and mor")
     );
     assert_eq!(state.press(Key::Enter, time), None);
-    assert_eq!(state.notice(), Some(TOO_EARLY));
+    assert_eq!(state.notice(), Some(SAME_KEY_AGAIN));
     assert_eq!(
         state.press(Key::Enter, time + Duration::from_secs(1)),
         Some(Action::Answer {
@@ -388,7 +389,7 @@ fn should_name_the_keys_of_a_question_and_not_allow_it_with_a() {
 
 #[test]
 fn should_go_back_at_escape_and_decline_as_a_permission_prompt() {
-    let (mut state, mut time) = state_with(vec![two_questions()]);
+    let (mut state, time) = state_with(vec![two_questions()]);
     assert_eq!(state.press(Key::Escape, time), None);
     assert_eq!(state.notice(), Some("Key Esc has no function"));
     state.press(Key::Character('1'), time);
@@ -398,10 +399,8 @@ fn should_go_back_at_escape_and_decline_as_a_permission_prompt() {
     let draft = state.question_draft().unwrap();
     assert_eq!(draft.position(), (1, 2));
     assert!(draft.is_picked(0));
-    assert_eq!(state.press(Key::Character('d'), time), None);
-    assert_eq!(state.notice(), Some(TOO_EARLY));
     assert_eq!(
-        press(&mut state, 'd', &mut time),
+        state.press(Key::Character('d'), time),
         Some(Action::Answer {
             id: "1-0".to_owned(),
             answer: Answer::Deny { message: None },
@@ -494,8 +493,8 @@ fn should_keep_an_own_text_open_when_its_prompt_leaves() {
     assert_eq!(state.press(Key::Enter, time), None);
     assert_eq!(state.question_text(), None);
     assert_eq!(state.notice(), None);
-    assert_eq!(state.press(Key::Character('a'), time), None);
-    assert_eq!(state.answer_of("1-1"), None);
+    assert!(state.press(Key::Character('a'), time).is_some());
+    assert_eq!(state.answer_of("1-1"), Some(&Answer::ALLOW));
 
     let (mut state, mut time) = state_with(vec![two_questions(), command.clone()]);
     press(&mut state, 't', &mut time);
@@ -601,10 +600,8 @@ fn should_open_the_kept_message_again_and_take_it_away_as_an_empty_text() {
     state.press(Key::Backspace, time);
     state.press(Key::Enter, time);
     assert_eq!(state.kept_message(), None);
-    assert_eq!(state.press(Key::Character('a'), time), None);
-    assert_eq!(state.notice(), Some(TOO_EARLY));
     assert_eq!(
-        press(&mut state, 'a', &mut time),
+        state.press(Key::Character('a'), time),
         Some(Action::Answer {
             id: "1-0".to_owned(),
             answer: Answer::ALLOW,

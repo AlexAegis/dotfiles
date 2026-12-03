@@ -90,7 +90,7 @@ fn should_show_the_review_and_the_verdict_in_the_list_and_send_the_decline_of_th
     hook.send(r#"{"judge":"started"}"#);
     assert_eq!(hook.line(), r#"{"judge":"accepted"}"#);
     assert_eq!(hook.line(), r#"{"judge":"go"}"#);
-    list.wait_for_text(" in review ");
+    list.wait_for_text("review");
     hook.send(
         r#"{"judge":"verdict","verdict":"dangerous","reason":"Foreign-worktree","summary":"Removes"}"#,
     );

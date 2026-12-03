@@ -11,7 +11,7 @@ use serde_json::json;
 use crate::{
     clock_reading::ClockReading,
     entry::Entry,
-    judge_lines::{HookLine, ServiceLine},
+    judge_lines::{HookLine, ServiceLine, TitleCall},
     judge_review::{JudgeReview, LinkedAnswer},
     judge_state::{JudgeState, Judgment},
     log_text,
@@ -168,7 +168,12 @@ impl Service<'_> {
             };
             match HookLine::of(text) {
                 HookLine::Judge(parsed) => send(stream, review.take_line(parsed, reading)),
-                HookLine::TitleCall => {}
+                HookLine::TitleCall(call) => {
+                    log_failure(
+                        self.queue
+                            .set_title_pending(id, call == TitleCall::Pending {}),
+                    );
+                }
                 HookLine::Other => self.take_title(id, text),
             }
         }
@@ -180,14 +185,8 @@ impl Service<'_> {
         let Ok(update) = TitleUpdate::parse(text) else {
             return;
         };
-        let stored = self.queue.set_title(id, &update.title).and_then(|()| {
-            update
-                .risk
-                .map_or(Ok(()), |risk| self.queue.set_risk(id, risk))
-        });
-        if let Err(error) = stored {
-            eprintln!("{}", log_text::failed(&error));
-        }
+        log_failure(self.queue.set_title(id, &update.title));
+        log_failure(self.queue.set_title_pending(id, false));
     }
 
     /// Applies the report line of a session. The process that the report
@@ -252,6 +251,12 @@ fn now() -> Result<u64> {
         .duration_since(UNIX_EPOCH)
         .context("Clock is before 1970")?
         .as_secs())
+}
+
+fn log_failure(result: Result<()>) {
+    if let Err(error) = result {
+        eprintln!("{}", log_text::failed(&error));
+    }
 }
 
 fn line_too_long() -> String {
