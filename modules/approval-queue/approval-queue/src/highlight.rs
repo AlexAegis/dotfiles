@@ -19,7 +19,7 @@ use crate::display_text::visible_line;
 const LONGEST_COLORED_LINE: usize = 4096;
 /// The longest time that the colors of one piece of code take. The lines
 /// after it show without colors.
-const LONGEST_COLOR_TIME: Duration = Duration::from_millis(250);
+pub const LONGEST_COLOR_TIME: Duration = Duration::from_millis(250);
 /// Above this product of the line counts of both texts without their common
 /// first and last lines, a diff shows those old lines and then those new
 /// ones, without a search for their common lines.
@@ -131,6 +131,17 @@ impl Syntaxes {
 /// `LONGEST_COLOR_TIME` show without colors too.
 #[must_use]
 pub fn code_lines(code: &str, language: Language) -> Vec<Line<'static>> {
+    code_lines_with_clock(code, language, Instant::now)
+}
+
+/// The lines of the code, as [`code_lines`], reading `now` to measure
+/// `LONGEST_COLOR_TIME`.
+#[must_use]
+pub fn code_lines_with_clock(
+    code: &str,
+    language: Language,
+    mut now: impl FnMut() -> Instant,
+) -> Vec<Line<'static>> {
     let syntaxes = syntaxes();
     let syntax = if code
         .split('\n')
@@ -142,10 +153,12 @@ pub fn code_lines(code: &str, language: Language) -> Vec<Line<'static>> {
     };
     let mut state = ParseState::new(syntax);
     let mut scopes = ScopeStack::new();
-    let end = Instant::now() + LONGEST_COLOR_TIME;
+    let end = now() + LONGEST_COLOR_TIME;
+    let mut timed_out = false;
     code.split('\n')
         .map(|line| {
-            if Instant::now() > end {
+            if timed_out || now() > end {
+                timed_out = true;
                 return Line::from(painted(line, Style::new()));
             }
             let line = format!("{line}\n");

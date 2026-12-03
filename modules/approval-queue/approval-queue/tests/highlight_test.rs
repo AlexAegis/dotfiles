@@ -1,8 +1,17 @@
-use approval_queue::highlight::{Language, code_lines, diff_lines};
+use std::time::{Duration, Instant};
+
+use approval_queue::highlight::{
+    LONGEST_COLOR_TIME, Language, code_lines, code_lines_with_clock, diff_lines,
+};
 use ratatui::{
     style::{Color, Modifier, Style},
     text::Line,
 };
+
+fn colored_lines(code: &str, language: Language) -> Vec<Line<'static>> {
+    let start = Instant::now();
+    code_lines_with_clock(code, language, || start)
+}
 
 fn parts(line: &Line) -> Vec<(String, Option<Color>)> {
     line.spans
@@ -36,7 +45,7 @@ fn color_of(line: &Line, part: &str) -> Option<Color> {
 
 #[test]
 fn should_color_the_parts_of_a_shell_command_by_their_kind() {
-    let lines = code_lines("if true; then echo \"a $HOME\" # note\nfi", Language::Shell);
+    let lines = colored_lines("if true; then echo \"a $HOME\" # note\nfi", Language::Shell);
     assert_eq!(
         texts(&lines),
         ["if true; then echo \"a $HOME\" # note", "fi"]
@@ -49,7 +58,7 @@ fn should_color_the_parts_of_a_shell_command_by_their_kind() {
 
 #[test]
 fn should_show_a_comment_dim_and_without_a_color() {
-    let lines = code_lines("ls # note", Language::Shell);
+    let lines = colored_lines("ls # note", Language::Shell);
     assert_eq!(
         style_of(&lines[0], "note"),
         Style::new().add_modifier(Modifier::DIM)
@@ -59,32 +68,32 @@ fn should_show_a_comment_dim_and_without_a_color() {
 
 #[test]
 fn should_take_the_paint_of_the_innermost_kind() {
-    let shell = code_lines("echo \"a $HOME\"", Language::Shell);
+    let shell = colored_lines("echo \"a $HOME\"", Language::Shell);
     assert_eq!(color_of(&shell[0], "a "), Some(Color::Green));
     assert_eq!(color_of(&shell[0], "HOME"), None);
-    let rust = code_lines("let a = \"b\\n\";", Language::OfPath("a.rs"));
+    let rust = colored_lines("let a = \"b\\n\";", Language::OfPath("a.rs"));
     assert_eq!(color_of(&rust[0], "b"), Some(Color::Green));
     assert_eq!(color_of(&rust[0], "\\n"), Some(Color::Cyan));
 }
 
 #[test]
 fn should_keep_the_state_of_the_syntax_over_the_lines() {
-    let lines = code_lines("echo 'one\ntwo'\nls", Language::Shell);
+    let lines = colored_lines("echo 'one\ntwo'\nls", Language::Shell);
     assert_eq!(color_of(&lines[1], "two"), Some(Color::Green));
     assert_ne!(color_of(&lines[2], "ls"), Some(Color::Green));
 }
 
 #[test]
 fn should_take_the_language_from_the_extension_of_the_file() {
-    let rust = code_lines("fn main() {} // x", Language::OfPath("/a/b.c/main.rs"));
+    let rust = colored_lines("fn main() {} // x", Language::OfPath("/a/b.c/main.rs"));
     assert_eq!(color_of(&rust[0], "fn"), Some(Color::Blue));
     for path in ["a.ts", "a.tsx", "a.mts", "a.cts", "a.js"] {
-        let script = code_lines("const a: number = 'b';", Language::OfPath(path));
+        let script = colored_lines("const a: number = 'b';", Language::OfPath(path));
         assert_eq!(color_of(&script[0], "const"), Some(Color::Blue), "{path}");
         assert_eq!(text(&script[0]), "const a: number = 'b';");
     }
     for path in ["/a/notes.unknown-kind", "/a.rs/notes", "", "/a/.rs/"] {
-        let plain = code_lines("fn main() {} // x", Language::OfPath(path));
+        let plain = colored_lines("fn main() {} // x", Language::OfPath(path));
         assert_eq!(
             parts(&plain[0]),
             [("fn main() {} // x".to_owned(), None)],
@@ -95,7 +104,7 @@ fn should_take_the_language_from_the_extension_of_the_file() {
 
 #[test]
 fn should_show_control_characters_and_tabs_of_code_as_escapes() {
-    let lines = code_lines("echo '\u{1b}[2J'\t\u{202e}x\r", Language::Shell);
+    let lines = colored_lines("echo '\u{1b}[2J'\t\u{202e}x\r", Language::Shell);
     assert_eq!(text(&lines[0]), "echo '\\u{1b}[2J'\\t\\u{202e}x\\r");
     let diff = diff_lines("a\u{1b}", "\tb\u{7}");
     assert_eq!(texts(&diff), ["-a\\u{1b}", "+\\tb\\u{7}"]);
@@ -106,27 +115,31 @@ fn should_show_a_tab_and_blanks_in_different_ways() {
     let tabs = ": <<-EOF\n\tbody\n\tEOF\np after";
     let blanks = tabs.replace('\t', "    ");
     assert_ne!(
-        texts(&code_lines(tabs, Language::Shell)),
-        texts(&code_lines(&blanks, Language::Shell))
+        texts(&colored_lines(tabs, Language::Shell)),
+        texts(&colored_lines(&blanks, Language::Shell))
     );
     assert_eq!(texts(&diff_lines("\tx", "    x")), ["-\\tx", "+    x"]);
 }
 
 #[test]
 fn should_show_each_line_of_the_code_also_an_empty_one() {
-    let lines = code_lines("a\n\nb\n", Language::Shell);
+    let lines = colored_lines("a\n\nb\n", Language::Shell);
     assert_eq!(texts(&lines), ["a", "", "b", ""]);
+    assert_eq!(
+        texts(&code_lines("a\n\nb\n", Language::Shell)),
+        ["a", "", "b", ""]
+    );
 }
 
 #[test]
 fn should_show_code_with_a_very_long_line_without_colors() {
     let colored = format!("echo 'a'\n# {}", "a".repeat(4094));
     assert_eq!(
-        color_of(&code_lines(&colored, Language::Shell)[0], "a"),
+        color_of(&colored_lines(&colored, Language::Shell)[0], "a"),
         Some(Color::Green)
     );
     let long = format!("echo 'a'\n# {}", "a".repeat(4095));
-    let lines = code_lines(&long, Language::Shell);
+    let lines = colored_lines(&long, Language::Shell);
     assert_eq!(parts(&lines[0]), [("echo 'a'".to_owned(), None)]);
     assert_eq!(lines[1].spans.len(), 1);
     assert_eq!(lines[1].spans[0].style, Style::new());
@@ -188,10 +201,39 @@ fn should_show_very_long_texts_that_differ_as_all_removed_then_all_added() {
 }
 
 #[test]
-fn should_show_the_lines_of_slow_code_without_colors_after_some_time() {
-    let line = ":a".repeat(2048);
-    let code = vec![line.as_str(); 15].join("\n");
-    let lines = code_lines(&code, Language::OfPath("notes.rst"));
-    assert_eq!(texts(&lines), vec![line.clone(); 15]);
-    assert_eq!(parts(&lines[14]), [(line, None)]);
+fn should_show_the_lines_after_the_color_time_limit_without_colors() {
+    assert_eq!(LONGEST_COLOR_TIME, Duration::from_millis(250));
+    let start = Instant::now();
+    let times = [
+        start,
+        start,
+        start + LONGEST_COLOR_TIME,
+        start + LONGEST_COLOR_TIME + Duration::from_nanos(1),
+    ];
+    let mut next_time = times.into_iter();
+    let lines = code_lines_with_clock(
+        "echo 'one'\necho 'two'\necho 'three'\t\n\necho 'four'",
+        Language::Shell,
+        || {
+            next_time
+                .next()
+                .expect("clock is not read after the color time limit")
+        },
+    );
+    assert_eq!(
+        texts(&lines),
+        [
+            "echo 'one'",
+            "echo 'two'",
+            "echo 'three'\\t",
+            "",
+            "echo 'four'",
+        ]
+    );
+    assert_eq!(color_of(&lines[0], "one"), Some(Color::Green));
+    assert_eq!(color_of(&lines[1], "two"), Some(Color::Green));
+    assert_eq!(parts(&lines[2]), [("echo 'three'\\t".to_owned(), None)]);
+    assert_eq!(parts(&lines[3]), [(String::new(), None)]);
+    assert_eq!(parts(&lines[4]), [("echo 'four'".to_owned(), None)]);
+    assert!(next_time.next().is_none());
 }
