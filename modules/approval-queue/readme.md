@@ -24,11 +24,21 @@ hook of a session -> /run/approval-queue/request.sock -> approval-queue@.service
 
 Design notes, also for the planned changes: [design.md](design.md).
 
+## Command Center
+
+`approval-queue` opens the command center in a terminal. Its first row is a tab
+bar with one tab for each page. The tab of the shown page is reversed. Pages:
+
+- `Queue`: the [list](#list) of the waiting prompts.
+
+The float-ins of [Motion](#motion) show on every page, in the middle of the
+upper edge of the page, below the tab bar.
+
 ## List
 
-`approval-queue` opens the list in a terminal. In a terminal of at least 100
-columns, the list has two columns. In a narrower terminal, the left column is
-above the right one.
+The `Queue` page shows the list. In a terminal of at least 100 columns, the
+list has two columns. In a narrower terminal, the left column is above the
+right one.
 
 - Left: one entry for each waiting prompt, the oldest first.
   - Line 1: the kind, `PERMISSION` or `QUESTION`. At the right: how long the
@@ -229,7 +239,7 @@ something moves. The list answers nothing by itself.
   badge: the float-in of the prompt shows the answer.
 
 - Float-ins: an event of 1 or 2 words in the middle of the upper edge of the
-  window, on a light background with a white lower edge. A verdict that comes
+  page, on a light background with a white lower edge. A verdict that comes
   while the list is open adds one: `SAFE`, `SUSPICIOUS` or the large
   `DANGEROUS` of 3 lines. The decline of the judge adds the large `DECLINED`,
   also when the prompt left the queue before the list read that state. Each

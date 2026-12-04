@@ -8,9 +8,10 @@ use std::{
 
 use anyhow::{Context, Result, ensure};
 use approval_queue::{
-    input_wait::InputWait, keyboard_modes::PushedKeyReleaseFlags, list_actions,
-    list_clock::ListClock, list_pass::list_pass, list_state::ListState, list_window,
-    queue_folder::QueueFolder, sound_socket::send_sound, terminal_event::take_event,
+    command_center_page::CommandCenterPage, input_wait::InputWait,
+    keyboard_modes::PushedKeyReleaseFlags, list_actions, list_clock::ListClock,
+    list_pass::list_pass, list_state::ListState, list_window, queue_folder::QueueFolder,
+    sound_socket::send_sound, terminal_event::take_event,
 };
 use ratatui::{
     DefaultTerminal,
@@ -108,10 +109,12 @@ fn show(terminal: &mut DefaultTerminal, queue: &QueueFolder, modes: &ListModes) 
     }
     let mut clock = ListClock::default();
     let mut input_wait = InputWait::starting_at(Instant::now());
+    let page = CommandCenterPage::Queue;
     loop {
         modes.follow_text_fields(&state);
         let wait = list_pass(
             terminal,
+            page,
             queue,
             &mut state,
             &mut clock,

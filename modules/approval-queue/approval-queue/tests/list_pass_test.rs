@@ -9,6 +9,7 @@ use std::{
 use approval_queue::{
     button_effects::{MOVING_BORDER_STEP_MILLIS, ring_of},
     buttons::AnswerButton,
+    command_center_page::CommandCenterPage,
     float_in_sound::FloatInSound,
     float_ins::{FLOAT_IN_LANDING_MILLIS, FLOAT_IN_SLIDE_MILLIS},
     judge_deadlines::millis_of,
@@ -78,6 +79,7 @@ impl ListLoop {
         let moving_clock = &self.moving_clock;
         list_pass(
             &mut self.terminal,
+            CommandCenterPage::Queue,
             queue,
             &mut self.state,
             &mut self.list_clock,
@@ -99,6 +101,19 @@ fn should_note_the_read_of_the_folder_with_the_time_after_the_read() {
     assert_eq!(list.pass(&queue), Duration::from_millis(150));
     assert!(!list.list_clock.is_read_due(list.moving_clock.after(349)));
     assert!(list.list_clock.is_read_due(list.moving_clock.after(350)));
+}
+
+#[test]
+fn should_draw_the_tab_bar_in_the_first_row_and_the_queue_page_below_it() {
+    let (_runtime_folder, queue) = queue();
+    let mut list = ListLoop::new();
+    list.pass(&queue);
+    let lines = list.lines();
+    assert_eq!(lines[0], " Queue");
+    assert!(
+        lines[1].starts_with("┌ approval-queue: 0 waiting "),
+        "{lines:?}"
+    );
 }
 
 #[test]

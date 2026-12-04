@@ -459,7 +459,7 @@ From PR 2:
 ### Float-Ins
 
 - A stack of events of 1 or 2 words: colored, with a light background and a
-  white lower border, in the middle of the upper edge of the window. The
+  white lower border, in the middle of the upper edge of the page area. The
   upper right holds the badge of the pane.
 - The list adds an event for a verdict that it sees come, not for the
   verdicts of its first read. A swap changes the first event of the prompt:
@@ -510,10 +510,10 @@ From PR 2:
     time, such as at a new connection.
   - A missing player is an error in the log and no sound. The tests start a
     stand-in program in place of `canberra-gtk-play`.
-- The top draw of the window in `list_view.rs` draws the stack through
-  `float_ins.rs`. PR 6 moves that draw into `command_window.rs`, so the stack
-  shows on every page. `list_window.rs` already names the desktop window of the
-  list.
+- `command_center_view.rs`, the top draw of the window, draws the stack
+  through `float_ins.rs` after the page, into the page area. Its name follows
+  `list_view.rs` and `tray_view.rs`.
+  `list_window.rs` names the desktop window of the list.
 
 ### Clocks
 
@@ -608,16 +608,63 @@ From PR 2:
     `key_backlog_test.rs`, `float_in_sounds_test.rs`,
     `sound_player_test.rs`, `pane_text_test.rs` and
     `large_entry_draw_test.rs`.
+- PR 6: `command_center_page.rs`, the pages, and `command_center_view.rs`,
+  the tab bar and the draw of a page with the float-ins. Tests:
+  `command_center_page_test.rs` and `command_center_view_test.rs`.
 - Each new module has its own test file.
 
 ## Command Center
 
 From PR 6:
 
-- Pages as tabs, the queue as page 1. The float-in stack belongs to the window,
-  so it shows on every page.
+- Pages as tabs, the queue as page 1.
 - A new name for the program, its window class and its desktop entry:
   `aegis_command_center`.
+
+### Tab Bar
+
+- Row 0 of the window: one tab for each page (`CommandCenterPage::ALL`), the
+  tab of the shown page reversed. The page area is the rest of the window. The
+  bar shows also while the queue is the only page.
+- Library: the `Tabs` widget of ratatui. It has no state and draws nothing in
+  an empty area. The `Tabbed` widget of rat-widget needs a `&mut TabbedState`
+  in the draw. Its layout computes `area.height - 1`, which underflows at 0
+  rows.
+- `command_center_view.rs` draws the bar, then the page. `list_pass` passes
+  the shown page and notes the drawn pane only when the page returns one. So a page without the pane does not
+  move the focus off a button.
+- `list_pass` reads the queue every 250 ms on every page. The float-ins, their
+  sounds and the notes of verdicts, swaps and declines do not depend on the
+  page.
+
+### Float-Ins On Every Page
+
+The request for the command center gives the later pages as the reason for
+the float-in stack, so the stack shows on every page, at the upper edge of the
+page area. It does not cover the tab bar.
+
+### Page 2
+
+For the change that adds the second page. PR 6 adds no page keys.
+
+- Page keys: Tab and Shift-Tab also reach the tab bar. Left and Right go to the
+  bar while it has the focus and select the page there. No letter keys. Back
+  to the queue takes 2 or 3 keys. `ghostty` binds `ctrl+tab`,
+  `ctrl+shift+tab`, `ctrl+page_up`, `ctrl+page_down`,
+  `ctrl+shift+arrow_left`, `ctrl+shift+arrow_right` and `alt+1` to `alt+9` to
+  its own tabs, so the window never gets them.
+- Window keys: `q`, Ctrl-C, `s`, `S`, `u` and the terminal events
+  `FocusGained` and `FocusLost` act on every page. The page gets the other
+  keys. On another page, the queue page gets no keys: `a` and `d` do not answer
+  a prompt that the owner does not see.
+- Tab reaches the bar also while the pane shows no buttons. Today
+  `key_routing.rs` takes Tab and Shift-Tab only while the buttons are drawn.
+- The focus of the bar belongs to the window, not to `ListState`.
+- Open decision: a `list_only` prompt that waits while another page shows. A
+  question dialog gets no float-in. The open list keeps the grace of the
+  prompt from starting, so nothing shows that it waits. Options: show the
+  queue page at a ping or at a new waiting entry, or a count of the waiting
+  prompts in the label of the queue tab.
 
 ## Users
 

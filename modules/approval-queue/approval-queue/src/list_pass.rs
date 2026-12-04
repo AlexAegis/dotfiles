@@ -10,6 +10,7 @@ use crate::{
 
 pub fn list_pass<B>(
     terminal: &mut Terminal<B>,
+    page: CommandCenterPage,
     queue: &QueueFolder,
     state: &mut ListState,
     clock: &mut ListClock,
@@ -43,15 +44,7 @@ where
     state.note_effects(effects_millis);
     let mut drawn_pane = None;
     terminal.draw(|frame| {
-        let window = frame.area();
-        drawn_pane = command_center_view::draw_page(
-            frame,
-            window,
-            CommandCenterPage::Queue,
-            state,
-            wall_now,
-            effects_millis,
-        );
+        drawn_pane = command_center_view::draw(frame, page, state, wall_now, effects_millis);
     })?;
     if let Some(drawn_pane) = drawn_pane {
         state.show_drawn_pane(drawn_pane, start);
