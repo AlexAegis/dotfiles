@@ -82,6 +82,7 @@ chmod 750 "$build_root"
 printf '%s\n' \
 	"kwin-better-blur-dx: rebuilding from $BETTER_BLUR_DX_SRC_DIR as $BUILD_USER"
 
+build_status=0
 # shellcheck disable=SC2016
 runuser -u "$BUILD_USER" -- sh -c '
 	set -e
@@ -92,10 +93,11 @@ runuser -u "$BUILD_USER" -- sh -c '
 	cmake --build "$2" -j"$(nproc)"
 	DESTDIR="$3" cmake --install "$2"
 ' _ "$BETTER_BLUR_DX_SRC_DIR" "$build_root/build" "$build_root/stage" \
-	"$build_root/tmp" || {
+	"$build_root/tmp" || build_status=$?
+if [ "$build_status" -ne 0 ]; then
 	printf '%s\n' "kwin-better-blur-dx: build failed" >&2
 	exit 1
-}
+fi
 
 check_no_symlink_components() {
 	base="$1"
