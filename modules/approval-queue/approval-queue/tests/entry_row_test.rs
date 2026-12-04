@@ -50,8 +50,10 @@ fn should_show_only_the_selected_entry_reversed() {
     let mut terminal = Terminal::new(TestBackend::new(110, 24)).unwrap();
     terminal
         .draw(|frame| {
+            let window = frame.area();
             list_view::draw(
                 frame,
+                window,
                 &state,
                 UNIX_EPOCH + Duration::from_secs(RECEIVED),
                 RECEIVED * 1000,

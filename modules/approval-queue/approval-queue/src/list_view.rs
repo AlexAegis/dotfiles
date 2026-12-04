@@ -33,6 +33,7 @@ const SHOWN_SESSIONS: u16 = 8;
 
 pub fn draw(
     frame: &mut Frame,
+    area: Rect,
     state: &ListState,
     now: SystemTime,
     effects_millis: u64,
@@ -42,7 +43,7 @@ pub fn draw(
         effects_millis,
     };
     let [body_area, footer_area] =
-        Layout::vertical([Constraint::Min(6), Constraint::Length(2)]).areas(frame.area());
+        Layout::vertical([Constraint::Min(6), Constraint::Length(2)]).areas(area);
     let session_count = u16::try_from(state.sessions().len()).unwrap_or(u16::MAX);
     let wanted_session_height = if session_count == 0 {
         0
@@ -97,11 +98,6 @@ pub fn draw(
         (None, None) => [notice.unwrap_or_default(), KEYS.to_owned()],
     };
     frame.render_widget(Paragraph::new(footer.map(Line::from).to_vec()), footer_area);
-    let window = frame.area();
-    state
-        .effects()
-        .float_ins()
-        .draw(frame.buffer_mut(), window, effects_millis);
     drawn_pane
 }
 

@@ -40,7 +40,8 @@ fn should_draw_at_each_small_size_without_a_panic() {
                 let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
                 terminal
                     .draw(|frame| {
-                        list_view::draw(frame, &state, UNIX_EPOCH, 0);
+                        let window = frame.area();
+                        list_view::draw(frame, window, &state, UNIX_EPOCH, 0);
                     })
                     .unwrap();
             }

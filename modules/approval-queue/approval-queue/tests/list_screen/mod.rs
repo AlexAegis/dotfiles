@@ -6,10 +6,11 @@
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use approval_queue::{
+    command_center_page::CommandCenterPage,
+    command_center_view::draw_page,
     entry::Entry,
     judge_deadlines::millis_of,
     list_state::{DrawnPane, ListState},
-    list_view,
     listed_entry::ListedEntry,
 };
 use ratatui::{
@@ -87,7 +88,18 @@ pub fn buffer_of(
     let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
     let mut drawn_pane = DrawnPane::default();
     terminal
-        .draw(|frame| drawn_pane = list_view::draw(frame, state, now, millis_of(now)))
+        .draw(|frame| {
+            let window = frame.area();
+            drawn_pane = draw_page(
+                frame,
+                window,
+                CommandCenterPage::Queue,
+                state,
+                now,
+                millis_of(now),
+            )
+            .unwrap();
+        })
         .unwrap();
     (terminal.backend().buffer().clone(), drawn_pane)
 }

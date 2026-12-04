@@ -4,11 +4,8 @@ use anyhow::Result;
 use ratatui::{Terminal, backend::Backend};
 
 use crate::{
-    list_clock::ListClock,
-    list_state::{DrawnPane, ListState},
-    list_view,
-    queue_folder::QueueFolder,
-    queue_units,
+    command_center_page::CommandCenterPage, command_center_view, list_clock::ListClock,
+    list_state::ListState, queue_folder::QueueFolder, queue_units,
 };
 
 pub fn list_pass<B>(
@@ -44,8 +41,20 @@ where
     state.update_pressed_look(start);
     let wall_now = wall_clock();
     state.note_effects(effects_millis);
-    let mut drawn_pane = DrawnPane::default();
-    terminal.draw(|frame| drawn_pane = list_view::draw(frame, state, wall_now, effects_millis))?;
-    state.show_drawn_pane(drawn_pane, start);
+    let mut drawn_pane = None;
+    terminal.draw(|frame| {
+        let window = frame.area();
+        drawn_pane = command_center_view::draw_page(
+            frame,
+            window,
+            CommandCenterPage::Queue,
+            state,
+            wall_now,
+            effects_millis,
+        );
+    })?;
+    if let Some(drawn_pane) = drawn_pane {
+        state.show_drawn_pane(drawn_pane, start);
+    }
     Ok(clock.wait(now(), state.frame_interval()))
 }

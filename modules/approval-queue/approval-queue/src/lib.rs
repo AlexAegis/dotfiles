@@ -7,6 +7,8 @@ pub mod button_looks;
 pub mod button_press;
 pub mod buttons;
 pub mod clock_reading;
+pub mod command_center_page;
+pub mod command_center_view;
 pub mod display_text;
 pub mod effects;
 pub mod entry;
