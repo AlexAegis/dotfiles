@@ -2,7 +2,7 @@
 // A window that opens later gets the same, one time.
 // Some KWin versions add a number to the caption of a second window with the
 // same title.
-var listCaption = /^approval-queue( <[0-9]+>)?$/;
+var listCaption = /^aegis_command_center( <[0-9]+>)?$/;
 var isShown = false;
 
 function isList(window) {

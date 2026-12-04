@@ -17,7 +17,7 @@ use anyhow::{Context, Result};
 use approval_queue::{
     alert_settings::CadencePreset,
     alerts::{Alerts, TrayCommand},
-    list_window,
+    command_center_window,
     queue_folder::QueueFolder,
     queue_units,
     sound_player::{CANBERRA_PLAYER, LONGEST_PLAY, Reaped, SoundPlayer},
@@ -196,7 +196,7 @@ fn run() -> Result<()> {
         .join("settings.json");
     let list_program = env::current_exe()
         .context("Own path unknown")?
-        .with_file_name("approval-queue");
+        .with_file_name(command_center_window::PROGRAM);
     let queue = QueueFolder::in_runtime_folder(&runtime_folder);
     queue.create()?;
     match SoundSocket::bind(queue.sound_socket()) {
@@ -267,7 +267,7 @@ fn run() -> Result<()> {
             forget_script_at = Some(now + SCRIPT_KEEP_TIME);
         }
         if forget_script_at.is_some_and(|at| now >= at) {
-            let _ = list_window::forget_script();
+            let _ = command_center_window::forget_script();
             forget_script_at = None;
         }
         let wait = alerts
@@ -339,11 +339,11 @@ fn state_folder() -> Result<PathBuf> {
 /// Brings the window of the list to view. Opens a terminal with the list
 /// first when no list is open.
 fn show_list(queue: &QueueFolder, runtime_folder: &Path, list_program: &Path) -> Result<()> {
-    if let Err(error) = list_window::bring_to_view(runtime_folder) {
+    if let Err(error) = command_center_window::bring_to_view(runtime_folder) {
         eprintln!("Window of the list not focused: {error:#}");
     }
     if !queue.has_open_list()? {
-        list_window::open_terminal(list_program)?;
+        command_center_window::open_terminal(list_program)?;
     }
     Ok(())
 }

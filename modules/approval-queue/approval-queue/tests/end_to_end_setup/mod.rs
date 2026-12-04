@@ -124,7 +124,7 @@ impl ListInTerminal {
         )
         .unwrap();
         let list = Command::new("setsid")
-            .arg(env!("CARGO_BIN_EXE_approval-queue"))
+            .arg(env!("CARGO_BIN_EXE_aegis_command_center"))
             .env("XDG_RUNTIME_DIR", runtime_folder)
             .env("TERM", "xterm-256color")
             .stdin(terminal.try_clone().unwrap())

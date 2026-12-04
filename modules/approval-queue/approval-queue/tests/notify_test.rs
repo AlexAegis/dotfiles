@@ -120,8 +120,7 @@ fn should_load_the_focus_script_and_open_a_terminal_for_the_first_prompt() {
     let queue = notify.queue();
     let _waiting = queue.add(&entry()).unwrap();
     let script = notify.folder.path().join("approval-queue/focus-list.js");
-    let list_program =
-        Path::new(env!("CARGO_BIN_EXE_approval-queue-notify")).with_file_name("approval-queue");
+    let command_center_program = Path::new(env!("CARGO_BIN_EXE_aegis_command_center"));
     let scripting = "busctl --user --timeout=2 call org.kde.KWin /Scripting org.kde.kwin.Scripting";
     assert_eq!(
         notify.calls_after(4),
@@ -133,15 +132,15 @@ fn should_load_the_focus_script_and_open_a_terminal_for_the_first_prompt() {
             ),
             format!("{scripting} start"),
             format!(
-                "systemd-run --user --collect --quiet --description=List of the waiting permission prompts ghostty --class=io.github.alexaegis.approval-queue --title=approval-queue -e {}",
-                list_program.display()
+                "systemd-run --user --collect --quiet --description=Command center of the coding agent sessions ghostty --class=io.github.alexaegis.aegis_command_center --title=aegis_command_center -e {}",
+                command_center_program.display()
             ),
         ]
     );
     assert!(
         fs::read_to_string(script)
             .unwrap()
-            .contains("approval-queue")
+            .contains("/^aegis_command_center( <[0-9]+>)?$/")
     );
 }
 

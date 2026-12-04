@@ -7,8 +7,8 @@ terminal shows only after the hook ends is different: see `list_only` in
 [Requests](#requests).
 
 ```text
-hook of a session -> /run/approval-queue/request.sock -> approval-queue@.service -> $XDG_RUNTIME_DIR/approval-queue <- approval-queue
-                     (group agent)                       (owner, sandboxed)         (entries, answers)                 (the list)
+hook of a session -> /run/approval-queue/request.sock -> approval-queue@.service -> $XDG_RUNTIME_DIR/approval-queue <- aegis_command_center
+                     (group agent)                       (owner, sandboxed)         (entries, answers)                 (the command center)
 ```
 
 - systemd starts one `approval-queue-serve` process for each connection to the
@@ -26,8 +26,9 @@ Design notes, also for the planned changes: [design.md](design.md).
 
 ## Command Center
 
-`approval-queue` opens the command center in a terminal. Its first row is a tab
-bar with one tab for each page. The tab of the shown page is reversed. Pages:
+`aegis_command_center` opens the command center in a terminal. Its first row
+is a tab bar with one tab for each page. The tab of the shown page is
+reversed. Pages:
 
 - `Queue`: the [list](#list) of the waiting prompts.
 
@@ -346,12 +347,19 @@ With high alert, a ping also does this:
 
 1. It loads `focus_list.js` into KWin through D-Bus (`busctl`). The script
    moves the window of the list to the current desktop and gives it the focus.
-   It finds the window by its caption, which must be `approval-queue`: the
-   list sets the title of its terminal to that, and clears it when it quits.
-   The script stays loaded for 10 seconds, so it also focuses one list window
-   that opens in that time. A window on all desktops stays on all desktops.
-2. When no list is open, it starts `ghostty` with the list, as a unit of its
-   own (`systemd-run --user`). See [Window Icon](#window-icon).
+   It finds the window by its caption, which must be `aegis_command_center`:
+   the command center sets the title of its terminal to that, and clears it
+   when it quits. The script stays loaded for 10 seconds, so it also focuses
+   one command center window that opens in that time. A window on all desktops
+   stays on all desktops.
+   - A negative ID in the reply of `loadScript` means that KWin did not load
+     the script. The journal then has the error.
+   - Then the ping calls `start`, which starts each loaded script that does
+     not run yet. The ping does not start the script by the ID of the reply,
+     because KWin can give that ID to two scripts.
+2. When no list is open, it starts `ghostty` with the command center, as a
+   unit of its own (`systemd-run --user`), so the window outlives the process
+   that asked for it. See [Window Icon](#window-icon).
 
 The script finds no list whose window shows a caption other than that title:
 
@@ -640,6 +648,12 @@ installs them to `$XDG_DATA_HOME/approval-queue`. Its root step creates
 applies only to writable dotfiles on a systemd machine where the `agent` group
 exists.
 
+- The build uses the target folder `$XDG_CACHE_HOME/approval-queue/target`, so
+  the module folder gets no `target` folder.
+- The units and the `aegis_command_center` script start the programs by
+  absolute path. The install step puts the bin folder on `PATH` only so that
+  cargo prints no warning about it.
+
 After an update, close and open the list again. An open list keeps its program
 until it quits. A list of an earlier version shows active buttons during a
 review.
@@ -649,16 +663,18 @@ that is `approval-queue.ts` of the `ai-prompts` module.
 
 ## Window Icon
 
-For a list that the tray program or the desktop entry opens, `ghostty` starts
-with the application ID `io.github.alexaegis.approval-queue`. The module
-installs the desktop file of that name to `$XDG_DATA_HOME/applications`. It
-names the icon of the queue, which the module installs to
-`$XDG_DATA_HOME/icons` under the same name: the shape of the empty queue in
-fixed colors, so it says nothing about what waits. A desktop that takes the icon
-of a window from its desktop file shows that icon in place of the icon of the
-terminal. The desktop entry `Approval queue` also opens the list from the
-application menu. It runs the `approval-queue` script of the module, which must
-be on the `PATH` of the desktop session.
+For a command center that the tray program or the desktop entry opens,
+`ghostty` starts with the application ID
+`io.github.alexaegis.aegis_command_center`. The module installs the desktop file
+of that name to `$XDG_DATA_HOME/applications`. It names the icon of the queue,
+which the module installs to `$XDG_DATA_HOME/icons` under the same name: the
+shape of the empty queue in fixed colors, so it says nothing about what waits.
+A desktop that takes the icon of a window from its desktop file shows that icon
+in place of the icon of the terminal. The desktop entry `Command Center` also
+opens the command center from the application menu. A search there for
+`approval`, `queue` or `permission` finds it too. It runs the
+`aegis_command_center` script of the module, which must be on the `PATH` of the
+desktop session.
 
 The name of the window icon is no tray icon name and no such name cut at a `-`,
 such as `approval-queue`, also with `-symbolic`. For a name that a theme does
@@ -728,7 +744,7 @@ printf '%s\n' '{"version":1,"host":"check","user":"'"$USER"'","session":"check",
 	socat -,ignoreeof UNIX-CONNECT:/run/approval-queue/request.sock
 ```
 
-The second command waits. Its request shows in `approval-queue`. An answer there
+The second command waits. The command center shows its request. An answer there
 prints the reply and ends the command. `cargo test` in `approval-queue` tests
 the request form, the files of the queue, whole connections, the keys of the
 list and what the list draws. The tests give the list its terminal events

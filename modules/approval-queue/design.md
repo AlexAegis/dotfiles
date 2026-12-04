@@ -512,8 +512,8 @@ From PR 2:
     stand-in program in place of `canberra-gtk-play`.
 - `command_center_view.rs`, the top draw of the window, draws the stack
   through `float_ins.rs` after the page, into the page area. Its name follows
-  `list_view.rs` and `tray_view.rs`.
-  `list_window.rs` names the desktop window of the list.
+  `list_view.rs` and `tray_view.rs`. `command_center_window.rs` names the
+  desktop window of the command center.
 
 ### Clocks
 
@@ -609,8 +609,10 @@ From PR 2:
     `sound_player_test.rs`, `pane_text_test.rs` and
     `large_entry_draw_test.rs`.
 - PR 6: `command_center_page.rs`, the pages, and `command_center_view.rs`,
-  the tab bar and the draw of a page with the float-ins. Tests:
-  `command_center_page_test.rs` and `command_center_view_test.rs`.
+  the tab bar and the draw of a page with the float-ins.
+  `command_center_window.rs` in place of `list_window.rs`. Tests:
+  `command_center_page_test.rs`, `command_center_view_test.rs` and
+  `command_center_window_test.rs`.
 - Each new module has its own test file.
 
 ## Command Center
@@ -618,8 +620,27 @@ From PR 2:
 From PR 6:
 
 - Pages as tabs, the queue as page 1.
-- A new name for the program, its window class and its desktop entry:
-  `aegis_command_center`.
+- A new name for the program, its window class and its desktop entry.
+
+### Names
+
+- Program and window title: `aegis_command_center`. Window class, Wayland
+  application ID, desktop file ID and icon name:
+  `io.github.alexaegis.aegis_command_center`. Desktop entry: `Command Center`,
+  with the keywords `approval`, `queue` and `permission`.
+- The last element of the ID is the program name, so one search finds each
+  place. The ID has no `-`: the icon loader of KDE cuts a name at each `-`, as
+  [Window Icon](readme.md#window-icon) describes.
+- The names of the queue and its services stay. They are a protocol between
+  running processes, which needs no migration while they stay:
+  - the module and the crate
+  - the binaries `approval-queue-serve` and `approval-queue-notify`
+  - the units, the socket and the folders
+  - the tray: its ID, title, icons and menu
+  - the name of the KWin script
+- The mark `lists/<id>` stays: an open command center counts as an open list
+  on every page. The command center shows the float-ins on every page and
+  answers on the queue page.
 
 ### Tab Bar
 
@@ -631,8 +652,8 @@ From PR 6:
   in the draw. Its layout computes `area.height - 1`, which underflows at 0
   rows.
 - `command_center_view.rs` draws the bar, then the page. `list_pass` passes
-  the shown page and notes the drawn pane only when the page returns one. So a page without the pane does not
-  move the focus off a button.
+  the shown page and notes the drawn pane only when the page returns one. So a
+  page without the pane does not move the focus off a button.
 - `list_pass` reads the queue every 250 ms on every page. The float-ins, their
   sounds and the notes of verdicts, swaps and declines do not depend on the
   page.

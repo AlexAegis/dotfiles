@@ -8,9 +8,9 @@ use std::{
 
 use anyhow::{Context, Result, ensure};
 use approval_queue::{
-    command_center_page::CommandCenterPage, input_wait::InputWait,
+    command_center_page::CommandCenterPage, command_center_window, input_wait::InputWait,
     keyboard_modes::PushedKeyReleaseFlags, list_actions, list_clock::ListClock,
-    list_pass::list_pass, list_state::ListState, list_window, queue_folder::QueueFolder,
+    list_pass::list_pass, list_state::ListState, queue_folder::QueueFolder,
     sound_socket::send_sound, terminal_event::take_event,
 };
 use ratatui::{
@@ -38,7 +38,7 @@ fn main() -> ExitCode {
 fn run() -> Result<()> {
     ensure!(
         env::args_os().len() == 1,
-        "Usage: approval-queue (no arguments; lists the waiting permission prompts)"
+        "Usage: aegis_command_center (no arguments; shows the command center)"
     );
     let runtime_folder = env::var_os("XDG_RUNTIME_DIR").context("XDG_RUNTIME_DIR is not set")?;
     let queue = QueueFolder::in_runtime_folder(Path::new(&runtime_folder));
@@ -68,7 +68,7 @@ impl ListModes {
         // The list starts its quiet time when its window gets the focus
         let _ = execute!(io::stdout(), EnableFocusChange);
         // The window title by which approval-queue-notify finds the list
-        let _ = execute!(io::stdout(), SetTitle(list_window::TITLE));
+        let _ = execute!(io::stdout(), SetTitle(command_center_window::TITLE));
         if reports_key_releases {
             let pushed = key_release_flags.clone();
             let restore_on_panic = panic::take_hook();

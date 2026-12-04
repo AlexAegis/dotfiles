@@ -1,0 +1,3 @@
+#!/bin/sh
+
+exec "${XDG_DATA_HOME:?}/approval-queue/bin/aegis_command_center" "$@"
