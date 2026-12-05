@@ -14,7 +14,7 @@ if [ -n "$REFIND_ROOT" ]; then
 	refind-install --yes --root "$REFIND_ROOT"
 	# add custom config file
 	echo Copying resources to "$REFIND_ROOT"
-	cp -r resources/boot/* "$REFIND_ROOT"
+	cp -R resources/boot/* "$REFIND_ROOT"
 else
 	echo "No refind installation detected, mount it under /boot/EFI or " \
 		"/mnt/refind/boot/EFI"

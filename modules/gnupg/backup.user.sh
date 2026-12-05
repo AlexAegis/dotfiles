@@ -24,7 +24,7 @@ fi
 mkdir -p "$XDG_CONFIG_HOME_GNUPG_BACKUP_DIR"
 mkdir -p "$EXPORT_BACKUP_DIR"
 
-cp -r "$XDG_CONFIG_HOME/gnupg" "$XDG_CONFIG_HOME_GNUPG_BACKUP_DIR"
+cp -R "$XDG_CONFIG_HOME/gnupg" "$XDG_CONFIG_HOME_GNUPG_BACKUP_DIR"
 # remove symbolic links
 find "$XDG_CONFIG_HOME_GNUPG_BACKUP_DIR" -type l -exec rm -f {} \;
 

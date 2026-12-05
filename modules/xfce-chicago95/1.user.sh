@@ -23,14 +23,14 @@ CHICAGO95_ICONS_DIR="${GTK_ICONS_DIR}/chicago95"
 CHICAGO95TUX_ICONS_DIR="${GTK_ICONS_DIR}/chicago95-tux"
 
 rm -rf "${CHICAGO95_THEME_DIR}" # clean up because hidpi modifications can happen
-cp -r "${CHICAGO95_GIT_DIR}/Theme/Chicago95" "${CHICAGO95_THEME_DIR}"
-cp -r "${CHICAGO95_GIT_DIR}/Icons/Chicago95" "${CHICAGO95_ICONS_DIR}"
-cp -r "${CHICAGO95_GIT_DIR}/Icons/Chicago95-tux" "${CHICAGO95TUX_ICONS_DIR}"
-cp -r "${CHICAGO95_GIT_DIR}/Extras/override/gtk-3.24/gtk.css" "${XDG_CONFIG_HOME}/gtk-3.0/chicago.css"
+cp -R "${CHICAGO95_GIT_DIR}/Theme/Chicago95" "${CHICAGO95_THEME_DIR}"
+cp -R "${CHICAGO95_GIT_DIR}/Icons/Chicago95" "${CHICAGO95_ICONS_DIR}"
+cp -R "${CHICAGO95_GIT_DIR}/Icons/Chicago95-tux" "${CHICAGO95TUX_ICONS_DIR}"
+cp -R "${CHICAGO95_GIT_DIR}/Extras/override/gtk-3.24/gtk.css" "${XDG_CONFIG_HOME}/gtk-3.0/chicago.css"
 
 # bitmap fonts
-cp -r "${CHICAGO95_GIT_DIR}/Fonts/bitmap/cronyx-cyrillic/" "${XDG_DATA_HOME}/fonts/"
-cp -r "${CHICAGO95_GIT_DIR}/Fonts/vga_font/MorePerfectDOSVGA.ttf" "${XDG_DATA_HOME}/fonts/"
+cp -R "${CHICAGO95_GIT_DIR}/Fonts/bitmap/cronyx-cyrillic/" "${XDG_DATA_HOME}/fonts/"
+cp -R "${CHICAGO95_GIT_DIR}/Fonts/vga_font/MorePerfectDOSVGA.ttf" "${XDG_DATA_HOME}/fonts/"
 
 xfce4-panel-profiles load "${CHICAGO95_GIT_DIR}/Extras/Chicago95_Panel_Preferences.tar.bz2"
 

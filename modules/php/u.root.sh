@@ -1,4 +1,4 @@
 #!/bin/sh
 
 # Copy resources
-cp -r ./resources/etc/php/* /etc/php/
+cp -R ./resources/etc/php/* /etc/php/

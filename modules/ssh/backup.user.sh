@@ -1,3 +1,3 @@
 #!/bin/sh
 
-cp -r "$HOME/.ssh" "${BACKUP_DIR:-"$HOME/backup"}"
+cp -R "$HOME/.ssh" "${BACKUP_DIR:-"$HOME/backup"}"
