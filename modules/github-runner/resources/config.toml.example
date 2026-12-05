@@ -1,0 +1,17 @@
+hostname_tag = "workstation"
+max_concurrent_vms = 2
+poll_interval_secs = 15
+queued_fallback_secs = 90
+host_reserve_mib = 4096
+min_free_disk_gib = 25
+runner_labels = ["self-hosted", "linux", "x64", "aegis-vm"]
+
+[auth]
+kind = "github_app"
+app_id = 0
+installation_id = 0
+credential_name = "github-auth"
+
+[[repos]]
+owner = "example-owner"
+name = "example-private-repo"

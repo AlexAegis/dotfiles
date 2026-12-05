@@ -1,0 +1,15 @@
+[Unit]
+Description=Refresh Aegis GitHub runner Ubuntu 26.04 base VM image
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/libexec/aegis-runner/build-base-image.sh
+Nice=19
+IOSchedulingClass=idle
+MemoryMax=4G
+MemorySwapMax=0
+CPUQuota=400%
+IOWeight=50
+RuntimeMaxSec=30min

@@ -1,0 +1,14 @@
+[Unit]
+Description=Aegis GitHub runner egress firewall
+Before=network-pre.target
+Wants=network-pre.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/bin/nft -f /etc/aegis-runner/firewall.nft
+ExecReload=/usr/bin/nft -f /etc/aegis-runner/firewall.nft
+ExecStop=/usr/bin/nft destroy table inet aegis_runner_egress
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,1 @@
+[ "$linux" ] && [ "$systemd" ] && [ -c /dev/kvm ] && [ "$(uname -m)" = "x86_64" ]

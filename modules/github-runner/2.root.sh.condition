@@ -1,0 +1,32 @@
+# shellcheck shell=sh
+needs_install() {
+	src="$1"
+	dst="$2"
+	mode="$3"
+	! cmp -s "$src" "$dst" 2>/dev/null ||
+		[ "$(stat -c '%U:%G %a' "$dst" 2>/dev/null)" != "root:root $mode" ]
+}
+
+needs_install ./resources/build-base-image.sh /usr/local/libexec/aegis-runner/build-base-image.sh 755 ||
+	needs_install ./resources/provision-guest.sh /usr/local/libexec/aegis-runner/provision-guest.sh 755 ||
+	needs_install ./resources/aegis-runner-guest.sh /usr/local/libexec/aegis-runner/aegis-runner-guest.sh 755 ||
+	needs_install ./resources/check-firewall.sh /usr/local/libexec/aegis-runner/check-firewall.sh 755 ||
+	needs_install ./resources/firewall.nft /etc/aegis-runner/firewall.nft 644 ||
+	needs_install ./resources/vm.env.example /etc/aegis-runner/vm.env.example 644 ||
+	needs_install ./resources/config.toml.example /etc/aegis-runner/config.toml.example 644 ||
+	needs_install ./resources/sysusers.conf /etc/sysusers.d/aegis-runner.conf 644 ||
+	needs_install ./resources/tmpfiles.conf /etc/tmpfiles.d/aegis-runner.conf 644 ||
+	needs_install ./resources/50-aegis-runner.rules /etc/polkit-1/rules.d/50-aegis-runner.rules 644 ||
+	needs_install ./resources/aegis-runner-firewall.service /etc/systemd/system/aegis-runner-firewall.service 644 ||
+	needs_install ./resources/aegis-runner-vm.slice /etc/systemd/system/aegis-runner-vm.slice 644 ||
+	needs_install ./resources/aegis-runner-image-refresh.service /etc/systemd/system/aegis-runner-image-refresh.service 644 ||
+	needs_install ./resources/aegis-runner-image-refresh.timer /etc/systemd/system/aegis-runner-image-refresh.timer 644 ||
+	[ ! -e /etc/aegis-runner/vm.env ] ||
+	! getent passwd aegis-runner-ctl >/dev/null ||
+	! getent passwd aegis-runner-vm >/dev/null ||
+	! id -nG aegis-runner-vm 2>/dev/null | tr ' ' '\n' | grep -qx kvm ||
+	[ "$(stat -c '%U:%G %a' /run/aegis-runner 2>/dev/null)" != 'aegis-runner-ctl:aegis-runner-ctl 755' ] ||
+	[ "$(stat -c '%U:%G %a' /run/aegis-runner/slots 2>/dev/null)" != 'aegis-runner-ctl:aegis-runner-vm 2750' ] ||
+	[ "$(stat -c '%U:%G %a' /var/lib/aegis-runner 2>/dev/null)" != 'root:root 755' ] ||
+	[ "$(stat -c '%U:%G %a' /var/lib/aegis-runner/images 2>/dev/null)" != 'root:root 755' ] ||
+	[ "$(stat -c '%U:%G %a' /var/lib/aegis-runner/slots 2>/dev/null)" != 'aegis-runner-ctl:aegis-runner-vm 2750' ]

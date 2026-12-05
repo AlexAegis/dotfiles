@@ -1,0 +1,21 @@
+#!/bin/sh
+set -eu
+
+rm -f \
+	/usr/local/libexec/aegis-runner/build-base-image.sh \
+	/usr/local/libexec/aegis-runner/provision-guest.sh \
+	/usr/local/libexec/aegis-runner/aegis-runner-guest.sh \
+	/usr/local/libexec/aegis-runner/check-firewall.sh \
+	/etc/aegis-runner/firewall.nft \
+	/etc/aegis-runner/vm.env.example \
+	/etc/aegis-runner/config.toml.example \
+	/etc/sysusers.d/aegis-runner.conf \
+	/etc/tmpfiles.d/aegis-runner.conf \
+	/etc/polkit-1/rules.d/50-aegis-runner.rules \
+	/etc/systemd/system/aegis-runner-firewall.service \
+	/etc/systemd/system/aegis-runner-vm.slice \
+	/etc/systemd/system/aegis-runner-image-refresh.service \
+	/etc/systemd/system/aegis-runner-image-refresh.timer
+
+rmdir /usr/local/libexec/aegis-runner 2>/dev/null || true
+systemctl daemon-reload

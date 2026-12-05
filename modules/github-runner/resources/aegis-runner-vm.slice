@@ -1,0 +1,8 @@
+[Unit]
+Description=Aegis GitHub runner VM slice
+
+[Slice]
+MemoryMax=22G
+MemorySwapMax=0
+CPUQuota=1600%
+IOWeight=50

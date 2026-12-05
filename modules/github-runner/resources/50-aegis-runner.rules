@@ -1,0 +1,20 @@
+polkit.addRule(function(action, subject) {
+	if (subject.user !== "aegis-runner-ctl") {
+		return polkit.Result.NOT_HANDLED;
+	}
+
+	if (action.id === "org.freedesktop.login1.inhibit-block-sleep") {
+		return polkit.Result.YES;
+	}
+
+	if (action.id === "org.freedesktop.systemd1.manage-units") {
+		var unit = action.lookup("unit");
+		var verb = action.lookup("verb");
+		var allowedVerbs = ["start", "stop", "restart", "kill", "reset-failed"];
+		if (/^aegis-runner-vm@[0-9]+\.service$/.test(unit) && allowedVerbs.indexOf(verb) !== -1) {
+			return polkit.Result.YES;
+		}
+	}
+
+	return polkit.Result.NOT_HANDLED;
+});
