@@ -49,5 +49,9 @@ where
     if let Some(drawn_pane) = drawn_pane {
         state.show_drawn_pane(drawn_pane, start);
     }
-    Ok(clock.wait(now(), state.frame_interval()))
+    let end = now();
+    let wait = clock.wait(end, state.frame_interval());
+    Ok(state
+        .until_due_answer(end)
+        .map_or(wait, |until_due| wait.min(until_due)))
 }

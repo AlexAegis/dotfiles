@@ -19,6 +19,7 @@ const POPPED_KEY_FLAGS: &str = "\x1b[<1u";
 const GHOSTTY_ALTGR_V: &str = "\x1b[118u\x1b[118;1:3u";
 const HOLD_ATTEMPTS: usize = 5;
 const WRITER_GAP_LIMIT: Duration = Duration::from_millis(500);
+const ANSWER_WAIT: Duration = Duration::from_secs(10);
 
 fn answer_within(hook: &mut ServedHook, wait: Duration) -> Option<String> {
     let end = Instant::now() + wait;
@@ -86,7 +87,7 @@ fn answers_to_one_hold(terminal_answer: &str) -> Option<Vec<String>> {
         .into_iter()
         .map(|mut hook| {
             thread::spawn(move || {
-                let answer = answer_within(&mut hook, Duration::from_secs(6));
+                let answer = answer_within(&mut hook, ANSWER_WAIT);
                 hook.leave();
                 answer
             })

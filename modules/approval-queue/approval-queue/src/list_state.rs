@@ -21,11 +21,16 @@ use crate::{
 
 mod answer_keys;
 mod effects_view;
+mod held_answer;
 mod judge_view;
+mod key_down;
 mod key_routing;
 
 use answer_keys::KeyReleases;
 pub use answer_keys::SAME_KEY_WINDOW;
+use held_answer::HeldAnswer;
+pub use held_answer::KEY_RELEASE_GRACE;
+use key_down::KeysDown;
 
 const QUIET_TIME: Duration = Duration::from_secs(1);
 const NOT_QUIET: &str = "Too early. Press the key after 1 second without a key.";
@@ -79,15 +84,24 @@ pub struct ListState {
     key_releases: KeyReleases,
     last_answer_key: Option<(Key, Instant)>,
     keys_queued_since: Option<Instant>,
+    queue_changed_at: Option<Instant>,
+    keys_down: KeysDown,
+    held_answer: Option<HeldAnswer>,
+    fired_answer: Option<Action>,
 }
 
 impl ListState {
     /// Takes the current entries of the queue. The selection stays on its
     /// entry. When that entry left, the oldest entry gets the selection. A
     /// message or the text of an own answer stays open when its entry left,
-    /// so the keys that the owner still types are text and no answers.
+    /// so the keys that the owner still types are text and no answers. When
+    /// the entries or their order changed, an answer or option key that can
+    /// have arrived before does nothing.
     pub fn refresh(&mut self, entries: Vec<ListedEntry>, now: Instant) {
         let judge_before = self.selected_judge_state();
+        if !ids_of(&self.entries).eq(ids_of(&entries)) {
+            self.queue_changed_at = Some(now);
+        }
         self.entries = entries;
         self.note_draft_judgment();
         self.answered.retain(|id, _| contains(&self.entries, id));
@@ -383,4 +397,8 @@ impl ListState {
 
 fn contains(entries: &[ListedEntry], id: &str) -> bool {
     entries.iter().any(|listed| listed.id == id)
+}
+
+fn ids_of(entries: &[ListedEntry]) -> impl Iterator<Item = &str> {
+    entries.iter().map(|listed| listed.id.as_str())
 }

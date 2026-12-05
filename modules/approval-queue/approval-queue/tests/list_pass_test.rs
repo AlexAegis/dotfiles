@@ -18,7 +18,7 @@ use approval_queue::{
     key::Key,
     list_clock::{ANIMATION_FRAME, ListClock, MOVING_BORDER_FRAME},
     list_pass::list_pass,
-    list_state::ListState,
+    list_state::{ListState, SAME_KEY_WINDOW},
     queue_folder::QueueFolder,
     verdict_badge::Badge,
 };
@@ -149,17 +149,21 @@ fn should_let_the_focus_keys_act_on_the_buttons_that_the_pass_drew() {
 }
 
 #[test]
-fn should_draw_the_pressed_look_and_wait_one_frame_while_it_runs() {
+fn should_draw_the_pressed_look_until_the_answer_fires_and_wait_no_longer_than_its_due_time() {
     let (_runtime_folder, queue) = queue();
     let _waiting = queue.add(&entry("Bash")).unwrap();
     let mut list = ListLoop::new();
     list.pass(&queue);
     let at_once = list.moving_clock.after(1);
     list.moving_clock.now.set(at_once);
-    assert!(list.state.press(Key::Character('a'), at_once).is_some());
+    assert_eq!(list.state.press(Key::Character('a'), at_once), None);
     assert_eq!(list.pass(&queue), ANIMATION_FRAME);
     assert_shows(&list.lines(), "  Approve│");
-    list.moving_clock.now.set(list.moving_clock.after(400));
+    list.moving_clock.now.set(list.moving_clock.after(480));
+    assert_eq!(list.pass(&queue), Duration::from_millis(21));
+    assert_shows(&list.lines(), "  Approve│");
+    assert!(list.state.due_answer(at_once + SAME_KEY_WINDOW).is_some());
+    list.moving_clock.now.set(list.moving_clock.after(1_101));
     assert_eq!(list.pass(&queue), MOVING_BORDER_FRAME);
     assert_shows(&list.lines(), " Approve │");
 }

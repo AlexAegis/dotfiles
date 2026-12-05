@@ -9,7 +9,7 @@ use approval_queue::{
     button_effects::{BUTTON_FLASH_MILLIS, REFUSAL_SHAKE_MILLIS, REFUSAL_SHAKE_STEP_MILLIS},
     buttons::AnswerButton,
     judge_state::JudgeState,
-    list_state::{ListState, SAME_KEY_WINDOW},
+    list_state::{KEY_RELEASE_GRACE, ListState, SAME_KEY_WINDOW},
     listed_entry::ListedEntry,
     terminal_event::take_event,
 };
@@ -23,7 +23,7 @@ use ratatui::{
 use serde_json::json;
 
 const APPROVE_FACE: Rect = Rect::new(57, 19, 9, 1);
-const SAME_KEY_AGAIN: &str = "No answer: the same key came again within 0.7 seconds";
+const ENTRY_LEFT: &str = "No answer: the prompt left the queue";
 
 fn key_event(code: KeyCode, kind: KeyEventKind) -> Event {
     Event::Key(KeyEvent::new_with_kind(code, KeyModifiers::NONE, kind))
@@ -69,12 +69,9 @@ fn with_key_releases(entries: Vec<ListedEntry>) -> (ListState, Instant) {
 }
 
 #[test]
-fn should_keep_the_pressed_look_from_the_press_until_the_release_of_its_key() {
+fn should_keep_the_pressed_look_from_the_press_until_the_answer_fires_after_the_release() {
     let (mut state, later) = with_key_releases(vec![push()]);
-    assert_eq!(
-        take_event(&mut state, press('a'), later),
-        Some(approved("1-1"))
-    );
+    assert_eq!(take_event(&mut state, press('a'), later), None);
     let held = later + Duration::from_secs(2);
     let sunk = face_at(&mut state, held);
     assert_eq!(sunk, ("  Approve".to_owned(), vec![Color::LightGreen; 9]));
@@ -84,10 +81,13 @@ fn should_keep_the_pressed_look_from_the_press_until_the_release_of_its_key() {
     state.update_pressed_look(held);
     assert_eq!(state.pressed_button(), Some(AnswerButton::Approve));
     assert_eq!(take_event(&mut state, release('a'), held), None);
-    let (label, flash) = face_at(&mut state, held);
+    let fired = held + KEY_RELEASE_GRACE;
+    assert_eq!(face_at(&mut state, fired), sunk);
+    assert_eq!(state.due_answer(fired), Some(approved("1-1")));
+    let (label, flash) = face_at(&mut state, fired);
     assert_eq!(label, " Approve ");
     assert!(flash.iter().all(|color| matches!(color, Color::Rgb(..))));
-    let flashed = held + Duration::from_millis(BUTTON_FLASH_MILLIS);
+    let flashed = fired + Duration::from_millis(BUTTON_FLASH_MILLIS);
     assert_eq!(
         face_at(&mut state, flashed),
         (" Approve ".to_owned(), vec![Color::Green; 9])
@@ -105,6 +105,10 @@ fn should_end_a_held_pressed_look_at_the_release_of_its_key_with_a_modifier() {
         KeyEventKind::Release,
     );
     assert_eq!(take_event(&mut state, Event::Key(with_ctrl), later), None);
+    assert_eq!(
+        state.due_answer(later + KEY_RELEASE_GRACE),
+        Some(approved("1-1"))
+    );
     let much_later = later + Duration::from_secs(600);
     state.update_pressed_look(much_later);
     assert_eq!(state.pressed_button(), None);
@@ -122,12 +126,9 @@ fn should_end_a_held_pressed_look_when_the_window_loses_the_focus() {
 }
 
 #[test]
-fn should_answer_once_for_a_held_key_and_nothing_at_its_repeats_and_release() {
+fn should_answer_nothing_for_a_held_key_whose_prompt_left_and_nothing_at_its_repeats() {
     let (mut state, later) = with_key_releases(vec![push(), second()]);
-    assert_eq!(
-        take_event(&mut state, press('a'), later),
-        Some(approved("1-1"))
-    );
+    assert_eq!(take_event(&mut state, press('a'), later), None);
     state.refresh(vec![second()], later);
     for event in [
         repeat('a'),
@@ -142,10 +143,14 @@ fn should_answer_once_for_a_held_key_and_nothing_at_its_repeats_and_release() {
             "{event:?}"
         );
     }
+    assert_eq!(state.due_answer(later + KEY_RELEASE_GRACE), None);
+    assert_eq!(state.notice(), Some(ENTRY_LEFT));
     assert_eq!(state.answer_of("1-2"), None);
-    let again = later + Duration::from_millis(1);
+    let again = later + Duration::from_millis(100);
+    assert_eq!(take_event(&mut state, press('a'), again), None);
+    take_event(&mut state, release('a'), again);
     assert_eq!(
-        take_event(&mut state, press('a'), again),
+        state.due_answer(again + KEY_RELEASE_GRACE),
         Some(approved("1-2"))
     );
 }
@@ -167,30 +172,36 @@ fn should_take_the_repeats_of_the_other_keys_as_presses() {
 }
 
 #[test]
-fn should_answer_nothing_at_the_same_key_within_0_7_seconds_without_key_releases() {
+fn should_take_presses_of_the_same_key_within_0_7_seconds_as_one_hold_without_key_releases() {
     let (mut state, later) = shown_state_with(vec![push(), second()]);
-    assert_eq!(
-        take_event(&mut state, press('a'), later),
-        Some(approved("1-1"))
-    );
+    assert_eq!(take_event(&mut state, press('a'), later), None);
     state.refresh(vec![second()], later);
     let repeated = later + Duration::from_millis(600);
     for at in [later + Duration::from_millis(300), repeated] {
         assert_eq!(take_event(&mut state, press('a'), at), None);
-        assert_eq!(state.notice(), Some(SAME_KEY_AGAIN));
+        assert_eq!(state.notice(), None);
     }
-    assert_eq!(state.answer_of("1-2"), None);
-    let after_window = repeated + SAME_KEY_WINDOW;
+    let due = repeated + SAME_KEY_WINDOW;
     assert_eq!(
-        take_event(&mut state, press('a'), after_window),
+        state.due_answer(due.checked_sub(Duration::from_millis(1)).unwrap()),
+        None
+    );
+    assert_eq!(state.due_answer(due), None);
+    assert_eq!(state.notice(), Some(ENTRY_LEFT));
+    assert_eq!(state.answer_of("1-2"), None);
+    assert_eq!(take_event(&mut state, press('a'), due), None);
+    assert_eq!(
+        state.due_answer(due + SAME_KEY_WINDOW),
         Some(approved("1-2"))
     );
     let (mut state, later) = shown_state_with(vec![push(), second()]);
     take_event(&mut state, press('a'), later);
     state.refresh(vec![second()], later);
-    let declined = take_event(&mut state, press('d'), later + Duration::from_millis(1));
+    let declined_at = later + Duration::from_millis(1);
+    assert_eq!(take_event(&mut state, press('d'), declined_at), None);
+    assert_eq!(state.take_fired_answer(), None);
     assert!(matches!(
-        declined,
+        state.due_answer(declined_at + SAME_KEY_WINDOW),
         Some(Action::Answer {
             answer: Answer::Deny { .. },
             ..
@@ -199,14 +210,20 @@ fn should_answer_nothing_at_the_same_key_within_0_7_seconds_without_key_releases
 }
 
 #[test]
-fn should_answer_the_same_key_at_once_after_its_release_with_key_releases() {
+fn should_answer_the_same_key_again_right_after_its_release_with_key_releases() {
     let (mut state, later) = with_key_releases(vec![push(), second()]);
     take_event(&mut state, press('a'), later);
     take_event(&mut state, release('a'), later);
-    state.refresh(vec![second()], later);
-    let again = later + Duration::from_millis(100);
     assert_eq!(
-        take_event(&mut state, press('a'), again),
+        state.due_answer(later + KEY_RELEASE_GRACE),
+        Some(approved("1-1"))
+    );
+    state.refresh(vec![second()], later + KEY_RELEASE_GRACE);
+    let again = later + Duration::from_millis(100);
+    assert_eq!(take_event(&mut state, press('a'), again), None);
+    take_event(&mut state, release('a'), again);
+    assert_eq!(
+        state.due_answer(again + KEY_RELEASE_GRACE),
         Some(approved("1-2"))
     );
 }

@@ -1,4 +1,5 @@
 mod effects_screen;
+mod key_taps;
 mod list_screen;
 
 use approval_queue::{
@@ -9,6 +10,7 @@ use approval_queue::{
     key::Key,
 };
 use effects_screen::{NOW, in_review, judged, noted_state, prompt_with, renote};
+use key_taps::answer_without_release;
 
 fn sound(sound: FloatInSound, entry_id: &str) -> SoundRequest {
     SoundRequest {
@@ -52,11 +54,8 @@ fn should_make_no_sound_for_a_verdict_of_the_first_read_or_a_swap() {
     renote(&mut state, judged_prompt(), FLOAT_IN_SLIDE_MILLIS);
     assert_eq!(state.take_sounds(), [sound(FloatInSound::Click, "1-1")]);
     let later = NOW + FLOAT_IN_SLIDE_MILLIS + 1_000;
-    assert!(
-        state
-            .press(Key::Character('a'), std::time::Instant::now())
-            .is_some()
-    );
+    let pressed_at = std::time::Instant::now();
+    assert!(answer_without_release(&mut state, Key::Character('a'), pressed_at).is_some());
     assert_eq!(state.answer_of("1-1"), Some(&Answer::ALLOW));
     state.note_effects(later);
     state.note_effects(later + FLOAT_IN_SLIDE_MILLIS);

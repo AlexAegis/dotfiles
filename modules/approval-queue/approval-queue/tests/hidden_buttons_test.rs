@@ -7,6 +7,7 @@ use approval_queue::{
     buttons::AnswerButton,
     judge_state::{JudgeState, Judgment},
     key::Key,
+    list_state::SAME_KEY_WINDOW,
 };
 use list_screen::{buffer_of, push, shown_at_size, shown_state_with, state_with};
 use ratatui::{
@@ -78,7 +79,9 @@ fn should_take_no_focus_key_and_no_enter_before_the_first_draw() {
 #[test]
 fn should_answer_with_a_before_the_first_draw_without_a_pressed_look() {
     let (mut state, later) = state_with(vec![push()]);
-    assert!(state.press(Key::Character('a'), later).is_some());
+    assert_eq!(state.press(Key::Character('a'), later), None);
+    assert_eq!(state.pressed_button(), None);
+    assert!(state.due_answer(later + SAME_KEY_WINDOW).is_some());
     assert_eq!(state.answer_of("1-1"), Some(&Answer::ALLOW));
     assert_eq!(state.pressed_button(), None);
 }

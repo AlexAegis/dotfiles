@@ -1,4 +1,4 @@
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use rat_focus::{Focus, FocusBuilder, FocusFlag, Navigation};
 use rat_widget::button::{Button, ButtonState};
@@ -16,10 +16,8 @@ use crate::{
     button_looks::{ButtonLook, ButtonLooks},
     button_press::{ButtonPress, PressLook},
     effects,
-    key::Key,
 };
 
-pub const PRESSED_LOOK: Duration = Duration::from_millis(150);
 pub(crate) const BUTTON_AREA_HEIGHT: u16 = 3;
 pub(crate) const BUTTON_AREA_WIDTH: u16 = 2 * BUTTON_WIDTH + BUTTON_GAP;
 const BUTTON_WIDTH: u16 = 11;
@@ -120,9 +118,15 @@ impl AnswerButtons {
         self.update_pressed_look(Some(&id), now);
     }
 
-    pub(crate) fn release(&mut self, key: Option<&Key>, now: Instant) {
+    pub(crate) fn fire_held_press(&mut self, now: Instant) {
         if let Some(press) = &mut self.press {
-            press.release(key, now);
+            press.fire(now);
+        }
+    }
+
+    pub(crate) fn cancel_held_press(&mut self) {
+        if self.press.as_ref().is_some_and(ButtonPress::is_held) {
+            self.press = None;
         }
     }
 

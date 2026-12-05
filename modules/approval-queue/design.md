@@ -277,8 +277,10 @@ Built in PR 1. The keys and the looks are in [List](readme.md#list).
 - The list does not feed keys to the button. `ListState::press` takes each
   key. The button shows the pressed look through the `armed` flag of its
   `ButtonState`.
-- No quiet time for the keys that answer: `a`, `d`, Enter on a button and the
-  Enter and `d` of a question act at the key press.
+- No quiet time for the keys that answer: `a`, `d`, Enter on a button, the
+  Enter at the last question and the `d` of a question. Each of them takes the
+  answer at the press and sends it at the release, as Held Answer below
+  describes.
 - `q`, `s`, `S` and `u` keep the quiet time of 1 s. Each key, pasted text, a
   new selection and a new focus of the window start it again.
 - An open text takes a key or pasted text only after 1 s without either after
@@ -294,15 +296,17 @@ Built in PR 1. The keys and the looks are in [List](readme.md#list).
   for each screen, so a pop after that would pop the flags of the shell. A
   panic hook pops them before the hook of ratatui leaves the screen, when they
   are pushed.
-  - Event types: the release of a key, for the pressed look from the press to
-    the release. A repeat or a release of `a`, `d` or Enter answers nothing,
-    so a held key answers one prompt. The repeats of other keys act as
-    presses. A release matches the press of its key without its modifiers,
-    so a release with Ctrl still ends the press.
-  - First release: a terminal can answer the query and ignore the push. The
-    list takes key releases as reported only after the first release that
-    arrives while the flags are pushed. Until then it acts as in a terminal
-    without key releases.
+  - Event types: the release of a key, for the answer at the release. The
+    repeats of other keys act as presses. A release matches the press of its
+    key without its modifiers, so a release with Ctrl still ends the press.
+  - First proof: a terminal can answer the query and ignore the push. The list
+    takes key releases as reported (`KeyReleases::Arrived`) only after the
+    first release or repeat that arrives while the flags are pushed. kitty,
+    foot and WezTerm send repeats, `ghostty` sends the release. Until then it
+    acts as in a terminal without key releases. A proof before the first key
+    is not possible: crossterm 0.29 keeps `query_keyboard_enhancement_flags`
+    in its `pub(crate) mod sys` and exports only
+    `supports_keyboard_enhancement`.
   - Open text: the list pops the flags while a message or the text of an own
     answer is open, and pushes them again when it closes. With all keys as
     escape codes and without the associated text, which crossterm 0.29 does
@@ -315,12 +319,91 @@ Built in PR 1. The keys and the looks are in [List](readme.md#list).
     the alternate code of the key. A letter with Caps Lock comes lowercase
     with the state `CAPS_LOCK`, so `key_of` swaps its case. The press of a
     modifier or lock key alone is no key of the list.
-  - A loss of the focus of the window ends a held pressed look, because the
-    terminal sends the release to the other window.
-- Without key releases: the pressed look lasts 150 ms. A press of the same
-  answer key within 0.7 s of its last press answers nothing, so the press
-  events of a held key do not answer the next prompt. This works only while
-  the repeat delay of the keyboard is shorter than 0.7 s.
+  - Focus loss: `ghostty` sends a release of the pressed key before `CSI O`
+    when the window loses the focus (`focusCallback` in its source queues the
+    release, then the focus report, in one mailbox). Its source does not bound
+    the gap between them. So the list cancels a held answer at a focus loss,
+    also in the 50 ms after the release.
+- Held Answer (`list_state/held_answer.rs`): a taken press of an answer key
+  keeps the entry ID, the answer, the button, the key, the time of its last
+  press and the time of its release. No `Action` comes at the press. The
+  button stays sunken in every state of `KeyReleases` until the answer fires
+  or is cancelled. The flash starts at the fire. A cancel ends the look
+  without the flash.
+  - Due time after the release: 50 ms after the list took the release. The
+    50 ms give the `CSI O` of a focus loss time to arrive. Only a focus loss
+    cancels in that time. A press of any key proves that the focus stayed:
+    the answer fires first, then the key acts.
+  - Due time while no release is proven (`NotReported`, or `Expected` before
+    the proof): 0.7 s after the list took the last press of the held key. A
+    repeat event ends `Expected` as a proof. No terminal sends one in
+    `NotReported`. A press of another key fires the answer first, then acts,
+    so a tap followed by `j` keeps its answer. A focus loss cancels in
+    `Expected`.
+    In `NotReported`, no terminal sends a release before `CSI O`, so a focus
+    loss keeps a finished tap.
+  - While the key is down in `Arrived`: no due time. Another key cancels with
+    the notice `Answer cancelled`. A key that answers holds nothing then, so
+    `a` followed by `d` answers nothing. Esc only cancels, also in a question.
+    A focus loss cancels. Ctrl-C cancels and quits. A lost release keeps the
+    sunken look until another key, Esc or a focus loss cancels.
+  - A release of another key only proves the reports. The held answer waits
+    for the release of its own key.
+  - Fire: only while the entry is still selected, still in the queue and still
+    without an answer and, for a button, while the button still takes a
+    press, as the last draw showed it. The last Enter of a question has no
+    button. Else no answer, and the notice names the reason. A button that
+    turned grey shakes. An answer of the same list cannot come between the
+    press and the fire, so the check for an answer only guards the rule.
+  - Two actions from one key: a press that fires the answer first puts it into
+    a slot, `ListState::take_fired_answer`. `list_input::take_input` carries it
+    out before the action of the key, such as the quit of Ctrl-C.
+  - Due check: `take_input` calls `ListState::due_answer` only after a wait
+    for input that ended without input, so the presses that wait are read
+    first. `list_pass` ends its wait no later than the due time. A held answer
+    counts as motion, so the loop draws every 30 ms while it waits.
+  - Quiet time: a repeat of a held key, its release and the fire start the
+    quiet time of `q`, `s`, `S` and `u` again, as each press does.
+- Key-down record (`list_state/key_down.rs`): the list keeps the keys `a`,
+  `d` and Enter that are down outside an open text. Every press of one sets
+  its record: taken, refused with the shake, or a step of a question. So does
+  the Enter that closes a message or an own answer, because the flags are
+  pushed again right after it.
+  - A press of a key that the record holds is a repeat and does nothing: no
+    step, no shake, no answer, no change of the notice. The notice stays
+    until a press that is not a repeat or another event that sets a notice.
+    `ghostty` 1.4 on GTK sends the autorepeat of a held key as press events
+    (`CSI 13u` again and again, then `CSI 13;1:3u`), never as repeat events.
+    Without the record, the next autorepeat press after a new selection would
+    answer the next prompt, a held Enter would walk a question through its
+    steps, and a held `a` on a grey `Approve` would answer when the button
+    turns active.
+  - While no release is proven and no answer waits, such a press shows the
+    notice `Same key within 0.7 s: release it first`. In `ghostty` this state
+    lasts only until the first release.
+  - The record ends at the release of its key and at a focus loss. While no
+    release is proven, it ends 0.7 s after the last press or repeat of its
+    key. A cancel does not end it: the key is still down. Opening a text ends
+    every record, and so does each change of `KeyReleases` away from
+    `Arrived`, which is the same moment. The first proof, the change from
+    `Expected` to `Arrived`, ends each record whose last press is 0.7 s or
+    more before the earliest time at which the proof can have arrived.
+    Otherwise a key that counted as up, such as the Enter that closed a
+    message with the flags popped, would count as down again until its next
+    release.
+  - Navigation keys act at each autorepeat press.
+- Without key releases or proof: a press of the same answer key within 0.7 s
+  of its last press, without a record and without a held answer, answers
+  nothing, such as after a focus loss ended the record.
+- Limits: a terminal without key releases answers 0.7 s after the last press,
+  not at the press. In such a terminal, or before the first proof, a keyboard
+  with a repeat delay of 0.7 s or more answers the selected prompt during a
+  hold longer than 0.7 s. When the next prompt then has the selection, the
+  next autorepeat press holds it, and it answers after the let-go. A hold of
+  an answer key with another key pressed within 0.7 s answers, because the
+  list cannot tell a hold from a tap there. A tap followed within 0.7 s by
+  Ctrl-C answers before the quit, but an error exit or a closed window in
+  that time loses the answer.
 - Stalls: the list takes no time stamp of a key from the terminal. A press
   that waited in the input while the list stalled, such as at a slow read of
   the folder, can be older than its processing. So the window of a press
@@ -330,9 +413,32 @@ Built in PR 1. The keys and the looks are in [List](readme.md#list).
     which is its arrival
   - a press that the list finds waiting: the time when the list last found
     no waiting input, at a poll or at the end of a wait without input. The
-    presses of one key that wait through a stall count
-    as one hold. The window then runs from the last of them. So a second press
-    that the owner makes during the stall answers nothing either.
+    presses of one key that wait through a stall count as one hold: the
+    key-down record takes them as repeats, and the answer comes 0.7 s after
+    the list took the last of them. So a second press that the owner makes
+    during the stall answers nothing either.
+- Queue change while a press waits: `ListState::refresh` keeps the time of
+  each read that changes the IDs of the entries or their order. A press of
+  `a`, `d` or Enter whose earliest arrival, as Stalls above counts it, is
+  before that time holds nothing, answers nothing and shows
+  `Queue changed: press again`. While a question without an answer has the
+  selection, the same check takes its option keys, `1` to `9` or `t`: such a
+  press marks no option and opens no text. The owner pressed it while the
+  screen showed the queue before the change, so it could act on a prompt that
+  the owner did not see selected. Such a prompt is the oldest prompt, which
+  gets the selection when the selected one leaves, or the prompt that a `j`
+  read after the change selected, such as a prompt that came in that read.
+  - The check runs after the key-down record, so the record takes a refused
+    `a`, `d` or Enter: its repeats and its release answer nothing. It runs
+    after the fire-first rule too, so a held answer that the press fires still
+    fires.
+  - `j`, `k` and the other keys are no change of the queue and act as usual.
+    `j` then Enter in one batch answers the prompt that `j` selected.
+  - No fixed quiet time: `list_pass` draws after each read, before the list
+    waits for input. A press that ends a wait or that the list finds after a
+    poll without input arrived after that draw and acts as usual.
+  - A change of the judge state keeps the IDs and is no change of the queue.
+    The fire checks and the grey buttons cover it.
 - No mouse capture. A click would fire at the mouse release.
 - Focus order: the list, `Approve`, `Decline`. Of the two buttons, the one
   that had the focus last stays in reach of Tab. The other gets
@@ -445,7 +551,7 @@ From PR 2:
   summary as lines of text, as before PR 4.
 - Buttons: a moving thick part of the border on the focused one, in place of
   the thick border. The colors of the edges stay, so the pressed look keeps
-  its shading. A press flashes the face after the pressed look.
+  its shading. An answer flashes the face after the pressed look.
 - Title: a brightness animation over the subject while the title is pending.
   A new title pops in with a wave of brightness, then settles. The pane finds
   the rows of the title from the wrapped lines before it.
@@ -593,10 +699,10 @@ From PR 2:
   - Tests: `verdict_badge_test.rs`, `float_ins_test.rs`,
     `review_effects_test.rs`, `title_effects_test.rs`,
     `button_effects_test.rs`, `list_effects_test.rs` and `title_calls_test.rs`.
-  - `button_press.rs`: one press of a button, its end at the key release or
-    after 150 ms, its flash and the shake of a refused press.
-  - `list_state/answer_keys.rs`: the repeats and releases of keys, and the
-    window of 0.7 s for the same answer key.
+  - `button_press.rs`: one press of a button, sunken until its answer fires,
+    its flash and the shake of a refused press.
+  - `list_state/answer_keys.rs`: the repeats and releases of keys, the proof
+    of the key releases and the window of 0.7 s for the same answer key.
   - `keyboard_modes.rs`: the push and the pop of the keyboard flags, and
     whether they are pushed.
   - `float_in_sound.rs`, `sound_socket.rs` and `sound_player.rs`: the sounds
@@ -613,6 +719,13 @@ From PR 2:
   `command_center_window.rs` in place of `list_window.rs`. Tests:
   `command_center_page_test.rs`, `command_center_view_test.rs` and
   `command_center_window_test.rs`.
+- Answers at the key release: `list_state/held_answer.rs`, the held answer,
+  and `list_state/key_down.rs`, the key-down record, child modules as
+  `key_routing.rs`. `list_input.rs`: one step of the loop between two draws,
+  with the poll and the read as arguments. Tests: `held_answer_test.rs`,
+  `held_answer_cancel_test.rs`, `held_answer_proof_test.rs`,
+  `key_down_test.rs`, `list_input_test.rs`, `question_answer_test.rs` and
+  `held_answer_end_to_end_test.rs`.
 - Each new module has its own test file.
 
 ## Command Center

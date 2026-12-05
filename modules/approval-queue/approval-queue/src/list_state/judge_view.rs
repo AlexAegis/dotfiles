@@ -12,6 +12,7 @@ impl ListState {
     #[must_use]
     pub fn animates(&self) -> bool {
         self.pressed_button().is_some()
+            || self.held_answer.is_some()
             || self.effects_animate()
             || (self.buttons_drawn
                 && self.selected().is_some_and(|listed| {

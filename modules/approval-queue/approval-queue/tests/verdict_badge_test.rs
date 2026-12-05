@@ -1,4 +1,5 @@
 mod effects_screen;
+mod key_taps;
 mod list_screen;
 
 use std::time::{Duration, Instant, UNIX_EPOCH};
@@ -14,6 +15,7 @@ use effects_screen::{
     NOW, backgrounds, buffer_at, foregrounds, given, in_review, judged, noted_state, prompt_with,
     renote, rows,
 };
+use key_taps::answer_without_release;
 use list_screen::{buffer_of, lines_of};
 use ratatui::{layout::Rect, style::Color};
 use serde_json::json;
@@ -163,11 +165,8 @@ fn should_keep_the_verdict_on_the_badge_and_swap_the_float_in_at_the_decision_of
         let mut state = noted_state(vec![prompt_with("1-1", in_review(0))]);
         let suspicious = || vec![prompt_with("1-1", judged(Verdict::Suspicious))];
         renote(&mut state, suspicious(), 0);
-        assert!(
-            state
-                .press(Key::Character(key), Instant::now() + Duration::from_secs(5))
-                .is_some()
-        );
+        let pressed_at = Instant::now() + Duration::from_secs(5);
+        assert!(answer_without_release(&mut state, Key::Character(key), pressed_at).is_some());
         renote(&mut state, suspicious(), 1_000);
         for after in [
             1_000,

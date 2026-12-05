@@ -1,8 +1,10 @@
+mod key_taps;
 mod list_state_setup;
 
 use std::time::{Duration, Instant};
 
 use approval_queue::{action::Action, answer::Answer, key::Key, list_state::ListState};
+use key_taps::answer_without_release;
 use list_state_setup::{assert_answers, entries, milliseconds, selected_id, state_with, typed};
 
 #[test]
@@ -38,7 +40,7 @@ fn should_deny_with_the_message_that_the_owner_typed_and_kept() {
     assert_eq!(state.kept_message(), Some("Use a branch, qadm"));
     assert_eq!(state.answer_of("1-1"), None);
     assert_answers(
-        state.press(Key::Character('d'), later + milliseconds(1000)),
+        answer_without_release(&mut state, Key::Character('d'), later + milliseconds(1000)),
         "1-1",
         Answer::Deny {
             message: Some("Use a branch, qadm".to_owned()),
@@ -56,7 +58,7 @@ fn should_keep_no_message_when_the_typed_text_is_blank() {
     assert_eq!(state.press(Key::Enter, later), None);
     assert_eq!(state.kept_message(), None);
     assert_answers(
-        state.press(Key::Character('d'), later + milliseconds(1000)),
+        answer_without_release(&mut state, Key::Character('d'), later + milliseconds(1000)),
         "1-1",
         Answer::Deny { message: None },
     );
@@ -85,7 +87,7 @@ fn should_close_the_message_with_escape_and_keep_its_text() {
     assert_eq!(state.press(Key::Down, closed), None);
     assert_eq!(state.kept_message(), None);
     assert_answers(
-        state.press(Key::Character('a'), closed + milliseconds(1000)),
+        answer_without_release(&mut state, Key::Character('a'), closed + milliseconds(1000)),
         "2-1",
         Answer::ALLOW,
     );
@@ -108,7 +110,11 @@ fn should_keep_the_message_open_as_text_when_its_prompt_left() {
     );
     assert_eq!(state.press(Key::Enter, end), None);
     assert_eq!(state.message(), None);
-    assert_answers(state.press(Key::Character('a'), end), "2-1", Answer::ALLOW);
+    assert_answers(
+        answer_without_release(&mut state, Key::Character('a'), end),
+        "2-1",
+        Answer::ALLOW,
+    );
 }
 
 #[test]

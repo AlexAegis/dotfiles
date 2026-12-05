@@ -1,4 +1,5 @@
 mod effects_screen;
+mod key_taps;
 mod list_screen;
 
 use std::time::{Duration, Instant, UNIX_EPOCH};
@@ -10,12 +11,12 @@ use approval_queue::{
         BUTTON_FLASH_MILLIS, MOVING_BORDER_LENGTH, MOVING_BORDER_STEP_MILLIS, moving_border,
         ring_of,
     },
-    buttons::PRESSED_LOOK,
     judge_lines::Verdict,
     key::Key,
-    list_state::ListState,
+    list_state::{KEY_RELEASE_GRACE, ListState},
 };
 use effects_screen::{in_review, judged, noted_state, prompt_with, renote, rows};
+use key_taps::answer_without_release;
 use list_screen::{buffer_of, push, shown_state_with};
 use ratatui::{
     buffer::Buffer,
@@ -94,9 +95,9 @@ fn should_move_the_border_only_of_the_focused_button() {
 }
 
 #[test]
-fn should_flash_the_face_of_a_pressed_button_after_its_pressed_look() {
+fn should_flash_the_face_of_a_pressed_button_when_its_answer_fires() {
     let (mut state, later) = shown_state_with(vec![push()]);
-    assert!(state.press(Key::Character('a'), later).is_some());
+    assert_eq!(state.press(Key::Character('a'), later), None);
     let face = Rect::new(57, 19, 9, 1);
     let face_colors = |state: &ListState| {
         let buffer = drawn_at(state, 0);
@@ -105,17 +106,21 @@ fn should_flash_the_face_of_a_pressed_button_after_its_pressed_look() {
             .collect::<Vec<Color>>()
     };
     assert_eq!(face_colors(&state), [Color::LightGreen; 9]);
-    state.update_pressed_look(later + PRESSED_LOOK);
+    state.release(&Key::Character('a'), later);
+    let fired = later + KEY_RELEASE_GRACE;
+    state.update_pressed_look(fired);
+    assert_eq!(face_colors(&state), [Color::LightGreen; 9]);
+    assert!(state.due_answer(fired).is_some());
+    state.update_pressed_look(fired);
     let flash = face_colors(&state);
     assert!(
         flash.iter().all(|color| matches!(color, Color::Rgb(..))),
         "{flash:?}"
     );
-    state
-        .update_pressed_look(later + PRESSED_LOOK + Duration::from_millis(BUTTON_FLASH_MILLIS / 2));
+    state.update_pressed_look(fired + Duration::from_millis(BUTTON_FLASH_MILLIS / 2));
     let fading = face_colors(&state);
     assert_ne!(fading, flash);
-    state.update_pressed_look(later + PRESSED_LOOK + Duration::from_millis(BUTTON_FLASH_MILLIS));
+    state.update_pressed_look(fired + Duration::from_millis(BUTTON_FLASH_MILLIS));
     assert_eq!(face_colors(&state), [Color::Green; 9]);
 }
 
@@ -128,7 +133,7 @@ fn should_answer_and_refuse_the_same_keys_while_the_effects_run() {
         vec![prompt_with("1-1", judged(Verdict::Capped))],
         0,
     );
-    let action = judged_state.press(Key::Character('d'), pressed_at);
+    let action = answer_without_release(&mut judged_state, Key::Character('d'), pressed_at);
     assert_eq!(
         action,
         Some(Action::Answer {

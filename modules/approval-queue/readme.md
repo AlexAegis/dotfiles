@@ -82,10 +82,10 @@ right one.
     lower-right corner, each 3 lines tall with its border, with the key `m` at
     their left. The upper and left edges of a button are light, the lower and
     right edges dark. On the border of the focused button, a thick part of 4
-    cells moves around. A press shows the button sunken until its key goes up,
-    or for 150 ms in a terminal that reports no key release: the light and
-    dark edges swap, the background gets lighter and the label moves one cell
-    to the right. Then its face flashes light for 200 ms. A pane with fewer
+    cells moves around. A press shows the button sunken until its answer
+    comes: the light and dark edges swap, the background gets lighter and the
+    label moves one cell to the right. Then its face flashes light for 200 ms.
+    A cancelled answer ends the sunken look without the flash. A pane with fewer
     than 23 columns or 7 lines inside, or 8 lines with a message, shows the
     keys `a`, `d` and `m` in one line in place of the buttons. A question
     dialog shows its keys in one line.
@@ -144,23 +144,56 @@ right one.
   keeps its meaning.
 - The list does not capture the mouse, so the terminal keeps its text
   selection. A click on a button does nothing.
-- `a`, `d` and Enter on a button answer at the key press, also right after a
-  new selection, a new state of the judge or a ping.
+- `a`, `d` and Enter on a button answer when the key goes up, also right after
+  a new selection, a new state of the judge or a ping. The button stays sunken
+  from the press until the answer. So do the Enter at the last question and
+  the `d` of a question, without a sunken button.
 - In a terminal with the keyboard protocol of kitty, such as `ghostty`, the
   list turns on the reports of key releases and repeats, and turns them off
-  when it quits. A button then stays sunken while its key is down. A held
-  `a`, `d` or Enter answers one time: its repeats and its release answer
-  nothing. The other keys repeat as usual. While a message or own answer is
-  open, the reports are off, so AltGr and dead keys type their characters.
-- In a terminal without key releases, a press of `a`, `d` or Enter within 0.7
-  seconds of the last press of the same key answers nothing, with the notice
-  `No answer: the same key came again within 0.7 seconds`. So the repeats of
-  a held key do not answer the next prompt. A press that waited in the input
-  while the list was busy counts from the time when the list last found no
-  waiting input. So the repeats that wait through a stall of the list count as
-  one hold. The list uses this rule also in a terminal with the protocol of
-  kitty until the first key release arrives, at the start and after a message
-  or own answer closes.
+  when it quits. The answer then comes 50 ms after the release of its key. A
+  loss of the window focus in that time cancels it. A press of any key in that
+  time answers first, then acts. While a message or own answer is open,
+  the reports are off, so AltGr and dead keys type their characters.
+- While `a`, `d` or Enter is down, more presses of it do nothing: the repeats
+  of a held key, also the press events by which `ghostty` repeats it. So in a
+  terminal with key releases, after the first release or repeat, a held key
+  answers at most the prompt that had the selection at its press, also when
+  that prompt leaves the queue. Without them, a keyboard that repeats a key
+  only after 0.7 seconds or more can answer during a long hold, as the limits
+  in [design.md](design.md#buttons-and-keys) describe. The other keys repeat
+  as usual.
+- In a terminal with key releases, while the key of an answer is down, another
+  key cancels the answer with the notice `Answer cancelled`, and so does a loss
+  of the window focus. When the key that cancels is `a`, `d`, Enter or Esc, it
+  does nothing else. The other keys act as usual. Ctrl-C quits without the
+  answer.
+- In a terminal without key releases, a key counts as down until 0.7 seconds
+  after its last press, and the answer comes at that time. A press of the same
+  key before then does nothing, with the notice
+  `Same key within 0.7 s: release it first` while no answer waits. A press of
+  another key answers first, then acts. A loss of the window focus does not
+  cancel the answer. A press that waited in the input while the list was busy
+  counts from the time when the list last found no waiting input. So the
+  repeats that wait through a stall of the list count as one hold, and the
+  answer comes 0.7 seconds after the list took the last of them. The list uses
+  this rule also in a terminal with the protocol of kitty until the first key
+  release or repeat arrives, at the start and after a message or own answer
+  closes. There a loss of the window focus cancels the answer.
+- A press of `a`, `d` or Enter that can have arrived before the list read a
+  change of the queue does nothing, with the notice
+  `Queue changed: press again`. While a question without an answer has the
+  selection, the same applies to its option keys: `1` to `9` or `t`. A change is
+  a prompt that left or came, or a new order. Such a press waited in the input
+  while the list was busy, so it could act on a selection that the owner did
+  not see. Its release and its repeats answer nothing either. A press after
+  the draw of the changed queue acts as usual, and so do `j`, `k` and the
+  other keys. A move by `j` or `k` is no change of the queue: `j` and Enter
+  typed together answer the prompt that `j` selected.
+- A press of `a`, `d` or Enter within 0.7 seconds of the last press of the same
+  key, after the list stopped taking that key as down, such as at a loss of
+  the window focus, answers nothing, with the notice
+  `No answer: the same key came again within 0.7 seconds`. In a terminal with
+  key releases, this rule ends with the first release or repeat.
 - The list takes `s`, `S`, `u` and `q` only after 1 second without a key press,
   pasted text, a new selection by the list, a new state of the judge for the
   selected prompt, a grey button of that prompt that turned active or a new
@@ -177,7 +210,10 @@ right one.
 - `a`, `d` and Enter on a button act on the buttons as the last draw showed
   them: a grey button answers nothing, with the notice
   `Approve is grey and takes no press` or the same for `Decline`. Its label
-  shakes.
+  shakes. So does a button that turns grey before its answer comes.
+- An answer comes only while its prompt has the selection, waits in the queue
+  and has no answer. Else the notice names the reason, such as
+  `No answer: the prompt left the queue`.
 - `m` opens the message field above the buttons. Each key is then text of the
   message, also when the prompt leaves the queue in that time. Enter or Esc
   closes the field and keeps the text of at most 500 characters. The next answer
@@ -752,13 +788,15 @@ prints the reply and ends the command. The third command reports an idle session
 without a reply. Send `"state":"ended"` to clear it. `cargo test` in
 `approval-queue` tests the request form, the files of the queue, whole
 connections, the keys of the list and what the list draws. The tests give the
-list its terminal events directly. Five tests run the list in a pseudo terminal
+list its terminal events directly. Nine tests run the list in a pseudo terminal
 through `setsid`, without a controlling terminal, so a change of the window size
 sends no SIGWINCH. They run a service process for each connection of a stand-in
-hook. Three of them answer the query of the list for key releases. Two of these
-send keys in the form of the keyboard protocol of kitty. One ignores the push of
-the flags and holds `a`. A fourth holds `a` without the protocol. No test covers
-the bracketed paste and focus reporting modes of a real terminal. The tests of
+hook. Seven of them answer the query of the list for key releases. Six of these
+send keys in the form of the keyboard protocol of kitty. Three of the six send
+the key sequences of `ghostty`: a held Enter as repeated presses, and a release
+of Enter 20 ms before the focus loss. One ignores the push of the flags and
+holds `a`. An eighth holds `a` without the protocol. No test covers the
+bracketed paste and focus reporting modes of a real terminal. The tests of
 `approval-queue-notify` run it with stand-ins for `busctl` and `systemd-run`.
 The tests of the sounds start a stand-in for `canberra-gtk-play`, so no test
 plays a sound. The tests of the tray run it on a session bus of their own

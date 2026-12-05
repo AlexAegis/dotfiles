@@ -10,8 +10,8 @@ use anyhow::{Context, Result, ensure};
 use approval_queue::{
     command_center_page::CommandCenterPage, command_center_window, input_wait::InputWait,
     keyboard_modes::PushedKeyReleaseFlags, list_actions, list_clock::ListClock,
-    list_pass::list_pass, list_state::ListState, queue_folder::QueueFolder,
-    sound_socket::send_sound, terminal_event::take_event,
+    list_input::take_input, list_pass::list_pass, list_state::ListState, queue_folder::QueueFolder,
+    sound_socket::send_sound,
 };
 use ratatui::{
     DefaultTerminal,
@@ -124,14 +124,15 @@ fn show(terminal: &mut DefaultTerminal, queue: &QueueFolder, modes: &ListModes) 
         for sound in state.take_sounds() {
             let _ = send_sound(queue.sound_socket(), &sound);
         }
-        let Some(keys_queued_since) = input_wait.wait_for_input(wait, event::poll, Instant::now)?
-        else {
-            continue;
-        };
-        state.note_keys_queued_since(keys_queued_since);
-        if let Some(action) = take_event(&mut state, event::read()?, Instant::now())
-            && list_actions::carry_out(action, queue, &mut state, SystemTime::now())
-        {
+        if take_input(
+            &mut state,
+            &mut input_wait,
+            wait,
+            event::poll,
+            event::read,
+            Instant::now,
+            |action, state| list_actions::carry_out(action, queue, state, SystemTime::now()),
+        )? {
             return Ok(());
         }
     }

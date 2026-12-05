@@ -1,4 +1,5 @@
 mod effects_screen;
+mod key_taps;
 mod list_screen;
 
 use std::time::{Duration, Instant};
@@ -17,6 +18,7 @@ use effects_screen::{
     backgrounds, buffer_at, foregrounds, given, in_review, judged, noted_state, prompt_with,
     renote, rows,
 };
+use key_taps::answer_without_release;
 use ratatui::{buffer::Buffer, layout::Rect, style::Color};
 
 const LANDED: u64 = FLOAT_IN_SLIDE_MILLIS + FLOAT_IN_LANDING_MILLIS;
@@ -164,7 +166,7 @@ fn should_swap_the_event_of_the_prompt_for_the_decision_of_the_owner() {
     for (key, word) in [('a', "LGTM!"), ('d', "DECLINED")] {
         let mut state = judged_while_watched(Verdict::Capped);
         let pressed_at = Instant::now() + Duration::from_secs(5);
-        assert!(state.press(Key::Character(key), pressed_at).is_some());
+        assert!(answer_without_release(&mut state, Key::Character(key), pressed_at).is_some());
         renote(
             &mut state,
             vec![prompt_with("1-1", judged(Verdict::Capped))],
@@ -185,7 +187,7 @@ fn should_add_no_event_for_a_decision_on_a_prompt_whose_event_left() {
         FLOAT_IN_LIFETIME_MILLIS,
     );
     let pressed_at = Instant::now() + Duration::from_secs(5);
-    assert!(state.press(Key::Character('a'), pressed_at).is_some());
+    assert!(answer_without_release(&mut state, Key::Character('a'), pressed_at).is_some());
     let at = FLOAT_IN_LIFETIME_MILLIS + 100;
     renote(
         &mut state,

@@ -1,3 +1,4 @@
+mod key_taps;
 mod list_screen;
 
 use std::time::{Duration, Instant, UNIX_EPOCH};
@@ -12,6 +13,7 @@ use approval_queue::{
     list_state::ListState,
     listed_entry::ListedEntry,
 };
+use key_taps::answer_without_release;
 use list_screen::{RECEIVED, buffer_of, push};
 
 const VERDICT_AT: u64 = RECEIVED * 1000 + 3_000;
@@ -111,7 +113,11 @@ fn should_take_d_but_not_a_in_the_review_of_a_list_only_prompt() {
     listed.entry.list_only = true;
     let (mut list, later) = refreshed(vec![listed]);
     assert_eq!(list.press(Key::Character('a'), later), None);
-    let declined = list.press(Key::Character('d'), later + Duration::from_secs(2));
+    let declined = answer_without_release(
+        &mut list,
+        Key::Character('d'),
+        later + Duration::from_secs(2),
+    );
     assert!(is_answer(
         declined.as_ref(),
         &Answer::Deny { message: None }
@@ -129,7 +135,11 @@ fn should_take_a_only_10_seconds_after_a_dangerous_verdict_as_the_last_draw_show
     );
     assert_eq!(list.notice(), Some(GREY_APPROVE));
     draw_at(&mut list, 10_000, later + Duration::from_secs(2));
-    let approved = list.press(Key::Character('a'), later + Duration::from_secs(4));
+    let approved = answer_without_release(
+        &mut list,
+        Key::Character('a'),
+        later + Duration::from_secs(4),
+    );
     assert!(is_answer(approved.as_ref(), &Answer::ALLOW));
 }
 
@@ -138,7 +148,11 @@ fn should_take_a_at_once_when_approve_turns_active_after_a_dangerous_verdict() {
     let (mut list, later) = refreshed(vec![with_state(dangerous())]);
     draw_at(&mut list, 9_999, later);
     draw_at(&mut list, 10_000, later);
-    let approved = list.press(Key::Character('a'), later + Duration::from_millis(1));
+    let approved = answer_without_release(
+        &mut list,
+        Key::Character('a'),
+        later + Duration::from_millis(1),
+    );
     assert!(is_answer(approved.as_ref(), &Answer::ALLOW));
 }
 
@@ -170,7 +184,7 @@ fn should_start_no_quiet_time_at_a_draw_that_turns_no_button_active() {
 fn should_take_d_during_the_fill_of_a_dangerous_verdict() {
     let (mut list, later) = refreshed(vec![with_state(dangerous())]);
     draw_at(&mut list, 5_000, later);
-    let declined = list.press(Key::Character('d'), later);
+    let declined = answer_without_release(&mut list, Key::Character('d'), later);
     assert!(is_answer(
         declined.as_ref(),
         &Answer::Deny { message: None }
@@ -182,7 +196,11 @@ fn should_take_a_at_once_after_a_change_of_the_judge_state_of_the_selected_entry
     let (mut list, later) = refreshed(vec![with_state(JudgeState::Waiting)]);
     assert_eq!(list.press(Key::Character('d'), later), None);
     list.refresh(vec![with_state(JudgeState::NoJudge)], later);
-    let approved = list.press(Key::Character('a'), later + Duration::from_millis(1));
+    let approved = answer_without_release(
+        &mut list,
+        Key::Character('a'),
+        later + Duration::from_millis(1),
+    );
     assert!(is_answer(approved.as_ref(), &Answer::ALLOW));
 }
 

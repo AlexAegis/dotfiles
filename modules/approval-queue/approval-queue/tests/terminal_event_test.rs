@@ -1,7 +1,11 @@
 use std::time::{Duration, Instant};
 
 use approval_queue::{
-    action::Action, answer::Answer, entry::Entry, list_state::ListState, listed_entry::ListedEntry,
+    action::Action,
+    answer::Answer,
+    entry::Entry,
+    list_state::{ListState, SAME_KEY_WINDOW},
+    listed_entry::ListedEntry,
     terminal_event::take_event,
 };
 use ratatui::crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
@@ -44,11 +48,16 @@ fn plain(character: char) -> Event {
     key(KeyCode::Char(character), KeyModifiers::NONE)
 }
 
+fn answer_after_press(state: &mut ListState, event: Event, at: Instant) -> Option<Action> {
+    assert_eq!(take_event(state, event, at), None);
+    state.due_answer(at + SAME_KEY_WINDOW)
+}
+
 #[test]
 fn should_answer_on_a_plain_key() {
     let (mut state, now) = list_with_2_entries_and_a_time_after_its_quiet_time();
     assert_eq!(
-        take_event(&mut state, plain('a'), now),
+        answer_after_press(&mut state, plain('a'), now),
         Some(Action::Answer {
             id: "1-1".to_owned(),
             answer: Answer::ALLOW
@@ -157,7 +166,7 @@ fn should_take_no_key_from_another_event() {
 }
 
 #[test]
-fn should_quit_only_1_second_after_the_window_got_the_focus_but_answer_at_once() {
+fn should_quit_only_1_second_after_the_window_got_the_focus_but_answer_without_a_wait() {
     let (mut state, now) = list_with_2_entries_and_a_time_after_its_quiet_time();
     assert_eq!(take_event(&mut state, Event::FocusGained, now), None);
     assert_eq!(
@@ -167,7 +176,7 @@ fn should_quit_only_1_second_after_the_window_got_the_focus_but_answer_at_once()
     let (mut state, now) = list_with_2_entries_and_a_time_after_its_quiet_time();
     take_event(&mut state, Event::FocusGained, now);
     assert_eq!(
-        take_event(&mut state, plain('a'), now + Duration::from_millis(1)),
+        answer_after_press(&mut state, plain('a'), now + Duration::from_millis(1)),
         Some(Action::Answer {
             id: "1-1".to_owned(),
             answer: Answer::ALLOW
@@ -179,7 +188,7 @@ fn should_quit_only_1_second_after_the_window_got_the_focus_but_answer_at_once()
 fn should_answer_after_the_window_lost_the_focus() {
     let (mut state, now) = list_with_2_entries_and_a_time_after_its_quiet_time();
     assert_eq!(take_event(&mut state, Event::FocusLost, now), None);
-    assert!(take_event(&mut state, plain('a'), now).is_some());
+    assert!(answer_after_press(&mut state, plain('a'), now).is_some());
 }
 
 #[test]
@@ -208,7 +217,7 @@ fn should_take_no_key_into_an_open_message_right_after_the_window_got_the_focus(
     );
     assert_eq!(state.kept_message(), Some("xy"));
     assert_eq!(
-        take_event(&mut state, plain('d'), now + Duration::from_millis(3500)),
+        answer_after_press(&mut state, plain('d'), now + Duration::from_millis(3500)),
         Some(Action::Answer {
             id: "1-1".to_owned(),
             answer: Answer::Deny {

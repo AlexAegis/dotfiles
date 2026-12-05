@@ -73,7 +73,7 @@ fn should_take_shift_letters_as_capitals_and_answer_once_for_each_held_key() {
     list.press(&tap(105));
     list.wait_for_text("Hi_");
     list.press(&tap(13));
-    list.press("\x1b[97u");
+    list.press(&tap(97));
     assert_eq!(
         answer_line(&mut first),
         r#"{"behavior":"allow","message":"Hi"}"#

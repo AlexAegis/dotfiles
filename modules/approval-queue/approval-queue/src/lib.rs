@@ -33,6 +33,7 @@ pub mod keyboard_modes;
 pub mod list_actions;
 pub mod list_clock;
 pub mod list_effects;
+pub mod list_input;
 pub mod list_pass;
 pub mod list_state;
 pub mod list_view;

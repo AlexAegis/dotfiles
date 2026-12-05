@@ -1,6 +1,9 @@
 use std::time::{Duration, Instant};
 
-use super::{ListState, NOT_QUIET, contains};
+use super::{
+    ListState, NOT_QUIET, contains,
+    held_answer::{ANSWER_CANCELLED, PressOfHeldKeys, grey_notice},
+};
 use crate::{
     action::Action,
     answer::Answer,
@@ -20,16 +23,21 @@ const NO_SUCH_OPTION: &str = "The question has no option with this number";
 
 impl ListState {
     pub fn press(&mut self, key: Key, now: Instant) -> Option<Action> {
+        let was_held_key_down = self.is_held_key_down();
         let action = self.route_press(key, now);
         self.note_popped_key_release_flags();
+        if was_held_key_down && self.held_answer.is_none() {
+            self.notice = Some(ANSWER_CANCELLED.to_owned());
+        }
         action
     }
 
     fn route_press(&mut self, key: Key, now: Instant) -> Option<Action> {
         if key == Key::Interrupt {
+            self.end_held_answer_at_quit(now);
             return Some(Action::Quit);
         }
-        self.notice = None;
+        let notice_before_press = self.notice.take();
         let is_again = self.is_same_answer_key_again(&key, now);
         if self.draft.is_some() {
             if self.refuses_after_new_focus(now) {
@@ -45,8 +53,19 @@ impl ListState {
         }
         let is_quiet = self.is_quiet(now);
         self.start_quiet_time(now);
-        if let QuestionKey::Taken(action) = self.press_for_question(&key, is_again) {
-            return action;
+        match self.take_press_of_held_keys(&key, now) {
+            PressOfHeldKeys::Repeat => {
+                self.notice = notice_before_press;
+                return None;
+            }
+            PressOfHeldKeys::Taken => return None,
+            PressOfHeldKeys::GoesOn => {}
+        }
+        if self.refuses_press_before_queue_change(&key, now) {
+            return None;
+        }
+        if self.press_for_question(&key, is_again, now) == QuestionKey::Taken {
+            return None;
         }
         match key {
             Key::Up | Key::Character('k') => self.select_neighbor(false),
@@ -58,16 +77,10 @@ impl ListState {
                     .saturating_add(SCROLL_STEP)
                     .min(self.scroll_limit);
             }
-            Key::Character('a') => {
-                return self.press_button(AnswerButton::Approve, key, is_again, now);
-            }
-            Key::Character('d') => {
-                return self.press_button(AnswerButton::Decline, key, is_again, now);
-            }
+            Key::Character('a') => self.press_button(AnswerButton::Approve, key, is_again, now),
+            Key::Character('d') => self.press_button(AnswerButton::Decline, key, is_again, now),
             Key::Enter => match self.buttons.focused() {
-                Some(button) if self.buttons_drawn => {
-                    return self.press_button(button, key, is_again, now);
-                }
+                Some(button) if self.buttons_drawn => self.press_button(button, key, is_again, now),
                 _ => self.name_unused_key("Enter"),
             },
             Key::Left if self.buttons_drawn => self.buttons.focus_button(AnswerButton::Approve),
@@ -109,21 +122,17 @@ impl ListState {
         None
     }
 
-    fn press_button(
-        &mut self,
-        button: AnswerButton,
-        key: Key,
-        is_again: bool,
-        now: Instant,
-    ) -> Option<Action> {
-        let id = self.target(is_again)?;
+    fn press_button(&mut self, button: AnswerButton, key: Key, is_again: bool, now: Instant) {
+        let Some(id) = self.target(is_again) else {
+            return;
+        };
         if !self.looks_of(&id).of_button(button).takes_press() {
-            self.notice = Some(format!("{} is grey and takes no press", button.name()));
+            self.notice = Some(grey_notice(button));
             if self.buttons_drawn {
                 self.buttons
-                    .press(ButtonPress::refused(&id, button, key, now), now);
+                    .press(ButtonPress::refused(&id, button, now), now);
             }
-            return None;
+            return;
         }
         let message = self.messages.get(&id).cloned();
         let answer = match button {
@@ -133,11 +142,7 @@ impl ListState {
             },
             AnswerButton::Decline => Answer::Deny { message },
         };
-        if self.buttons_drawn {
-            let press = ButtonPress::taken(&id, button, key, now, self.press_end());
-            self.buttons.press(press, now);
-        }
-        Some(self.record(id, answer))
+        self.hold(id, answer, Some(button), key, now);
     }
 
     fn name_unused_key(&mut self, name: &str) {
@@ -153,6 +158,9 @@ impl ListState {
             Key::Escape | Key::Enter => {
                 let draft = self.draft.take()?;
                 self.start_quiet_time(now);
+                if *key == Key::Enter {
+                    self.keys_down.press(key, now);
+                }
                 let text = draft.text.trim();
                 if text.is_empty() || !contains(&self.entries, &draft.id) {
                     self.messages.remove(&draft.id);
@@ -165,7 +173,7 @@ impl ListState {
         None
     }
 
-    fn press_for_question(&mut self, key: &Key, is_again: bool) -> QuestionKey {
+    fn press_for_question(&mut self, key: &Key, is_again: bool, now: Instant) -> QuestionKey {
         let Some(mut draft) = self.question_draft() else {
             return QuestionKey::NotOne;
         };
@@ -173,21 +181,21 @@ impl ListState {
         match key {
             Key::Character('a') => {
                 self.notice = Some(QUESTION_KEYS.to_owned());
-                return QuestionKey::Taken(None);
+                return QuestionKey::Taken;
             }
             Key::Character(character @ '1'..='9') => {
                 if self.unanswered().is_none() {
-                    return QuestionKey::Taken(None);
+                    return QuestionKey::Taken;
                 }
                 let number = character.to_digit(10).unwrap_or(0) as usize;
                 if !draft.pick(number) {
                     self.notice = Some(NO_SUCH_OPTION.to_owned());
-                    return QuestionKey::Taken(None);
+                    return QuestionKey::Taken;
                 }
             }
             Key::Character('t') => {
                 if self.unanswered().is_none() {
-                    return QuestionKey::Taken(None);
+                    return QuestionKey::Taken;
                 }
                 draft.open_text();
             }
@@ -203,12 +211,12 @@ impl ListState {
                     self.unanswered()
                 };
                 let Some(id) = target else {
-                    return QuestionKey::Taken(None);
+                    return QuestionKey::Taken;
                 };
                 match draft.go_on() {
                     Step::Refused(reason) => {
                         self.notice = Some(reason.to_owned());
-                        return QuestionKey::Taken(None);
+                        return QuestionKey::Taken;
                     }
                     Step::Next => {}
                     Step::Finished(answers) => {
@@ -216,14 +224,15 @@ impl ListState {
                             answers: Some(answers),
                             message: self.messages.get(&id).cloned(),
                         };
-                        return QuestionKey::Taken(Some(self.record(id, answer)));
+                        self.hold(id, answer, None, Key::Enter, now);
+                        return QuestionKey::Taken;
                     }
                 }
             }
             _ => return QuestionKey::NotOne,
         }
         self.keep(draft, position);
-        QuestionKey::Taken(None)
+        QuestionKey::Taken
     }
 
     fn press_in_question_text(&mut self, key: &Key, now: Instant) -> Option<Action> {
@@ -239,8 +248,13 @@ impl ListState {
         match key {
             Key::Character(character) => draft.push(*character),
             Key::Backspace => draft.pop(),
-            Key::Escape | Key::Enter if entry_left => {
+            Key::Escape if entry_left => {
                 self.start_quiet_time(now);
+                return None;
+            }
+            Key::Enter if entry_left => {
+                self.start_quiet_time(now);
+                self.keys_down.press(key, now);
                 return None;
             }
             Key::Escape => {
@@ -250,6 +264,7 @@ impl ListState {
             Key::Enter => {
                 draft.keep_text();
                 self.start_quiet_time(now);
+                self.keys_down.press(key, now);
             }
             _ => {}
         }
@@ -281,7 +296,8 @@ impl ListState {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum QuestionKey {
     NotOne,
-    Taken(Option<Action>),
+    Taken,
 }

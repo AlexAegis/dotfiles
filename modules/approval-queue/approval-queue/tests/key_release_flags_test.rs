@@ -3,14 +3,14 @@ mod list_screen;
 use std::time::{Duration, Instant};
 
 use approval_queue::{
-    action::Action, answer::Answer, buttons::PRESSED_LOOK, keyboard_modes::PushedKeyReleaseFlags,
-    list_state::ListState, listed_entry::ListedEntry, terminal_event::take_event,
+    action::Action, answer::Answer, keyboard_modes::PushedKeyReleaseFlags, list_state::ListState,
+    listed_entry::ListedEntry, terminal_event::take_event,
 };
 use list_screen::{listed, push, shown_state_with};
 use ratatui::crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use serde_json::json;
 
-const SAME_KEY_AGAIN: &str = "No answer: the same key came again within 0.7 seconds";
+const SAME_KEY_DOWN: &str = "Same key within 0.7 s: release it first";
 
 fn key_event(code: KeyCode, kind: KeyEventKind) -> Event {
     Event::Key(KeyEvent::new_with_kind(code, KeyModifiers::NONE, kind))
@@ -46,42 +46,40 @@ fn with_flags(entries: Vec<ListedEntry>) -> (ListState, Instant) {
 }
 
 #[test]
-fn should_answer_once_for_presses_of_the_same_key_each_within_0_7_seconds_of_the_last() {
+fn should_answer_once_0_7_seconds_after_the_last_of_presses_of_the_same_key_without_releases() {
     let (mut state, later) = shown_state_with(vec![push(), second()]);
-    assert_eq!(
-        take_event(&mut state, press('a'), later),
-        Some(approved("1-1"))
-    );
-    state.refresh(vec![second()], later);
-    for milliseconds in [300, 600, 900, 1_200] {
+    for milliseconds in [0, 300, 600, 900, 1_200] {
         let at = after(later, milliseconds);
         assert_eq!(
             take_event(&mut state, press('a'), at),
             None,
             "{milliseconds}"
         );
-        assert_eq!(state.notice(), Some(SAME_KEY_AGAIN));
+        assert_eq!(state.due_answer(at), None, "{milliseconds}");
     }
+    assert_eq!(state.due_answer(after(later, 1_899)), None);
+    assert_eq!(state.due_answer(after(later, 1_900)), Some(approved("1-1")));
+    state.refresh(vec![second()], after(later, 1_900));
+    assert_eq!(state.due_answer(after(later, 5_000)), None);
     assert_eq!(state.answer_of("1-2"), None);
 }
 
 #[test]
-fn should_keep_the_same_key_window_until_the_first_key_release_arrives() {
+fn should_answer_0_7_seconds_after_the_last_press_until_the_first_key_release_arrives() {
     let (mut state, later) = with_flags(vec![push(), second()]);
-    assert_eq!(
-        take_event(&mut state, press('a'), later),
-        Some(approved("1-1"))
-    );
-    state.update_pressed_look(later + PRESSED_LOOK + Duration::from_secs(1));
-    assert_eq!(state.pressed_button(), None);
-    state.refresh(vec![second()], later);
+    assert_eq!(take_event(&mut state, press('a'), later), None);
     assert_eq!(take_event(&mut state, press('a'), after(later, 300)), None);
-    assert_eq!(state.notice(), Some(SAME_KEY_AGAIN));
-    take_event(&mut state, release('a'), after(later, 350));
+    assert_eq!(state.notice(), None);
+    assert_eq!(state.due_answer(after(later, 999)), None);
+    assert_eq!(state.due_answer(after(later, 1_000)), Some(approved("1-1")));
+    state.refresh(vec![second()], after(later, 1_000));
     assert_eq!(
-        take_event(&mut state, press('a'), after(later, 400)),
-        Some(approved("1-2"))
+        take_event(&mut state, press('a'), after(later, 1_100)),
+        None
     );
+    take_event(&mut state, release('a'), after(later, 1_150));
+    assert_eq!(state.due_answer(after(later, 1_199)), None);
+    assert_eq!(state.due_answer(after(later, 1_200)), Some(approved("1-2")));
 }
 
 #[test]
@@ -101,22 +99,26 @@ fn should_want_the_flags_only_while_no_text_field_is_open() {
 }
 
 #[test]
-fn should_take_the_same_key_window_again_after_a_text_field_until_a_release_arrives() {
+fn should_hold_the_enter_that_closed_a_text_field_until_a_release_arrives() {
     let (mut state, later) = with_flags(vec![push(), second()]);
     take_event(&mut state, release('x'), later);
     take_event(&mut state, press('m'), later);
     take_event(&mut state, press('@'), later);
     take_event(&mut state, release('@'), later);
     assert_eq!(state.message(), Some("@"));
-    take_event(
-        &mut state,
-        key_event(KeyCode::Enter, KeyEventKind::Press),
-        later,
-    );
+    let enter = key_event(KeyCode::Enter, KeyEventKind::Press);
+    take_event(&mut state, enter.clone(), later);
     assert_eq!(state.message(), None);
-    let approve_at = after(later, 1);
+    assert_eq!(take_event(&mut state, enter, after(later, 300)), None);
+    assert_eq!(state.notice(), Some(SAME_KEY_DOWN));
+    assert_eq!(state.pressed_button(), None);
+    assert_eq!(state.due_answer(after(later, 5_000)), None);
+    let enter_up = key_event(KeyCode::Enter, KeyEventKind::Release);
+    take_event(&mut state, enter_up, after(later, 350));
+    assert_eq!(take_event(&mut state, press('a'), after(later, 400)), None);
+    take_event(&mut state, release('a'), after(later, 450));
     assert_eq!(
-        take_event(&mut state, press('a'), approve_at),
+        state.due_answer(after(later, 500)),
         Some(Action::Answer {
             id: "1-1".to_owned(),
             answer: Answer::Allow {
@@ -124,14 +126,6 @@ fn should_take_the_same_key_window_again_after_a_text_field_until_a_release_arri
                 message: Some("@".to_owned()),
             },
         })
-    );
-    state.refresh(vec![second()], later);
-    assert_eq!(take_event(&mut state, press('a'), after(later, 300)), None);
-    assert_eq!(state.notice(), Some(SAME_KEY_AGAIN));
-    take_event(&mut state, release('a'), after(later, 350));
-    assert_eq!(
-        take_event(&mut state, press('a'), after(later, 400)),
-        Some(approved("1-2"))
     );
 }
 

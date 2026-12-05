@@ -3,7 +3,11 @@ mod list_screen;
 use std::time::{Duration, Instant};
 
 use approval_queue::{
-    list_state::ListState, listed_entry::ListedEntry, terminal_event::take_event,
+    action::Action,
+    answer::Answer,
+    list_state::{ListState, SAME_KEY_WINDOW},
+    listed_entry::ListedEntry,
+    terminal_event::take_event,
 };
 use list_screen::{listed, push, shown_state_with};
 use ratatui::crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
@@ -24,43 +28,70 @@ fn second() -> ListedEntry {
     listed("1-2", "agent", "Bash", &json!({ "command": "ls" }), None)
 }
 
-fn answers_of_a_batch(state: &mut ListState, queued_since: Instant, read_at: Instant) -> usize {
-    (0..BATCH)
-        .filter(|index| {
-            state.note_keys_queued_since(queued_since);
-            take_event(state, press_a(), read_at + Duration::from_millis(*index)).is_some()
-        })
-        .count()
+fn approved(id: &str) -> Action {
+    Action::Answer {
+        id: id.to_owned(),
+        answer: Answer::ALLOW,
+    }
 }
 
-fn answered_first_prompt() -> (ListState, Instant) {
-    let (mut state, later) = shown_state_with(vec![push(), second()]);
-    state.note_keys_queued_since(later);
-    assert!(take_event(&mut state, press_a(), later).is_some());
-    state.refresh(vec![second()], later + Duration::from_millis(10));
-    (state, later)
+fn after(start: Instant, millis: u64) -> Instant {
+    start + Duration::from_millis(millis)
+}
+
+fn take_batch(state: &mut ListState, queued_since: Instant, read_at: Instant) -> Instant {
+    for index in 0..BATCH {
+        state.note_keys_queued_since(queued_since);
+        assert_eq!(take_event(state, press_a(), after(read_at, index)), None);
+        assert_eq!(state.take_fired_answer(), None);
+    }
+    after(read_at, BATCH - 1)
 }
 
 #[test]
-fn should_answer_nothing_more_for_the_presses_of_a_held_key_that_queued_during_a_stall() {
-    let (mut state, pressed_at) = answered_first_prompt();
-    let read_at = pressed_at + STALL;
-    assert_eq!(answers_of_a_batch(&mut state, pressed_at, read_at), 0);
-    state.note_keys_queued_since(read_at + Duration::from_millis(BATCH));
-    let next = read_at + Duration::from_millis(BATCH + 30);
-    assert!(take_event(&mut state, press_a(), next).is_none());
+fn should_answer_a_held_key_0_7_seconds_after_the_last_press_that_queued_during_a_stall() {
+    let (mut state, pressed_at) = shown_state_with(vec![push(), second()]);
+    state.note_keys_queued_since(pressed_at);
+    assert_eq!(take_event(&mut state, press_a(), pressed_at), None);
+    let last = take_batch(&mut state, pressed_at, pressed_at + STALL);
+    let due = last + SAME_KEY_WINDOW;
+    assert_eq!(
+        state.due_answer(due.checked_sub(Duration::from_millis(1)).unwrap()),
+        None
+    );
+    assert_eq!(state.due_answer(due), Some(approved("1-1")));
+    state.refresh(vec![second()], due);
+    assert_eq!(state.due_answer(due + STALL), None);
+    assert_eq!(state.answer_of("1-2"), None);
 }
 
 #[test]
 fn should_answer_once_for_a_batch_of_presses_of_one_key_after_a_stall() {
     let (mut state, later) = shown_state_with(vec![push(), second()]);
-    assert_eq!(answers_of_a_batch(&mut state, later, later + STALL), 1);
+    let last = take_batch(&mut state, later, later + STALL);
+    assert_eq!(
+        state.due_answer(last + SAME_KEY_WINDOW),
+        Some(approved("1-1"))
+    );
+    state.refresh(vec![second()], last + SAME_KEY_WINDOW);
+    assert_eq!(state.due_answer(last + STALL), None);
 }
 
 #[test]
-fn should_answer_a_press_that_arrives_after_the_window_while_the_list_waits_for_keys() {
-    let (mut state, pressed_at) = answered_first_prompt();
+fn should_hold_a_press_that_arrives_after_the_window_while_the_list_waits_for_keys() {
+    let (mut state, pressed_at) = shown_state_with(vec![push(), second()]);
+    state.note_keys_queued_since(pressed_at);
+    take_event(&mut state, press_a(), pressed_at);
+    assert_eq!(
+        state.due_answer(pressed_at + SAME_KEY_WINDOW),
+        Some(approved("1-1"))
+    );
+    state.refresh(vec![second()], pressed_at + SAME_KEY_WINDOW);
     let arrived = pressed_at + STALL;
     state.note_keys_queued_since(arrived);
-    assert!(take_event(&mut state, press_a(), arrived).is_some());
+    assert_eq!(take_event(&mut state, press_a(), arrived), None);
+    assert_eq!(
+        state.due_answer(arrived + SAME_KEY_WINDOW),
+        Some(approved("1-2"))
+    );
 }

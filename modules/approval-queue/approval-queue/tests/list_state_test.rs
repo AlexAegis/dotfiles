@@ -1,8 +1,10 @@
+mod key_taps;
 mod list_state_setup;
 
 use std::time::Instant;
 
-use approval_queue::{action::Action, answer::Answer, key::Key};
+use approval_queue::{action::Action, answer::Answer, key::Key, list_state::SAME_KEY_WINDOW};
+use key_taps::answer_without_release;
 use list_state_setup::{assert_answers, entries, milliseconds, selected_id, state_with, typed};
 
 #[test]
@@ -41,12 +43,12 @@ fn should_keep_the_selection_while_other_entries_come_and_go() {
 }
 
 #[test]
-fn should_answer_the_selected_entry_at_once() {
+fn should_answer_the_selected_entry() {
     let start = Instant::now();
     for (key, given) in [('a', Answer::ALLOW), ('d', Answer::Deny { message: None })] {
         let mut state = state_with(&["1-1", "2-1"], start);
         assert_answers(
-            state.press(Key::Character(key), start),
+            answer_without_release(&mut state, Key::Character(key), start),
             "1-1",
             given.clone(),
         );
@@ -80,10 +82,9 @@ fn should_start_the_quiet_time_of_q_again_at_each_refused_q() {
 fn should_take_no_answer_for_the_next_entry_from_the_same_key_within_0_7_seconds() {
     let start = Instant::now();
     let mut state = state_with(&["1-1", "2-1"], start);
-    assert_answers(
+    assert_eq!(
         state.press(Key::Character('a'), start + milliseconds(2000)),
-        "1-1",
-        Answer::ALLOW,
+        None
     );
     state.refresh(entries(&["2-1"]), start + milliseconds(2100));
     assert_eq!(selected_id(&state), Some("2-1"));
@@ -91,13 +92,12 @@ fn should_take_no_answer_for_the_next_entry_from_the_same_key_within_0_7_seconds
         state.press(Key::Character('a'), start + milliseconds(2699)),
         None
     );
-    assert_eq!(
-        state.notice(),
-        Some("No answer: the same key came again within 0.7 seconds")
-    );
+    assert_eq!(state.due_answer(start + milliseconds(3398)), None);
+    assert_eq!(state.due_answer(start + milliseconds(3399)), None);
+    assert_eq!(state.notice(), Some("No answer: the prompt left the queue"));
     assert_eq!(state.answer_of("2-1"), None);
     assert_answers(
-        state.press(Key::Character('a'), start + milliseconds(3399)),
+        answer_without_release(&mut state, Key::Character('a'), start + milliseconds(4100)),
         "2-1",
         Answer::ALLOW,
     );
@@ -137,7 +137,7 @@ fn should_start_the_quiet_time_of_q_s_and_u_at_each_key_outside_a_message() {
         let mut state = state_with(&["1-1", "2-1"], start);
         state.press(key, later);
         assert_answers(
-            state.press(Key::Character('a'), later),
+            answer_without_release(&mut state, Key::Character('a'), later),
             selected,
             Answer::ALLOW,
         );
@@ -149,14 +149,11 @@ fn should_answer_another_entry_with_another_key_right_after_an_answer() {
     let start = Instant::now();
     let later = start + milliseconds(5000);
     let mut state = state_with(&["1-1", "2-1"], start);
+    assert_eq!(state.press(Key::Character('a'), later), None);
+    assert_eq!(state.press(Key::Down, later), None);
+    assert_answers(state.take_fired_answer(), "1-1", Answer::ALLOW);
     assert_answers(
-        state.press(Key::Character('a'), later),
-        "1-1",
-        Answer::ALLOW,
-    );
-    state.press(Key::Down, later);
-    assert_answers(
-        state.press(Key::Character('d'), later + milliseconds(1)),
+        answer_without_release(&mut state, Key::Character('d'), later + milliseconds(1)),
         "2-1",
         Answer::Deny { message: None },
     );
@@ -168,12 +165,14 @@ fn should_answer_an_entry_one_time() {
     let later = start + milliseconds(5000);
     let mut state = state_with(&["1-1"], start);
     assert_answers(
-        state.press(Key::Character('a'), later),
+        answer_without_release(&mut state, Key::Character('a'), later),
         "1-1",
         Answer::ALLOW,
     );
     for key in ['a', 'd', 'm'] {
-        assert_eq!(state.press(Key::Character(key), later), None);
+        let again = later + SAME_KEY_WINDOW;
+        assert_eq!(state.press(Key::Character(key), again), None);
+        assert_eq!(state.due_answer(again + SAME_KEY_WINDOW), None);
         assert_eq!(state.notice(), Some("The prompt has its answer"));
     }
     assert_eq!(state.message(), None);
@@ -185,12 +184,12 @@ fn should_take_a_new_answer_after_the_queue_refused_one() {
     let start = Instant::now();
     let later = start + milliseconds(5000);
     let mut state = state_with(&["1-1"], start);
-    state.press(Key::Character('a'), later);
+    assert!(answer_without_release(&mut state, Key::Character('a'), later).is_some());
     state.report_refused_answer("1-1", "Answer not stored");
     assert_eq!(state.answer_of("1-1"), None);
     assert_eq!(state.notice(), Some("Answer not stored"));
     assert_answers(
-        state.press(Key::Character('d'), later + milliseconds(1000)),
+        answer_without_release(&mut state, Key::Character('d'), later + milliseconds(1000)),
         "1-1",
         Answer::Deny { message: None },
     );
@@ -200,8 +199,11 @@ fn should_take_a_new_answer_after_the_queue_refused_one() {
 fn should_forget_the_answer_of_an_entry_that_left() {
     let start = Instant::now();
     let mut state = state_with(&["1-1", "2-1"], start);
-    state.press(Key::Character('a'), start + milliseconds(5000));
-    state.refresh(entries(&["2-1"]), start + milliseconds(5100));
+    let answered =
+        answer_without_release(&mut state, Key::Character('a'), start + milliseconds(5000));
+    assert!(answered.is_some());
+    assert_eq!(state.answer_of("1-1"), Some(&Answer::ALLOW));
+    state.refresh(entries(&["2-1"]), start + milliseconds(5800));
     assert_eq!(state.answer_of("1-1"), None);
 }
 
@@ -215,7 +217,7 @@ fn should_answer_with_the_message_right_after_it_closed() {
     typed(&mut state, "no, read ", later);
     assert_eq!(state.press(Key::Enter, closed), None);
     assert_answers(
-        state.press(Key::Character('a'), closed + milliseconds(1)),
+        answer_without_release(&mut state, Key::Character('a'), closed + milliseconds(1)),
         "1-1",
         Answer::Allow {
             answers: None,
@@ -271,7 +273,7 @@ fn should_start_the_quiet_time_of_q_but_not_of_a_when_the_window_gets_the_focus(
         None
     );
     assert_answers(
-        state.press(Key::Character('a'), later + milliseconds(999)),
+        answer_without_release(&mut state, Key::Character('a'), later + milliseconds(999)),
         "1-1",
         Answer::ALLOW,
     );

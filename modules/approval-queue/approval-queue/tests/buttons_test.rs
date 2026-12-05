@@ -4,9 +4,9 @@ use std::time::{Duration, Instant, UNIX_EPOCH};
 
 use approval_queue::{
     button_effects::BUTTON_FLASH_MILLIS,
-    buttons::{AnswerButton, PRESSED_LOOK},
+    buttons::AnswerButton,
     key::Key,
-    list_state::ListState,
+    list_state::{ListState, SAME_KEY_WINDOW},
 };
 use list_screen::{
     assert_shows, buffer_of, colors_of, drawn_at_size, drawn_at_width, push, shown_state_with,
@@ -146,9 +146,9 @@ fn should_mark_the_focused_button_with_a_moving_border() {
 }
 
 #[test]
-fn should_sink_a_pressed_button_with_its_label_one_cell_right_until_the_pressed_look_ends() {
+fn should_sink_a_pressed_button_with_its_label_one_cell_right_until_its_answer_fires() {
     let (mut state, now) = with_focus_on_decline();
-    assert!(state.press(Key::Enter, now).is_some());
+    assert_eq!(state.press(Key::Enter, now), None);
     assert_eq!(
         bottom_of_the_pane(&state),
         [
@@ -176,11 +176,16 @@ fn should_sink_a_pressed_button_with_its_label_one_cell_right_until_the_pressed_
         colors_of(&state, "Decline"),
         [(Color::White, Color::LightRed)]
     );
-    state.update_pressed_look(now + PRESSED_LOOK.saturating_sub(Duration::from_millis(1)));
+    let due = now + SAME_KEY_WINDOW;
+    assert_eq!(
+        state.due_answer(due.checked_sub(Duration::from_millis(1)).unwrap()),
+        None
+    );
+    state.update_pressed_look(due);
     assert_eq!(state.pressed_button(), Some(AnswerButton::Decline));
-    state.update_pressed_look(now + PRESSED_LOOK);
+    assert!(state.due_answer(due).is_some());
     assert_eq!(state.pressed_button(), None);
-    state.update_pressed_look(now + PRESSED_LOOK + Duration::from_millis(BUTTON_FLASH_MILLIS));
+    state.update_pressed_look(due + Duration::from_millis(BUTTON_FLASH_MILLIS));
     let buffer = buffer_at_80_columns(&state);
     assert_eq!(
         label_of(&buffer, DECLINE_LEFT),
@@ -196,7 +201,7 @@ fn should_sink_a_pressed_button_with_its_label_one_cell_right_until_the_pressed_
 fn should_show_the_press_of_a_key_on_its_button_without_a_move_of_the_focus() {
     let (mut state, later) = shown_state_with(vec![push()]);
     state.press(Key::Right, later);
-    assert!(state.press(Key::Character('a'), later).is_some());
+    assert_eq!(state.press(Key::Character('a'), later), None);
     assert_eq!(
         bottom_of_the_pane(&state)[1],
         "│ m  Message                                            │  Approve│ ┃ Decline ││"
@@ -212,7 +217,8 @@ fn should_show_the_press_of_a_key_on_its_button_without_a_move_of_the_focus() {
 fn should_show_no_pressed_look_for_a_press_on_a_prompt_with_its_answer() {
     let (mut state, later) = shown_state_with(vec![push()]);
     state.press(Key::Tab, later);
-    assert!(state.press(Key::Character('a'), later).is_some());
+    state.press(Key::Character('a'), later);
+    assert!(state.due_answer(later + SAME_KEY_WINDOW).is_some());
     let again = later + Duration::from_secs(1);
     state.update_pressed_look(again);
     assert_eq!(state.press(Key::Character('a'), again), None);
