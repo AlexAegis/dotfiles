@@ -1,0 +1,10 @@
+[Unit]
+Description=Schedule held packages for the next reboot
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+TimeoutStartSec=3h
+ExecStartPre=/usr/local/bin/pacman-idle-wait
+ExecStart=/usr/local/bin/pacman-offline-schedule

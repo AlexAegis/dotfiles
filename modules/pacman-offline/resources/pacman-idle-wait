@@ -1,0 +1,11 @@
+#!/bin/sh
+
+idle_checks=0
+while [ "$idle_checks" -lt 3 ]; do
+	sleep 10
+	if [ -e /var/lib/pacman/db.lck ] || pgrep -x 'pacman|aura|makepkg|paku' >/dev/null; then
+		idle_checks=0
+	else
+		idle_checks=$((idle_checks + 1))
+	fi
+done

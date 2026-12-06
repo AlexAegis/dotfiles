@@ -1,0 +1,16 @@
+#!/bin/sh
+
+if [ "$(readlink /system-update)" = /var/cache/pacman/pkg ]; then
+	exit 0
+fi
+
+status=0
+bash /usr/bin/pacman-offline || status=$?
+
+if [ ! -e /system-update ] && [ ! -L /system-update ] &&
+	{ [ -e /run/systemd/system/systemd-reboot.service ] ||
+		[ -e /run/systemd/system/systemd-poweroff.service ]; }; then
+	bash /usr/bin/pacman-offline -a
+fi
+
+exit "$status"
