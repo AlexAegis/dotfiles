@@ -1,0 +1,24 @@
+#!/bin/sh
+
+if [ -e /system-update ] || [ -L /system-update ]; then
+	exit 0
+fi
+
+case $(systemctl show -p ActiveState --value pacman-offline.service 2>/dev/null || true) in
+	active | activating) exit 0 ;;
+esac
+
+status=0
+bash /usr/bin/pacman-offline || status=$?
+
+if [ ! -e /system-update ] && [ ! -L /system-update ] &&
+	{ [ -e /run/systemd/system/systemd-reboot.service ] ||
+		[ -L /run/systemd/system/systemd-reboot.service ] ||
+		[ -e /run/systemd/system/systemd-poweroff.service ] ||
+		[ -L /run/systemd/system/systemd-poweroff.service ]; }; then
+	abort_status=0
+	bash /usr/bin/pacman-offline -a || abort_status=$?
+	[ "$status" -ne 0 ] || status=$abort_status
+fi
+
+exit "$status"
