@@ -1,4 +1,6 @@
 # shellcheck shell=sh
+bin_dir="$XDG_DATA_HOME/github-runner/bin"
+
 needs_install() {
 	src="$1"
 	dst="$2"
@@ -7,7 +9,10 @@ needs_install() {
 		[ "$(stat -c '%U:%G %a' "$dst" 2>/dev/null)" != "root:root $mode" ]
 }
 
-needs_install ./resources/build-base-image.sh /usr/local/libexec/aegis-runner/build-base-image.sh 755 ||
+needs_install "$bin_dir/aegis-runner" /usr/local/libexec/aegis-runner/aegis-runner 755 ||
+	needs_install "$bin_dir/aegis-runner-vm-launch" /usr/local/libexec/aegis-runner/aegis-runner-vm-launch 755 ||
+	[ "$(readlink /usr/local/bin/aegis-runner 2>/dev/null)" != '/usr/local/libexec/aegis-runner/aegis-runner' ] ||
+	needs_install ./resources/build-base-image.sh /usr/local/libexec/aegis-runner/build-base-image.sh 755 ||
 	needs_install ./resources/provision-guest.sh /usr/local/libexec/aegis-runner/provision-guest.sh 755 ||
 	needs_install ./resources/aegis-runner-guest.sh /usr/local/libexec/aegis-runner/aegis-runner-guest.sh 755 ||
 	needs_install ./resources/check-firewall.sh /usr/local/libexec/aegis-runner/check-firewall.sh 755 ||
@@ -17,6 +22,8 @@ needs_install ./resources/build-base-image.sh /usr/local/libexec/aegis-runner/bu
 	needs_install ./resources/sysusers.conf /etc/sysusers.d/aegis-runner.conf 644 ||
 	needs_install ./resources/tmpfiles.conf /etc/tmpfiles.d/aegis-runner.conf 644 ||
 	needs_install ./resources/50-aegis-runner.rules /etc/polkit-1/rules.d/50-aegis-runner.rules 644 ||
+	needs_install ./resources/aegis-runner.service /etc/systemd/system/aegis-runner.service 644 ||
+	needs_install ./resources/aegis-runner-vm@.service /etc/systemd/system/aegis-runner-vm@.service 644 ||
 	needs_install ./resources/aegis-runner-firewall.service /etc/systemd/system/aegis-runner-firewall.service 644 ||
 	needs_install ./resources/aegis-runner-vm.slice /etc/systemd/system/aegis-runner-vm.slice 644 ||
 	needs_install ./resources/aegis-runner-image-refresh.service /etc/systemd/system/aegis-runner-image-refresh.service 644 ||

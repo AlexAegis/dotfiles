@@ -1,0 +1,235 @@
+use std::{collections::BTreeSet, fmt, fs, path::Path};
+
+use anyhow::{Context, Result, bail};
+use serde::{Deserialize, Serialize};
+
+pub const STANDARD_RUNNER_LABELS: &[&str] = &[
+    "self-hosted",
+    "linux",
+    "x64",
+    "x86_64",
+    "arm64",
+    "arm",
+    "windows",
+    "macos",
+];
+
+const MIN_POLL_INTERVAL_SECS: u64 = 5;
+const MAX_POLL_INTERVAL_SECS: u64 = 3600;
+const MIN_QUEUED_FALLBACK_SECS: u64 = 15;
+const MAX_QUEUED_FALLBACK_SECS: u64 = 86_400;
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub struct RepoKey {
+    pub owner: String,
+    pub name: String,
+}
+
+impl fmt::Display for RepoKey {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}/{}", self.owner, self.name)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum AuthConfig {
+    GithubApp {
+        app_id: u64,
+        installation_id: u64,
+        credential_name: String,
+    },
+    Pat {
+        credential_name: String,
+    },
+}
+
+impl AuthConfig {
+    #[must_use]
+    pub fn credential_name(&self) -> &str {
+        match self {
+            Self::GithubApp {
+                credential_name, ..
+            }
+            | Self::Pat { credential_name } => credential_name,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Config {
+    pub hostname_tag: String,
+    #[serde(default = "default_max_concurrent_vms")]
+    pub max_concurrent_vms: usize,
+    #[serde(default = "default_poll_interval_secs")]
+    pub poll_interval_secs: u64,
+    #[serde(default = "default_queued_fallback_secs")]
+    pub queued_fallback_secs: u64,
+    #[serde(default = "default_host_reserve_mib")]
+    pub host_reserve_mib: u64,
+    #[serde(default = "default_min_free_disk_gib")]
+    pub min_free_disk_gib: u64,
+    #[serde(default = "default_runner_labels")]
+    pub runner_labels: Vec<String>,
+    pub auth: AuthConfig,
+    pub repos: Vec<RepoKey>,
+}
+
+fn default_max_concurrent_vms() -> usize {
+    2
+}
+
+fn default_poll_interval_secs() -> u64 {
+    15
+}
+
+fn default_queued_fallback_secs() -> u64 {
+    90
+}
+
+fn default_host_reserve_mib() -> u64 {
+    4096
+}
+
+fn default_min_free_disk_gib() -> u64 {
+    25
+}
+
+fn default_runner_labels() -> Vec<String> {
+    vec![
+        "self-hosted".to_owned(),
+        "linux".to_owned(),
+        "x64".to_owned(),
+        "aegis-vm".to_owned(),
+    ]
+}
+
+impl Config {
+    pub fn from_file(path: &Path) -> Result<Self> {
+        let raw = fs::read_to_string(path)
+            .with_context(|| format!("failed to read config {}", path.display()))?;
+        Self::from_toml(&raw)
+    }
+
+    pub fn from_toml(raw: &str) -> Result<Self> {
+        let config: Self = toml::from_str(raw).context("failed to parse config TOML")?;
+        config.validate()?;
+        Ok(config)
+    }
+
+    pub fn validate(&self) -> Result<()> {
+        if self.hostname_tag.is_empty()
+            || self.hostname_tag.len() > 32
+            || !self
+                .hostname_tag
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+        {
+            bail!("hostname_tag must be 1..=32 ASCII alphanumeric, '-' or '_' characters");
+        }
+        if self.max_concurrent_vms == 0 || self.max_concurrent_vms > 64 {
+            bail!("max_concurrent_vms must be between 1 and 64");
+        }
+        if !(MIN_POLL_INTERVAL_SECS..=MAX_POLL_INTERVAL_SECS).contains(&self.poll_interval_secs) {
+            bail!(
+                "poll_interval_secs must be between {MIN_POLL_INTERVAL_SECS} and {MAX_POLL_INTERVAL_SECS}"
+            );
+        }
+        if !(MIN_QUEUED_FALLBACK_SECS..=MAX_QUEUED_FALLBACK_SECS)
+            .contains(&self.queued_fallback_secs)
+        {
+            bail!(
+                "queued_fallback_secs must be between {MIN_QUEUED_FALLBACK_SECS} and {MAX_QUEUED_FALLBACK_SECS}"
+            );
+        }
+        validate_runner_labels(&self.runner_labels)?;
+        validate_auth(&self.auth)?;
+        validate_repos(&self.repos)?;
+        Ok(())
+    }
+}
+
+fn validate_runner_labels(labels: &[String]) -> Result<()> {
+    if labels.is_empty() {
+        bail!("runner_labels must not be empty");
+    }
+    let mut has_self_hosted = false;
+    let mut has_custom = false;
+    for label in labels {
+        if label.trim().is_empty() {
+            bail!("runner_labels must not contain blank labels");
+        }
+        if label.eq_ignore_ascii_case("self-hosted") {
+            has_self_hosted = true;
+        }
+        if !is_standard_label(label) {
+            has_custom = true;
+        }
+    }
+    if !has_self_hosted {
+        bail!("runner_labels must include 'self-hosted'");
+    }
+    if !has_custom {
+        bail!("runner_labels must include at least one custom label");
+    }
+    Ok(())
+}
+
+#[must_use]
+pub fn is_standard_label(label: &str) -> bool {
+    STANDARD_RUNNER_LABELS
+        .iter()
+        .any(|standard| label.eq_ignore_ascii_case(standard))
+}
+
+fn validate_auth(auth: &AuthConfig) -> Result<()> {
+    let name = auth.credential_name();
+    if name.is_empty() || name == "." || name == ".." || name.contains('/') || name.contains('\0') {
+        bail!("auth.credential_name must be a single safe filename");
+    }
+    if let AuthConfig::GithubApp {
+        app_id,
+        installation_id,
+        ..
+    } = auth
+    {
+        if *app_id == 0 {
+            bail!("auth.app_id must be greater than 0");
+        }
+        if *installation_id == 0 {
+            bail!("auth.installation_id must be greater than 0");
+        }
+    }
+    Ok(())
+}
+
+fn validate_repos(repos: &[RepoKey]) -> Result<()> {
+    if repos.is_empty() {
+        bail!("at least one [[repos]] entry is required");
+    }
+    let mut seen = BTreeSet::new();
+    for repo in repos {
+        if !is_valid_slug(&repo.owner) || !is_valid_slug(&repo.name) {
+            bail!("invalid repository slug '{repo}'");
+        }
+        let normalized = format!(
+            "{}/{}",
+            repo.owner.to_ascii_lowercase(),
+            repo.name.to_ascii_lowercase()
+        );
+        if !seen.insert(normalized) {
+            bail!("duplicate repository entry '{repo}'");
+        }
+    }
+    Ok(())
+}
+
+fn is_valid_slug(segment: &str) -> bool {
+    !segment.is_empty()
+        && segment != "."
+        && segment != ".."
+        && segment
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+}

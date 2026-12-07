@@ -1,0 +1,35 @@
+[package]
+name = "github-runner"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[[bin]]
+name = "aegis-runner"
+path = "src/bin/aegis-runner.rs"
+
+[[bin]]
+name = "aegis-runner-vm-launch"
+path = "src/bin/aegis-runner-vm-launch.rs"
+
+[dependencies]
+anyhow = "1.0.104"
+jsonwebtoken = { version = "=12.0.0", features = ["rust_crypto"] }
+rustix = { version = "1.1.6", features = ["event", "fs", "net", "process"] }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+signal-hook = "=0.4.6"
+toml = "1.2.0"
+ureq = "=3.5.2"
+zbus = { version = "5.19.0", default-features = false, features = ["async-io", "blocking-api"] }
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+# The library only serves the binaries of this package
+missing_errors_doc = "allow"
+
+[dev-dependencies]
+tempfile = "3.27.0"

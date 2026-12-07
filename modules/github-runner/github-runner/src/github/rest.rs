@@ -1,0 +1,341 @@
+use std::{collections::BTreeMap, sync::atomic::AtomicBool, time::Duration};
+
+use anyhow::{Context, Result, bail};
+
+use crate::{
+    clock::Clock,
+    config::RepoKey,
+    github::{
+        auth::GitHubAuth,
+        http::{GitHubHttp, HttpMethod, RateLimitedError, check_not_aborted},
+        model::{
+            GitHubRunner, JitConfigRequest, JitConfigResponse, JobsResponse, RunnersResponse,
+            WorkflowJob, WorkflowRun, WorkflowRunsResponse,
+        },
+    },
+};
+
+pub const DEFAULT_GITHUB_API_BASE: &str = "https://api.github.com";
+const MAX_CACHE_ENTRIES: usize = 512;
+const MAX_PAGES: usize = 50;
+const DEFAULT_RATE_LIMIT_RETRY_SECS: u64 = 60;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PollResult {
+    NotModified,
+    Runs(Vec<WorkflowRun>),
+    RateLimited { retry_after: Duration },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DeleteRunnerResult {
+    Deleted,
+    NotFound,
+    Busy422,
+    RateLimited { retry_after: Duration },
+}
+
+pub trait GitHubApi {
+    fn preflight(&mut self, repo: &RepoKey, abort: &AtomicBool) -> Result<()>;
+    fn poll_runs(
+        &mut self,
+        repo: &RepoKey,
+        status_filter: Option<&str>,
+        abort: &AtomicBool,
+    ) -> Result<PollResult>;
+    fn list_run_jobs(
+        &mut self,
+        repo: &RepoKey,
+        run_id: u64,
+        abort: &AtomicBool,
+    ) -> Result<Vec<WorkflowJob>>;
+    fn list_runners(&mut self, repo: &RepoKey, abort: &AtomicBool) -> Result<Vec<GitHubRunner>>;
+    fn generate_jitconfig(
+        &mut self,
+        repo: &RepoKey,
+        runner_name: &str,
+        labels: &[String],
+        abort: &AtomicBool,
+    ) -> Result<JitConfigResponse>;
+    fn delete_runner(
+        &mut self,
+        repo: &RepoKey,
+        runner_id: u64,
+        abort: &AtomicBool,
+    ) -> Result<DeleteRunnerResult>;
+}
+
+#[derive(Clone)]
+struct CachedJobPage {
+    etag: String,
+    next_url: Option<String>,
+    jobs: Vec<WorkflowJob>,
+}
+
+pub struct GitHubRestClient<'a> {
+    http: GitHubHttp<'a>,
+    run_etags: BTreeMap<String, String>,
+    job_pages: BTreeMap<String, CachedJobPage>,
+}
+
+impl<'a> GitHubRestClient<'a> {
+    #[must_use]
+    pub fn new(auth: GitHubAuth, clock: &'a dyn Clock, api_base: &str) -> Self {
+        Self {
+            http: GitHubHttp::new(auth, clock, api_base),
+            run_etags: BTreeMap::new(),
+            job_pages: BTreeMap::new(),
+        }
+    }
+}
+
+impl GitHubApi for GitHubRestClient<'_> {
+    fn preflight(&mut self, repo: &RepoKey, abort: &AtomicBool) -> Result<()> {
+        let base = self.http.api_base().to_owned();
+        let runs_url = format!("{base}/repos/{repo}/actions/runs?per_page=1");
+        let runs_res = self
+            .http
+            .request(HttpMethod::Get, &runs_url, None, None, abort)?;
+        if runs_res.status != 200 && runs_res.status != 304 {
+            bail!(
+                "preflight GET actions/runs for {repo} failed with HTTP {}",
+                runs_res.status
+            );
+        }
+        let runners_url = format!("{base}/repos/{repo}/actions/runners?per_page=1");
+        let runners_res = self
+            .http
+            .request(HttpMethod::Get, &runners_url, None, None, abort)?;
+        if runners_res.status != 200 && runners_res.status != 304 {
+            bail!(
+                "preflight GET actions/runners for {repo} failed with HTTP {}",
+                runners_res.status
+            );
+        }
+        Ok(())
+    }
+
+    fn poll_runs(
+        &mut self,
+        repo: &RepoKey,
+        status_filter: Option<&str>,
+        abort: &AtomicBool,
+    ) -> Result<PollResult> {
+        let base = self.http.api_base().to_owned();
+        let (url, use_etag) = match status_filter {
+            Some(status) => (
+                format!("{base}/repos/{repo}/actions/runs?status={status}&per_page=30"),
+                false,
+            ),
+            None => (
+                format!("{base}/repos/{repo}/actions/runs?per_page=30"),
+                true,
+            ),
+        };
+        let cached_etag = if use_etag {
+            self.run_etags.get(&url).cloned()
+        } else {
+            None
+        };
+        let res = self
+            .http
+            .request(HttpMethod::Get, &url, cached_etag.as_deref(), None, abort)?;
+        if res.status == 304 {
+            return Ok(PollResult::NotModified);
+        }
+        if res.is_rate_limited() {
+            return Ok(PollResult::RateLimited {
+                retry_after: res
+                    .retry_after
+                    .unwrap_or(Duration::from_secs(DEFAULT_RATE_LIMIT_RETRY_SECS)),
+            });
+        }
+        if res.status != 200 {
+            bail!("poll_runs for {repo} returned HTTP {}", res.status);
+        }
+        let parsed: WorkflowRunsResponse = serde_json::from_str(&res.body)
+            .with_context(|| format!("failed to parse workflow runs for {repo}"))?;
+        if use_etag {
+            if let Some(tag) = res.etag {
+                if self.run_etags.len() >= MAX_CACHE_ENTRIES && !self.run_etags.contains_key(&url) {
+                    self.run_etags.clear();
+                }
+                self.run_etags.insert(url, tag);
+            } else {
+                self.run_etags.remove(&url);
+            }
+        }
+        Ok(PollResult::Runs(parsed.workflow_runs))
+    }
+
+    fn list_run_jobs(
+        &mut self,
+        repo: &RepoKey,
+        run_id: u64,
+        abort: &AtomicBool,
+    ) -> Result<Vec<WorkflowJob>> {
+        let mut next_url = Some(format!(
+            "{}/repos/{repo}/actions/runs/{run_id}/jobs?filter=latest&per_page=100",
+            self.http.api_base()
+        ));
+        let mut all_jobs = Vec::new();
+        let mut page = 0;
+        while let Some(url) = next_url.take() {
+            check_not_aborted(abort)?;
+            page += 1;
+            if page > MAX_PAGES {
+                bail!("exceeded pagination limit for {repo} run {run_id}");
+            }
+            let cached = self.job_pages.get(&url).cloned();
+            let res = self.http.request(
+                HttpMethod::Get,
+                &url,
+                cached.as_ref().map(|entry| entry.etag.as_str()),
+                None,
+                abort,
+            )?;
+            if res.status == 304
+                && let Some(entry) = cached
+            {
+                all_jobs.extend(entry.jobs);
+                next_url = entry.next_url;
+                continue;
+            }
+            if res.is_rate_limited() {
+                return Err(RateLimitedError {
+                    retry_after: res
+                        .retry_after
+                        .unwrap_or(Duration::from_secs(DEFAULT_RATE_LIMIT_RETRY_SECS)),
+                }
+                .into());
+            }
+            if res.status != 200 {
+                bail!(
+                    "list_run_jobs for {repo} run {run_id} returned HTTP {}",
+                    res.status
+                );
+            }
+            let parsed: JobsResponse = serde_json::from_str(&res.body)
+                .with_context(|| format!("failed to parse jobs for {repo} run {run_id}"))?;
+            let page_next = self.http.verified_next_link(res.link.as_deref())?;
+            if let Some(etag) = res.etag {
+                if self.job_pages.len() >= MAX_CACHE_ENTRIES && !self.job_pages.contains_key(&url) {
+                    self.job_pages.clear();
+                }
+                self.job_pages.insert(
+                    url,
+                    CachedJobPage {
+                        etag,
+                        next_url: page_next.clone(),
+                        jobs: parsed.jobs.clone(),
+                    },
+                );
+            } else {
+                self.job_pages.remove(&url);
+            }
+            all_jobs.extend(parsed.jobs);
+            next_url = page_next;
+        }
+        Ok(all_jobs)
+    }
+
+    fn list_runners(&mut self, repo: &RepoKey, abort: &AtomicBool) -> Result<Vec<GitHubRunner>> {
+        let mut next_url = Some(format!(
+            "{}/repos/{repo}/actions/runners?per_page=100",
+            self.http.api_base()
+        ));
+        let mut all_runners = Vec::new();
+        let mut page = 0;
+        while let Some(url) = next_url.take() {
+            check_not_aborted(abort)?;
+            page += 1;
+            if page > MAX_PAGES {
+                bail!("exceeded runner pagination limit for {repo}");
+            }
+            let res = self
+                .http
+                .request(HttpMethod::Get, &url, None, None, abort)?;
+            if res.is_rate_limited() {
+                return Err(RateLimitedError {
+                    retry_after: res
+                        .retry_after
+                        .unwrap_or(Duration::from_secs(DEFAULT_RATE_LIMIT_RETRY_SECS)),
+                }
+                .into());
+            }
+            if res.status != 200 {
+                bail!("list_runners for {repo} returned HTTP {}", res.status);
+            }
+            let parsed: RunnersResponse = serde_json::from_str(&res.body)
+                .with_context(|| format!("failed to parse runners for {repo}"))?;
+            all_runners.extend(parsed.runners);
+            next_url = self.http.verified_next_link(res.link.as_deref())?;
+        }
+        Ok(all_runners)
+    }
+
+    fn generate_jitconfig(
+        &mut self,
+        repo: &RepoKey,
+        runner_name: &str,
+        labels: &[String],
+        abort: &AtomicBool,
+    ) -> Result<JitConfigResponse> {
+        let url = format!(
+            "{}/repos/{repo}/actions/runners/generate-jitconfig",
+            self.http.api_base()
+        );
+        let payload = serde_json::to_string(&JitConfigRequest {
+            name: runner_name.to_owned(),
+            runner_group_id: 1,
+            labels: labels.to_vec(),
+            work_folder: "_work".to_owned(),
+        })?;
+        let res = self
+            .http
+            .request(HttpMethod::Post, &url, None, Some(&payload), abort)?;
+        if res.is_rate_limited() {
+            return Err(RateLimitedError {
+                retry_after: res
+                    .retry_after
+                    .unwrap_or(Duration::from_secs(DEFAULT_RATE_LIMIT_RETRY_SECS)),
+            }
+            .into());
+        }
+        if res.status != 201 && res.status != 200 {
+            bail!("generate_jitconfig for {repo} returned HTTP {}", res.status);
+        }
+        let parsed: JitConfigResponse = serde_json::from_str(&res.body)
+            .with_context(|| format!("failed to parse generate-jitconfig response for {repo}"))?;
+        if parsed.encoded_jit_config.is_empty() {
+            bail!("generate_jitconfig returned empty encoded_jit_config");
+        }
+        Ok(parsed)
+    }
+
+    fn delete_runner(
+        &mut self,
+        repo: &RepoKey,
+        runner_id: u64,
+        abort: &AtomicBool,
+    ) -> Result<DeleteRunnerResult> {
+        let url = format!(
+            "{}/repos/{repo}/actions/runners/{runner_id}",
+            self.http.api_base()
+        );
+        let res = self
+            .http
+            .request(HttpMethod::Delete, &url, None, None, abort)?;
+        match res.status {
+            204 | 200 => Ok(DeleteRunnerResult::Deleted),
+            404 => Ok(DeleteRunnerResult::NotFound),
+            422 => Ok(DeleteRunnerResult::Busy422),
+            _ if res.is_rate_limited() => Ok(DeleteRunnerResult::RateLimited {
+                retry_after: res
+                    .retry_after
+                    .unwrap_or(Duration::from_secs(DEFAULT_RATE_LIMIT_RETRY_SECS)),
+            }),
+            status => bail!("delete_runner {runner_id} for {repo} returned HTTP {status}"),
+        }
+    }
+}

@@ -1,0 +1,46 @@
+[Unit]
+Description=Aegis GitHub Actions ephemeral VM slot %i
+BindsTo=aegis-runner-firewall.service
+After=aegis-runner-firewall.service
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+Slice=aegis-runner-vm.slice
+User=aegis-runner-vm
+Group=aegis-runner-vm
+SupplementaryGroups=kvm
+EnvironmentFile=/etc/aegis-runner/vm.env
+ExecStartPre=+/usr/local/libexec/aegis-runner/check-firewall.sh
+ExecStart=/usr/local/libexec/aegis-runner/aegis-runner-vm-launch %i
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=disconnected
+TemporaryFileSystem=/run:ro
+TemporaryFileSystem=/dev/shm:ro
+TemporaryFileSystem=/var/lib/aegis-runner:ro
+BindReadOnlyPaths=/var/lib/aegis-runner/images/base.qcow2
+BindReadOnlyPaths=/run/aegis-runner/slots/%i/seed.iso
+BindPaths=/var/lib/aegis-runner/slots/%i/overlay.qcow2
+PrivatePIDs=yes
+PrivateIPC=yes
+ProtectProc=invisible
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+DevicePolicy=closed
+DeviceAllow=/dev/kvm rw
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+RestrictSUIDSGID=yes
+LockPersonality=yes
+KillMode=control-group
+TimeoutStopSec=15
+MemoryMax=11G
+MemorySwapMax=0
+CPUQuota=800%
+TasksMax=256
+RuntimeMaxSec=22200

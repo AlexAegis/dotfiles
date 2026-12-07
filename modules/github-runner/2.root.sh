@@ -1,6 +1,16 @@
 #!/bin/sh
 set -eu
 
+bin_dir="${XDG_DATA_HOME:?}/github-runner/bin"
+
+install -Dm 0755 "$bin_dir/aegis-runner" \
+	/usr/local/libexec/aegis-runner/aegis-runner
+install -Dm 0755 "$bin_dir/aegis-runner-vm-launch" \
+	/usr/local/libexec/aegis-runner/aegis-runner-vm-launch
+mkdir -p /usr/local/bin
+ln -sfn /usr/local/libexec/aegis-runner/aegis-runner \
+	/usr/local/bin/aegis-runner
+
 install -Dm 0755 ./resources/build-base-image.sh \
 	/usr/local/libexec/aegis-runner/build-base-image.sh
 install -Dm 0755 ./resources/provision-guest.sh \
@@ -27,6 +37,10 @@ install -Dm 0644 ./resources/tmpfiles.conf \
 install -Dm 0644 ./resources/50-aegis-runner.rules \
 	/etc/polkit-1/rules.d/50-aegis-runner.rules
 
+install -Dm 0644 ./resources/aegis-runner.service \
+	/etc/systemd/system/aegis-runner.service
+install -Dm 0644 ./resources/aegis-runner-vm@.service \
+	/etc/systemd/system/aegis-runner-vm@.service
 install -Dm 0644 ./resources/aegis-runner-firewall.service \
 	/etc/systemd/system/aegis-runner-firewall.service
 install -Dm 0644 ./resources/aegis-runner-vm.slice \

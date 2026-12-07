@@ -1,0 +1,38 @@
+[Unit]
+Description=Aegis GitHub Actions VM supervisor
+After=network-online.target aegis-runner-firewall.service
+Wants=network-online.target aegis-runner-firewall.service
+
+[Service]
+Type=simple
+User=aegis-runner-ctl
+Group=aegis-runner-ctl
+ExecStart=/usr/local/libexec/aegis-runner/aegis-runner run
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=45
+LoadCredentialEncrypted=github-auth:/etc/credstore.encrypted/aegis-runner-github
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectProc=invisible
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RestrictNamespaces=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+ReadWritePaths=/run/aegis-runner /var/lib/aegis-runner/slots
+MemoryMax=256M
+TasksMax=128
+
+[Install]
+WantedBy=multi-user.target

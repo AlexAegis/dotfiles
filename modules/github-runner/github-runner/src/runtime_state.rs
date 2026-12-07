@@ -1,0 +1,156 @@
+use std::{
+    fs::{self, File, OpenOptions},
+    io::{ErrorKind, Write},
+    os::unix::fs::{OpenOptionsExt, PermissionsExt},
+    path::Path,
+    process,
+};
+
+use anyhow::{Context, Result, bail};
+use rustix::fs::{FlockOperation, flock};
+use serde::{Deserialize, Serialize};
+
+use crate::slot::state::{SlotState, SupervisorMode};
+
+pub const STATUS_FORMAT_VERSION: u32 = 1;
+
+#[derive(Debug)]
+pub struct SupervisorLock {
+    _file: File,
+}
+
+impl SupervisorLock {
+    pub fn acquire(lock_path: &Path) -> Result<Self> {
+        let file = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .mode(0o600)
+            .open(lock_path)
+            .with_context(|| format!("failed to open lock file {}", lock_path.display()))?;
+        if let Err(err) = flock(&file, FlockOperation::NonBlockingLockExclusive) {
+            if err == rustix::io::Errno::WOULDBLOCK || err == rustix::io::Errno::AGAIN {
+                bail!("supervisor lock {} is already held", lock_path.display());
+            }
+            return Err(err).with_context(|| format!("flock failed on {}", lock_path.display()));
+        }
+        Ok(Self { _file: file })
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SlotStatusSummary {
+    pub slot: usize,
+    pub state: String,
+    pub repo: Option<String>,
+    pub runner_name: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StatusSnapshot {
+    pub format_version: u32,
+    pub pid: u32,
+    pub mode: String,
+    pub updated_unix_secs: u64,
+    pub base_image_age_warning: bool,
+    pub slots: Vec<SlotStatusSummary>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StatusFile {
+    Missing,
+    Valid(StatusSnapshot),
+    Corrupt(String),
+}
+
+impl StatusSnapshot {
+    #[must_use]
+    pub fn from_supervisor(
+        mode: SupervisorMode,
+        slots: &[SlotState],
+        updated_unix_secs: u64,
+        base_image_age_warning: bool,
+    ) -> Self {
+        let summaries = slots
+            .iter()
+            .enumerate()
+            .map(|(slot, state)| {
+                let runner = state.runner();
+                let repo = match state {
+                    SlotState::Starting { repo, .. } => Some(repo),
+                    _ => runner.map(|entry| &entry.repo),
+                };
+                SlotStatusSummary {
+                    slot,
+                    state: state.name().to_owned(),
+                    repo: repo.map(ToString::to_string),
+                    runner_name: runner.map(|entry| entry.runner_name.clone()),
+                }
+            })
+            .collect();
+        Self {
+            format_version: STATUS_FORMAT_VERSION,
+            pid: process::id(),
+            mode: mode.as_str().to_owned(),
+            updated_unix_secs,
+            base_image_age_warning,
+            slots: summaries,
+        }
+    }
+}
+
+pub fn write_status_atomic(path: &Path, snapshot: &StatusSnapshot) -> Result<()> {
+    let encoded = serde_json::to_vec_pretty(snapshot).context("failed to serialize status")?;
+    let file_name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("status.json");
+    let tmp_path = path.with_file_name(format!(".{file_name}.{}.tmp", process::id()));
+    let write_res = (|| -> Result<()> {
+        let mut file = OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .mode(0o644)
+            .open(&tmp_path)
+            .with_context(|| format!("failed to open temp status {}", tmp_path.display()))?;
+        file.write_all(&encoded)?;
+        file.sync_data()?;
+        fs::set_permissions(&tmp_path, fs::Permissions::from_mode(0o644))?;
+        fs::rename(&tmp_path, path)
+            .with_context(|| format!("failed to rename status file into {}", path.display()))?;
+        Ok(())
+    })();
+    if write_res.is_err() {
+        let _ = fs::remove_file(&tmp_path);
+    }
+    write_res
+}
+
+pub fn read_status(path: &Path) -> Result<StatusFile> {
+    let content = match fs::read_to_string(path) {
+        Ok(content) => content,
+        Err(err) if err.kind() == ErrorKind::NotFound => return Ok(StatusFile::Missing),
+        Err(err) => return Err(err).with_context(|| format!("failed to read {}", path.display())),
+    };
+    let parsed: StatusSnapshot = match serde_json::from_str(&content) {
+        Ok(parsed) => parsed,
+        Err(err) => return Ok(StatusFile::Corrupt(err.to_string())),
+    };
+    if parsed.format_version != STATUS_FORMAT_VERSION {
+        return Ok(StatusFile::Corrupt(format!(
+            "unsupported status format_version {} (expected {STATUS_FORMAT_VERSION})",
+            parsed.format_version
+        )));
+    }
+    Ok(StatusFile::Valid(parsed))
+}
+
+pub fn remove_status(path: &Path) {
+    match fs::remove_file(path) {
+        Ok(()) => {}
+        Err(err) if err.kind() == ErrorKind::NotFound => {}
+        Err(err) => eprintln!("aegis-runner: failed to remove {}: {err}", path.display()),
+    }
+}
