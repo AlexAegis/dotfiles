@@ -1,0 +1,10 @@
+[Trigger]
+Operation = Install
+Operation = Upgrade
+Type = Package
+Target = *
+
+[Action]
+Description = Scheduling held packages for the next reboot...
+When = PostTransaction
+Exec = /usr/bin/systemctl start --no-block pacman-offline-schedule.service
