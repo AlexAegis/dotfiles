@@ -5,6 +5,7 @@ jit_dev=${AEGIS_JIT_DEV:-/dev/disk/by-label/AEGISJIT}
 jit_mnt=${AEGIS_JIT_MNT:-/run/aegis-jit}
 runner_dir=${AEGIS_RUNNER_DIR:-/opt/actions-runner}
 runner_user=${AEGIS_RUNNER_USER:-runner}
+sys_block=${AEGIS_SYS_BLOCK:-/sys/class/block}
 mounted=0
 
 cleanup() {
@@ -17,10 +18,44 @@ cleanup() {
 trap cleanup EXIT
 trap 'trap "" HUP INT TERM; exit 1' HUP INT TERM
 
-root_dev=$(findmnt -no SOURCE /)
-root_pk=$(lsblk -no PKNAME "$root_dev")
-root_part=$(lsblk -no PARTN "$root_dev")
-[ -n "$root_dev" ] && [ -n "$root_pk" ] && [ -n "$root_part" ] || exit 1
+root_dev=$(findmnt -no SOURCE / | sed -n '$p' | tr -d '[:space:]')
+root_dev=${root_dev%%\[*}
+if [ -L "$root_dev" ]; then
+	root_dev=$(readlink -f "$root_dev" 2>/dev/null || true)
+fi
+case "$root_dev" in
+	'' | [!/]*)
+		printf 'aegis-runner-guest: failed to find root block device (dev=%s)\n' \
+			"$root_dev" >&2
+		exit 1
+		;;
+esac
+
+root_pk=$(lsblk -dnro PKNAME "$root_dev" | sed -n 1p | tr -d '[:space:]')
+root_part=$(lsblk -dnro PARTN "$root_dev" 2>/dev/null | sed -n 1p | tr -d '[:space:]')
+case "$root_part" in
+	'' | *[!0-9]* | 0*)
+		dev_name=${root_dev##*/}
+		if [ -n "$dev_name" ] && [ -r "$sys_block/$dev_name/partition" ]; then
+			root_part=$(tr -d '[:space:]' <"$sys_block/$dev_name/partition")
+		fi
+		;;
+esac
+
+case "$root_pk" in
+	'' | .* | */*)
+		printf 'aegis-runner-guest: invalid root parent device (dev=%s pk=%s part=%s)\n' \
+			"$root_dev" "$root_pk" "$root_part" >&2
+		exit 1
+		;;
+esac
+case "$root_part" in
+	'' | *[!0-9]* | 0*)
+		printf 'aegis-runner-guest: invalid root partition number (dev=%s pk=%s part=%s)\n' \
+			"$root_dev" "$root_pk" "$root_part" >&2
+		exit 1
+		;;
+esac
 
 gp_rc=0
 growpart "/dev/$root_pk" "$root_part" || gp_rc=$?
@@ -48,6 +83,7 @@ exec runuser -u "$runner_user" -- env -i \
 	USER="$runner_user" \
 	LOGNAME="$runner_user" \
 	LANG=C.UTF-8 \
+	DEBIAN_FRONTEND=noninteractive \
 	SHELL=/bin/bash \
 	PATH="/home/$runner_user/.cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" \
 	sh -c 'cd "$1" && exec ./run.sh --jitconfig "$2"' _ "$runner_dir" "$jit"

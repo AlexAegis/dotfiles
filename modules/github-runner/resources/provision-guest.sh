@@ -12,9 +12,30 @@ if ! id -u runner >/dev/null 2>&1; then
 	useradd -m -s /bin/bash runner
 fi
 
-printf 'runner ALL=(ALL) NOPASSWD:ALL\n' >/etc/sudoers.d/runner
+printf 'Defaults env_keep += "DEBIAN_FRONTEND"\nrunner ALL=(ALL) NOPASSWD:ALL\n' >/etc/sudoers.d/runner
 chmod 0440 /etc/sudoers.d/runner
 visudo -cf /etc/sudoers.d/runner
+
+env_tmp=$(mktemp /etc/environment.XXXXXX)
+if [ -f /etc/environment ]; then
+	awk '!/^DEBIAN_FRONTEND=/' /etc/environment >"$env_tmp"
+fi
+printf 'DEBIAN_FRONTEND=noninteractive\n' >>"$env_tmp"
+chmod 0644 "$env_tmp"
+mv -f "$env_tmp" /etc/environment
+
+mkdir -p /etc/dpkg/dpkg.cfg.d
+cat <<'EOF' >/etc/dpkg/dpkg.cfg.d/99-aegis-noninteractive
+force-confdef
+force-confold
+EOF
+
+mkdir -p /etc/needrestart/conf.d
+cat <<'EOF' >/etc/needrestart/conf.d/99-aegis-noninteractive.conf
+$nrconf{kernelhints} = 0;
+$nrconf{ucodehints} = 0;
+$nrconf{restart} = 'l';
+EOF
 
 mkdir -p /etc/apt/apt.conf.d
 printf 'DPkg::Lock::Timeout "120";\n' >/etc/apt/apt.conf.d/99aegis-dpkg-lock
