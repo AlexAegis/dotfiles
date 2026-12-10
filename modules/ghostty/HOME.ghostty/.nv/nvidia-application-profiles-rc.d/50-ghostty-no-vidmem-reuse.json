@@ -1,0 +1,8 @@
+{
+	"rules": [
+		{
+			"pattern": { "feature": "procname", "matches": "ghostty" },
+			"profile": ["GLVidHeapReuseRatio", 0]
+		}
+	]
+}
