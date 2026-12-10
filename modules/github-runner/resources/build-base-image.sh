@@ -35,12 +35,39 @@ is_sha256() {
 	[ "${#1}" -eq 64 ]
 }
 
+control_bytes='\000-\010\013-\037\177'
+
+log_stage() {
+	printf '[%s] build-base-image: %s\n' "$(date +%H:%M:%S)" "$*"
+}
+
 curl_meta() {
 	"$curl_bin" -fsSL --connect-timeout 30 --max-time 60 "$@"
 }
 
 curl_payload() {
-	"$curl_bin" -fsSL --connect-timeout 30 --speed-limit 10240 --speed-time 60 "$@"
+	if [ -t 2 ]; then
+		"$curl_bin" -fL --progress-bar --connect-timeout 30 --speed-limit 10240 --speed-time 60 "$@"
+	else
+		"$curl_bin" -fsSL --connect-timeout 30 --speed-limit 10240 --speed-time 60 "$@"
+	fi
+}
+
+flush_serial_stages() {
+	total_lines=$(wc -l <"$serial_log")
+	total_lines=$((total_lines + 0))
+	if [ "$total_lines" -gt "$last_line" ]; then
+		stages=$(sed -n "$((last_line + 1)),${total_lines}p" "$serial_log" | tr -d "$control_bytes" | grep -a '^AEGIS_STAGE:' || true)
+		last_line=$total_lines
+		if [ -n "$stages" ]; then
+			printf '%s\n' "$stages" | while IFS= read -r stage_line; do
+				stage_msg=${stage_line#AEGIS_STAGE:}
+				stage_msg=${stage_msg# }
+				log_stage "  guest: $stage_msg"
+			done
+			last_output=$(date +%s)
+		fi
+	fi
 }
 
 stop_pid() {
@@ -142,6 +169,8 @@ cleanup() {
 trap cleanup EXIT
 trap 'trap "" HUP INT TERM; exit 1' HUP INT TERM
 
+build_started=$(date +%s)
+log_stage '[1/7] fetching and verifying the Ubuntu 26.04 cloud image'
 ubuntu_base_url='https://cloud-images.ubuntu.com/releases/26.04/release'
 ubuntu_img='ubuntu-26.04-server-cloudimg-amd64.img'
 curl_meta "$ubuntu_base_url/SHA256SUMS" -o "$tmpdir/ubuntu.SHA256SUMS"
@@ -153,6 +182,7 @@ is_sha256 "$ubuntu_sha" || {
 curl_payload "$ubuntu_base_url/$ubuntu_img" -o "$tmpdir/$ubuntu_img"
 printf '%s  %s\n' "$ubuntu_sha" "$tmpdir/$ubuntu_img" | sha256sum -c -
 
+log_stage '[2/7] fetching and verifying the actions/runner release'
 runner_json="$tmpdir/runner-release.json"
 curl_meta -H 'Accept: application/vnd.github+json' \
 	'https://api.github.com/repos/actions/runner/releases/latest' -o "$runner_json"
@@ -181,6 +211,7 @@ fi
 curl_payload "$runner_url" -o "$tmpdir/actions-runner.tar.gz"
 printf '%s  %s\n' "$runner_sha" "$tmpdir/actions-runner.tar.gz" | sha256sum -c -
 
+log_stage '[3/7] fetching and verifying rustup-init'
 rustup_url='https://static.rust-lang.org/rustup/dist/x86_64-unknown-linux-gnu/rustup-init'
 curl_meta "$rustup_url.sha256" -o "$tmpdir/rustup-init.sha256"
 rustup_sha=$(awk '{ print $1; exit }' "$tmpdir/rustup-init.sha256")
@@ -191,6 +222,7 @@ is_sha256 "$rustup_sha" || {
 curl_payload "$rustup_url" -o "$tmpdir/rustup-init"
 printf '%s  %s\n' "$rustup_sha" "$tmpdir/rustup-init" | sha256sum -c -
 
+log_stage '[4/7] preparing the 40 GiB staging disk and the cidata ISO'
 cp -- "$tmpdir/$ubuntu_img" "$tmpdir/staging.qcow2"
 qemu-img resize "$tmpdir/staging.qcow2" 40G
 
@@ -252,8 +284,10 @@ while [ ! -S "$passt_sock" ]; do
 	sleep 0.1
 done
 
+log_stage '[5/7] provisioning the Ubuntu 26.04 guest VM'
 cp -- "$ovmf_vars" "$tmpdir/ovmf_vars.fd"
 serial_log="$tmpdir/serial.log"
+: >"$serial_log"
 timeout -k 15 1500 qemu-system-x86_64 \
 	-enable-kvm \
 	-cpu host \
@@ -275,9 +309,24 @@ timeout -k 15 1500 qemu-system-x86_64 \
 	>"$serial_log" 2>&1 9>&- &
 qemu_pid=$!
 
+last_line=0
+prov_started=$(date +%s)
+last_output=$prov_started
+while kill -0 "$qemu_pid" 2>/dev/null; do
+	flush_serial_stages
+	now=$(date +%s)
+	if [ $((now - last_output)) -ge 30 ]; then
+		elapsed=$((now - prov_started))
+		log_stage "  guest: still provisioning ($((elapsed / 60))m$((elapsed % 60))s elapsed)"
+		last_output=$now
+	fi
+	sleep 2
+done
+
 qemu_rc=0
 wait "$qemu_pid" || qemu_rc=$?
 qemu_pid=
+flush_serial_stages
 
 if [ "$qemu_rc" -eq 0 ]; then
 	passt_tries=0
@@ -292,13 +341,21 @@ fi
 stop_pid "$passt_pid"
 passt_pid=
 
-if [ "$qemu_rc" -ne 0 ] || ! tr -d '\r' <"$serial_log" | grep -qx AEGIS_PROVISION_OK; then
+if [ "$qemu_rc" -ne 0 ] || ! tr -d '\000\r' <"$serial_log" | grep -aqx AEGIS_PROVISION_OK; then
 	printf 'build-base-image: guest provisioning failed (qemu exit %s)\n' "$qemu_rc" >&2
-	tail -n 60 "$serial_log" >&2
+	tail -n 60 "$serial_log" | tr -d "$control_bytes" >&2
 	exit 1
 fi
 
+log_stage '[6/7] compacting the base image'
 mkdir -p "$base_dir"
-qemu-img convert -O qcow2 -c "$tmpdir/staging.qcow2" "$tmp_base"
+if [ -t 1 ]; then
+	qemu-img convert -p -O qcow2 -c "$tmpdir/staging.qcow2" "$tmp_base"
+else
+	qemu-img convert -O qcow2 -c "$tmpdir/staging.qcow2" "$tmp_base"
+fi
 chmod 0644 "$tmp_base"
 mv -f -- "$tmp_base" "$base_image"
+total_elapsed=$(($(date +%s) - build_started))
+img_size=$(du -h "$base_image" | awk '{print $1}')
+log_stage "[7/7] installed $base_image ($img_size) in $((total_elapsed / 60))m$((total_elapsed % 60))s"

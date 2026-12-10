@@ -8,6 +8,12 @@ cidata=${1:?cidata mount directory required}
 
 export DEBIAN_FRONTEND=noninteractive
 
+log_stage() {
+	printf '\nAEGIS_STAGE: %s\n' "$*" >/dev/ttyS0
+}
+
+log_stage 'configuring runner user and non-interactive apt'
+
 if ! id -u runner >/dev/null 2>&1; then
 	useradd -m -s /bin/bash runner
 fi
@@ -40,14 +46,18 @@ EOF
 mkdir -p /etc/apt/apt.conf.d
 printf 'DPkg::Lock::Timeout "120";\n' >/etc/apt/apt.conf.d/99aegis-dpkg-lock
 
+log_stage 'installing actions/runner'
 mkdir -p /opt/actions-runner
 tar -xzf "$cidata/actions-runner.tar.gz" -C /opt/actions-runner
 /opt/actions-runner/bin/installdependencies.sh
 chown -R runner:runner /opt/actions-runner
 
+log_stage 'adding git-core PPA and installing packages'
 apt-get update -qq
 apt-get install -y -qq --no-install-recommends \
 	ca-certificates curl gpg
+apt-get install -y -qq software-properties-common
+add-apt-repository -y -n ppa:git-core/ppa
 
 if ! apt-cache show gh >/dev/null 2>&1; then
 	install -d -m 0755 /etc/apt/keyrings
@@ -58,9 +68,9 @@ if ! apt-cache show gh >/dev/null 2>&1; then
 	arch=$(dpkg --print-architecture)
 	printf 'deb [arch=%s signed-by=/etc/apt/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main\n' "$arch" \
 		>/etc/apt/sources.list.d/github-cli.list
-	apt-get update -qq
 fi
 
+apt-get update -qq
 apt-get install -y -qq --no-install-recommends \
 	gh \
 	git \
@@ -80,11 +90,21 @@ apt-get install -y -qq --no-install-recommends \
 	libasound2-dev \
 	libudev-dev
 
+git_ver=$(/usr/bin/git --version | awk '{print $3}')
+if [ -z "$git_ver" ] || ! dpkg --compare-versions "$git_ver" ge 2.56; then
+	log_stage "failed: expected Git >= 2.56, got ${git_ver:-unknown}"
+	printf 'provision-guest: expected Git >= 2.56, got %s\n' "${git_ver:-unknown}" >&2
+	exit 1
+fi
+log_stage "verified Git $git_ver"
+
+log_stage 'installing rustup toolchain'
 install -m 0755 "$cidata/rustup-init" /tmp/rustup-init
 runuser -u runner -- env HOME=/home/runner USER=runner \
 	/tmp/rustup-init -y --default-toolchain stable --profile minimal
 rm -f /tmp/rustup-init
 
+log_stage 'configuring networkd, job unit and cleaning image'
 rm -f /etc/netplan/50-cloud-init.yaml
 mkdir -p /etc/systemd/network
 cat <<'EOF' >/etc/systemd/network/10-aegis-eth.network
