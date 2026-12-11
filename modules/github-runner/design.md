@@ -116,12 +116,7 @@ or flushing the table terminates active VMs and blocks new launches.
 ## Resource Caps
 
 - `aegis-runner-vm.slice`: aggregate caps across active CI VMs
-  (`MemoryMax=22G`, `MemorySwapMax=0`, `CPUQuota=1600%`, `IOWeight=50`). The
-  kernel compares a weight only with the siblings of its cgroup. The VM slice
-  has no sibling, so its `IOWeight=50` has no effect under any I/O scheduler.
-  An I/O priority against the desktop needs a weight on `aegis.slice` and the
-  `bfq` scheduler or iocost (`io.cost.qos`) on the device of the runner
-  storage.
+  (`MemoryMax=22G`, `MemorySwapMax=0`, `CPUQuota=1600%`).
 - `aegis.slice` drop-in `50-aegis-runner.conf`: `CPUWeight=idle`. `aegis.slice`
   is a sibling of `user.slice`, `system.slice` and `machine.slice`. It contains
   only `aegis-runner.slice`, which contains `aegis-runner-vm.slice`. The CI VMs
