@@ -1,3 +1,6 @@
+#[path = "common/executable_script.rs"]
+mod executable_script;
+
 use std::{
     env, fs,
     os::unix::fs::PermissionsExt,
@@ -10,7 +13,7 @@ use std::{
 
 use github_runner::{
     config::VmSizing,
-    vm_launch::{LaunchConfig, run_vm_launch, validate_slot_id},
+    vm_launch::{DEFAULT_PASST_EARLY_CHECK, LaunchConfig, run_vm_launch, validate_slot_id},
 };
 use rustix::process::{Pid, Signal, kill_process};
 use signal_hook::{
@@ -19,16 +22,23 @@ use signal_hook::{
 };
 use tempfile::tempdir;
 
+use crate::executable_script::write_executable_out_of_process;
+
 const PID1_HELPER_DIR_ENV: &str = "AEGIS_TEST_VM_LAUNCH_DIR";
 
 fn write_script(path: &Path, body: &str) {
-    fs::write(path, format!("#!/bin/sh\nset -eu\n{body}\n")).unwrap();
-    fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+    write_executable_out_of_process(path, &format!("#!/bin/sh\nset -eu\n{body}\n"));
 }
 
 fn write_py_script(path: &Path, body: &str) {
-    fs::write(path, format!("#!/usr/bin/env python3\n{body}\n")).unwrap();
-    fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+    write_executable_out_of_process(path, &format!("#!/usr/bin/env python3\n{body}\n"));
+}
+
+fn shell_wait_until_nonempty(path: &Path) -> String {
+    format!(
+        "i=0\nwhile [ ! -s '{}' ]; do i=$((i + 1)); [ \"$i\" -lt 500 ] || exit 3; sleep 0.02; done",
+        path.display()
+    )
 }
 
 fn base_launch_cfg(dir: &Path, passt: &Path, qemu: &Path) -> LaunchConfig {
@@ -52,6 +62,7 @@ fn base_launch_cfg(dir: &Path, passt: &Path, qemu: &Path) -> LaunchConfig {
         ovmf_vars_copy: ovmf_copy,
         overlay_path: overlay,
         seed_iso_path: seed,
+        passt_early_check: DEFAULT_PASST_EARLY_CHECK,
     }
 }
 
@@ -71,6 +82,12 @@ fn slot_validation_and_binary_cli_reject_invalid_args() {
     assert!(!extra_flag.status.success());
     let stderr = String::from_utf8_lossy(&extra_flag.stderr);
     assert!(stderr.contains("usage: aegis-runner-vm-launch <slot>"));
+}
+
+#[test]
+fn system_launch_config_waits_25_ms_for_an_early_passt_exit() {
+    let cfg = LaunchConfig::from_system_env("0").unwrap();
+    assert_eq!(cfg.passt_early_check, Duration::from_millis(25));
 }
 
 #[test]
@@ -136,9 +153,26 @@ fn passt_exiting_just_before_clean_qemu_shutdown_still_returns_zero() {
     let dir = tempdir().unwrap();
     let passt_bin = dir.path().join("short-passt.sh");
     let qemu_bin = dir.path().join("trailing-qemu.sh");
+    let passt_pid_file = dir.path().join("passt-pid");
+    let ready_file = dir.path().join("qemu-ready");
 
-    write_script(&passt_bin, "sleep 0.1; exit 0");
-    write_script(&qemu_bin, "sleep 0.35; exit 0");
+    write_script(
+        &passt_bin,
+        &format!(
+            "printf '%s' \"$$\" >'{}'\n{}\nexit 0",
+            passt_pid_file.display(),
+            shell_wait_until_nonempty(&ready_file)
+        ),
+    );
+    write_script(
+        &qemu_bin,
+        &format!(
+            "printf ready >'{}'\n{}\npasst_pid=$(cat '{}')\ni=0\nwhile kill -0 \"$passt_pid\" 2>/dev/null; do i=$((i + 1)); [ \"$i\" -lt 500 ] || exit 3; sleep 0.02; done\nexit 0",
+            ready_file.display(),
+            shell_wait_until_nonempty(&passt_pid_file),
+            passt_pid_file.display()
+        ),
+    );
 
     let cfg = base_launch_cfg(dir.path(), &passt_bin, &qemu_bin);
     let terminate = Arc::new(AtomicBool::new(false));
@@ -153,10 +187,11 @@ fn early_passt_exit_aborts_launch_before_spawning_qemu() {
     let qemu_bin = dir.path().join("marker-qemu.sh");
     let qemu_ran = dir.path().join("qemu-ran");
 
-    write_script(&passt_bin, "exit 7");
+    write_script(&passt_bin, "sleep 0.3; exit 7");
     write_script(&qemu_bin, &format!("touch '{}'", qemu_ran.display()));
 
-    let cfg = base_launch_cfg(dir.path(), &passt_bin, &qemu_bin);
+    let mut cfg = base_launch_cfg(dir.path(), &passt_bin, &qemu_bin);
+    cfg.passt_early_check = Duration::from_secs(10);
     let terminate = Arc::new(AtomicBool::new(false));
     let err = run_vm_launch(&cfg, &terminate).unwrap_err();
     assert!(err.to_string().contains("passt exited before QEMU launch"));
@@ -171,11 +206,14 @@ fn mid_run_passt_crash_terminates_qemu_and_returns_error() {
     let ready_file = dir.path().join("qemu-ready");
     let term_file = dir.path().join("qemu-termed");
 
-    write_script(&passt_bin, "sleep 0.1; exit 9");
+    write_script(
+        &passt_bin,
+        &format!("{}\nexit 9", shell_wait_until_nonempty(&ready_file)),
+    );
     write_script(
         &qemu_bin,
         &format!(
-            "trap 'printf termed > \"{}\"; exit 0' TERM\ntouch '{}'\nwhile :; do sleep 0.1; done",
+            "trap 'printf termed > \"{}\"; exit 0' TERM\nprintf ready >'{}'\ni=0\nwhile [ \"$i\" -lt 300 ]; do i=$((i + 1)); sleep 0.1; done\nexit 3",
             term_file.display(),
             ready_file.display()
         ),
@@ -209,6 +247,7 @@ fn pid1_launch_helper() {
         ovmf_vars_copy: dir.join("ovmf_vars_copy.fd"),
         overlay_path: dir.join("overlay.qcow2"),
         seed_iso_path: dir.join("seed.iso"),
+        passt_early_check: DEFAULT_PASST_EARLY_CHECK,
     };
     let terminate = Arc::new(AtomicBool::new(false));
     flag::register(SIGTERM, Arc::clone(&terminate)).unwrap();

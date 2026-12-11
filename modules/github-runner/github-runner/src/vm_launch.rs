@@ -25,7 +25,7 @@ use rustix::{
 use crate::config::VmSizing;
 
 const LAUNCH_POLL_INTERVAL: Duration = Duration::from_millis(25);
-const PASST_EARLY_CHECK_NS: i64 = 25_000_000;
+pub const DEFAULT_PASST_EARLY_CHECK: Duration = Duration::from_millis(25);
 const PASST_EARLY_WAIT_GRACE: Duration = Duration::from_secs(1);
 const STOP_GRACE: Duration = Duration::from_secs(10);
 const PASST_EXIT_GRACE: Duration = Duration::from_secs(3);
@@ -42,6 +42,7 @@ pub struct LaunchConfig {
     pub ovmf_vars_copy: PathBuf,
     pub overlay_path: PathBuf,
     pub seed_iso_path: PathBuf,
+    pub passt_early_check: Duration,
 }
 
 impl LaunchConfig {
@@ -60,6 +61,7 @@ impl LaunchConfig {
                 "/var/lib/aegis-runner/slots/{slot}/overlay.qcow2"
             )),
             seed_iso_path: PathBuf::from(format!("/run/aegis-runner/slots/{slot}/seed.iso")),
+            passt_early_check: DEFAULT_PASST_EARLY_CHECK,
         })
     }
 }
@@ -107,7 +109,7 @@ pub fn run_vm_launch(cfg: &LaunchConfig, terminate: &Arc<AtomicBool>) -> Result<
     .context("socketpair(AF_UNIX, SOCK_STREAM) failed")?;
 
     let mut passt = spawn_passt(cfg, passt_fd)?;
-    if let Some(early_rc) = check_passt_early_exit(&mut passt, &qemu_fd)? {
+    if let Some(early_rc) = check_passt_early_exit(&mut passt, &qemu_fd, cfg.passt_early_check)? {
         bail!("passt exited before QEMU launch (exit {early_rc})");
     }
 
@@ -162,11 +164,15 @@ fn spawn_passt(cfg: &LaunchConfig, passt_fd: OwnedFd) -> Result<Child> {
     Ok(child)
 }
 
-fn check_passt_early_exit(passt: &mut Child, qemu_fd: &OwnedFd) -> Result<Option<i32>> {
+fn check_passt_early_exit(
+    passt: &mut Child,
+    qemu_fd: &OwnedFd,
+    window: Duration,
+) -> Result<Option<i32>> {
     let mut fds = [PollFd::new(qemu_fd, PollFlags::HUP | PollFlags::ERR)];
     let timeout = Timespec {
-        tv_sec: 0,
-        tv_nsec: PASST_EARLY_CHECK_NS,
+        tv_sec: i64::try_from(window.as_secs()).unwrap_or(i64::MAX),
+        tv_nsec: i64::from(window.subsec_nanos()),
     };
     let _ = poll(&mut fds, Some(&timeout));
     if let Some(status) = passt.try_wait().context("failed to poll passt exit")? {
@@ -264,13 +270,16 @@ fn monitor_children(
         }
         if let Some(status) = passt.try_wait().context("failed to poll passt")? {
             let grace_deadline = Instant::now() + QEMU_TRAILING_EXIT_GRACE;
-            while Instant::now() < grace_deadline {
+            loop {
                 if terminate.load(Ordering::Acquire) {
                     terminate_child(qemu, STOP_GRACE);
                     return Ok(0);
                 }
                 if let Some(qemu_status) = qemu.try_wait().context("failed to poll QEMU status")? {
                     return Ok(qemu_status.code().unwrap_or(1));
+                }
+                if Instant::now() >= grace_deadline {
+                    break;
                 }
                 thread::sleep(LAUNCH_POLL_INTERVAL);
             }

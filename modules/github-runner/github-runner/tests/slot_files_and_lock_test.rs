@@ -1,3 +1,6 @@
+#[path = "common/executable_script.rs"]
+mod executable_script;
+
 use std::{
     fs::{self, OpenOptions},
     os::unix::fs::{MetadataExt, PermissionsExt},
@@ -16,9 +19,10 @@ use github_runner::{
 };
 use tempfile::tempdir;
 
+use crate::executable_script::write_executable_out_of_process;
+
 fn write_stub_script(path: &Path, body: &str) {
-    fs::write(path, format!("#!/bin/sh\nset -eu\n{body}\n")).unwrap();
-    fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+    write_executable_out_of_process(path, &format!("#!/bin/sh\nset -eu\n{body}\n"));
 }
 
 #[test]
