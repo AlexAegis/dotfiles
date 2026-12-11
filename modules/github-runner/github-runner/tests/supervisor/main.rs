@@ -3,6 +3,8 @@ mod mock_supervisor;
 
 mod exit_refresh;
 mod idle_admission;
+mod job_status;
 mod lifecycle;
 mod public_repos;
 mod regressions;
+mod startup_status;

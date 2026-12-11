@@ -38,6 +38,7 @@ fn matching_job(id: u64, status: &str, runner_name: Option<&str>) -> WorkflowJob
         labels: vec!["self-hosted".to_owned(), "aegis-vm".to_owned()],
         runner_name: runner_name.map(str::to_owned),
         created_at: None,
+        ..Default::default()
     }
 }
 
@@ -79,10 +80,7 @@ fn fast_unobserved_job_exit_refreshes_immediately_and_avoids_phantom_vm() {
     sup.step(&sigterm, &sigusr1);
     assert!(matches!(
         sup.slots()[0],
-        SlotState::Running {
-            observed_in_jobs: false,
-            ..
-        }
+        SlotState::Running { job: None, .. }
     ));
 
     {
@@ -161,10 +159,7 @@ fn observed_job_exit_preserves_remaining_queued_demand_when_repoll_fails() {
     sup.step(&sigterm, &sigusr1);
     assert!(matches!(
         sup.slots()[0],
-        SlotState::Running {
-            observed_in_jobs: false,
-            ..
-        }
+        SlotState::Running { job: None, .. }
     ));
 
     api_state.lock().unwrap().jobs = vec![
@@ -175,10 +170,7 @@ fn observed_job_exit_preserves_remaining_queued_demand_when_repoll_fails() {
     sup.step(&sigterm, &sigusr1);
     assert!(matches!(
         sup.slots()[0],
-        SlotState::Running {
-            observed_in_jobs: true,
-            ..
-        }
+        SlotState::Running { job: Some(_), .. }
     ));
 
     api_state.lock().unwrap().poll_error = Some("HTTP 502".to_owned());
@@ -193,7 +185,7 @@ fn observed_job_exit_preserves_remaining_queued_demand_when_repoll_fails() {
 }
 
 #[test]
-fn partial_list_run_jobs_failure_keeps_observed_false_and_blocks_duplicate_vm() {
+fn partial_list_run_jobs_failure_keeps_the_job_unobserved_and_blocks_duplicate_vm() {
     let clock = FakeClock::with_wall(1_700_000_000);
     let sigterm = AtomicBool::new(false);
     let sigusr1 = AtomicBool::new(false);
@@ -237,10 +229,7 @@ fn partial_list_run_jobs_failure_keeps_observed_false_and_blocks_duplicate_vm() 
     sup.step(&sigterm, &sigusr1);
     assert!(matches!(
         sup.slots()[0],
-        SlotState::Running {
-            observed_in_jobs: false,
-            ..
-        }
+        SlotState::Running { job: None, .. }
     ));
 
     {
@@ -260,10 +249,7 @@ fn partial_list_run_jobs_failure_keeps_observed_false_and_blocks_duplicate_vm() 
 
     assert!(matches!(
         sup.slots()[0],
-        SlotState::Running {
-            observed_in_jobs: false,
-            ..
-        }
+        SlotState::Running { job: None, .. }
     ));
     assert_eq!(sup.slots()[1], SlotState::Idle);
     assert_eq!(api_state.lock().unwrap().jit_calls, 1);
@@ -277,10 +263,7 @@ fn partial_list_run_jobs_failure_keeps_observed_false_and_blocks_duplicate_vm() 
     sup.step(&sigterm, &sigusr1);
     assert!(matches!(
         sup.slots()[0],
-        SlotState::Running {
-            observed_in_jobs: true,
-            ..
-        }
+        SlotState::Running { job: Some(_), .. }
     ));
 }
 

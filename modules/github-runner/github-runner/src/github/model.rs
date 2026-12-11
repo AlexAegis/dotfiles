@@ -1,10 +1,15 @@
-use std::{collections::BTreeSet, fmt};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fmt,
+};
 
 use serde::{Deserialize, Serialize};
 
 use crate::{
     config::is_standard_label,
     github::queued_demand::{QueuedDemand, parse_created_at},
+    job_page::display_name,
+    slot::state::RunningJob,
 };
 
 pub const RUNNER_NAME_PREFIX: &str = "aegis-vm-";
@@ -41,7 +46,7 @@ pub struct JobsResponse {
     pub jobs: Vec<WorkflowJob>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 pub struct WorkflowJob {
     pub id: u64,
     pub status: String,
@@ -51,6 +56,10 @@ pub struct WorkflowJob {
     pub runner_name: Option<String>,
     #[serde(default)]
     pub created_at: Option<String>,
+    #[serde(default)]
+    pub run_id: Option<u64>,
+    #[serde(default)]
+    pub name: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -96,7 +105,7 @@ impl fmt::Debug for JitConfigResponse {
 pub struct RepoJobSnapshot {
     pub queued: QueuedDemand,
     pub jobs_without_created_at: BTreeSet<u64>,
-    pub non_queued_runner_names: BTreeSet<String>,
+    pub non_queued_jobs: BTreeMap<String, RunningJob>,
 }
 
 #[must_use]
@@ -140,10 +149,17 @@ pub fn aggregate_jobs(jobs: &[WorkflowJob], runner_labels: &[String]) -> RepoJob
                 }
                 queued_created_at.push(created);
             }
-        } else if let Some(name) = &job.runner_name
-            && !name.is_empty()
+        } else if let Some(runner_name) = &job.runner_name
+            && !runner_name.is_empty()
         {
-            snapshot.non_queued_runner_names.insert(name.clone());
+            snapshot.non_queued_jobs.insert(
+                runner_name.clone(),
+                RunningJob {
+                    job_id: job.id,
+                    run_id: job.run_id,
+                    name: display_name(job.name.as_deref().unwrap_or_default()),
+                },
+            );
         }
     }
     snapshot.queued = QueuedDemand::new(queued_created_at);

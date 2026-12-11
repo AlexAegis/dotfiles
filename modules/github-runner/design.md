@@ -168,7 +168,10 @@ checks of [Resource Caps](#resource-caps) apply to every start.
 - Status: `status.json` and `aegis-runner status` show the host state
   (`measuring`, `unreadable`, `busy`, `cpu_peak` or `idle`), the CPU use
   outside the VMs, the number of waiting jobs and the age of the oldest
-  waiting job.
+  waiting job. `status.json` also names the job of each running slot (job ID,
+  run ID and the name as ASCII text) after the poller sees it, and the failed
+  tries of the clean or the kill of each slot. `aegis-runner status` does not
+  print them.
 
 ## Supervisor And Launcher Crate
 
@@ -188,7 +191,10 @@ checks of [Resource Caps](#resource-caps) apply to every start.
     11-state `SlotState` machine (`slot/state.rs`, `slot/transition.rs`) with
     monotonic `Instant` deadlines, `ShutdownStuckUnit` terminal escape and
     local cleanup decoupled from background remote runner reaping (`reaper.rs`,
-    `supervisor/`).
+    `supervisor/`). `status.json` shows the mode `starting` while the startup
+    runs. The supervisor writes it at the start of the startup, after the
+    host reconcile and after the preflight. `starting` is a value of the
+    status file (`StatusMode`), not a mode of the supervisor.
   - Stable GitHub REST poller (`github/auth.rs`, `github/http.rs`,
     `github/rate_limit.rs`, `github/rest.rs`, `github/poller.rs`,
     `github/runner_lookup.rs`) with
@@ -243,7 +249,7 @@ derives the next step from these artifacts (`setup/state.rs`,
 | `/etc/credstore.encrypted/aegis-runner-github` | `0400 root:root` | decrypts with `systemd-creds` to an RSA key (App) or a token (PAT) |
 | `/var/lib/aegis-runner/setup-state.toml` | `0600 root:root` | `format_version = 1`, only `app_id` and `installation_id` |
 | `/var/lib/aegis-runner/images/base.qcow2` | `0644 root:root` | non-empty regular file |
-| `aegis-runner.service` | - | enabled, active, `status.json` from its `MainPID`, started after the last change of `config.toml` and the credential |
+| `aegis-runner.service` | - | enabled, active, `status.json` from its `MainPID` with a mode other than `starting`, started after the last change of `config.toml` and the credential |
 
 Rules:
 

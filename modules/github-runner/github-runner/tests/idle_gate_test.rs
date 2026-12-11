@@ -200,6 +200,7 @@ fn job(id: u64, status: &str, created_at: Option<&str>) -> WorkflowJob {
         labels: vec!["self-hosted".to_owned(), "aegis-vm".to_owned()],
         runner_name: None,
         created_at: created_at.map(str::to_owned),
+        ..Default::default()
     }
 }
 

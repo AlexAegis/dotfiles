@@ -12,8 +12,8 @@ use std::{
 
 use github_runner::{
     runtime_state::{
-        IdleStatus, StatusFile, StatusSnapshot, SupervisorLock, read_status, remove_status,
-        write_status_atomic,
+        IdleStatus, StatusFile, StatusSnapshot, SupervisorLock, Untrusted, read_status,
+        remove_status, trusted_snapshot, write_status_atomic,
     },
     slot::state::{SlotState, SupervisorMode},
     slot_files::{FsSlotStorage, SlotPaths, SlotStorage, ensure_slot_dir},
@@ -246,7 +246,7 @@ fn status_snapshot_validates_format_version_corrupt_json_and_missing_state() {
     assert_eq!(read_status(&status_path).unwrap(), StatusFile::Missing);
 
     let snap = StatusSnapshot::from_supervisor(
-        SupervisorMode::Active,
+        SupervisorMode::Active.into(),
         &[SlotState::Idle, SlotState::Idle],
         1_700_000_000,
         false,
@@ -274,4 +274,31 @@ fn status_snapshot_validates_format_version_corrupt_json_and_missing_state() {
 
     remove_status(&status_path);
     assert_eq!(read_status(&status_path).unwrap(), StatusFile::Missing);
+}
+
+#[test]
+fn should_trust_only_a_valid_status_file_of_the_main_process() {
+    let snap = StatusSnapshot::from_supervisor(
+        SupervisorMode::Active.into(),
+        &[SlotState::Idle],
+        1_700_000_000,
+        false,
+        IdleStatus::default(),
+    );
+    let main_pid = snap.pid;
+    let valid = StatusFile::Valid(snap.clone());
+    assert_eq!(trusted_snapshot(&valid, main_pid), Ok(&snap));
+    assert_eq!(trusted_snapshot(&valid, 0), Err(Untrusted::NoMainProcess));
+    assert_eq!(
+        trusted_snapshot(&StatusFile::Missing, main_pid),
+        Err(Untrusted::Missing)
+    );
+    assert_eq!(
+        trusted_snapshot(&valid, main_pid + 1),
+        Err(Untrusted::OtherPid(main_pid))
+    );
+    assert_eq!(
+        trusted_snapshot(&StatusFile::Corrupt("bad json".to_owned()), main_pid),
+        Err(Untrusted::Corrupt("bad json".to_owned()))
+    );
 }

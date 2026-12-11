@@ -44,6 +44,7 @@ fn queued_job(id: u64, age_hours: u64) -> WorkflowJob {
         labels: vec!["self-hosted".to_owned(), "aegis-vm".to_owned()],
         runner_name: None,
         created_at: Some(created.to_string()),
+        ..Default::default()
     }
 }
 
@@ -58,7 +59,7 @@ fn api_with_jobs(jobs: Vec<WorkflowJob>) -> MockApi {
     })
 }
 
-fn supervisor<'a>(
+pub fn supervisor<'a>(
     clock: &'a FakeClock,
     api: &'a mut MockApi,
     resources: &'a dyn HostResources,
@@ -85,7 +86,7 @@ fn supervisor<'a>(
     )
 }
 
-fn status(path: &Path) -> StatusSnapshot {
+pub fn status(path: &Path) -> StatusSnapshot {
     let StatusFile::Valid(status) = read_status(path).unwrap() else {
         panic!("no status snapshot");
     };

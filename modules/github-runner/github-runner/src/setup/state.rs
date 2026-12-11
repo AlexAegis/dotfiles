@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     config::{AuthConfig, Config},
-    runtime_state::StatusFile,
+    runtime_state::{StatusFile, StatusMode, trusted_snapshot},
     systemd_units::{ServiceStatus, UnitActiveState},
 };
 
@@ -110,9 +110,10 @@ pub fn classify_service(
     if !enabled || !running {
         return ServiceState::NeedsActivation { running };
     }
-    match status {
-        StatusFile::Valid(snap)
-            if snap.pid == unit.main_pid && unit.active_state == UnitActiveState::Active =>
+    match trusted_snapshot(status, unit.main_pid) {
+        Ok(snapshot)
+            if snapshot.mode != StatusMode::Starting
+                && unit.active_state == UnitActiveState::Active =>
         {
             ServiceState::Healthy
         }

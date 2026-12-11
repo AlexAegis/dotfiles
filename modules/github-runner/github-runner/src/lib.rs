@@ -4,6 +4,7 @@ pub mod config;
 pub mod github;
 pub mod host_resources;
 pub mod idle;
+pub mod job_page;
 pub mod reaper;
 pub mod reconcile;
 pub mod runtime_state;

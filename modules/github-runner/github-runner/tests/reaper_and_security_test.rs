@@ -300,6 +300,7 @@ fn poller_tracks_fallback_and_recent_runs_separately_and_backs_off_on_job_rate_l
         labels: vec!["self-hosted".to_owned(), "aegis-vm".to_owned()],
         runner_name: None,
         created_at: None,
+        ..Default::default()
     };
     let mut api = ScriptedApi {
         regular_reply: Some(PollResult::Runs(vec![WorkflowRun {

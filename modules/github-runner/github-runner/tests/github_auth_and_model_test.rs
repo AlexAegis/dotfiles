@@ -2,6 +2,7 @@
 mod mock_http;
 
 use std::{
+    collections::BTreeMap,
     process::Command,
     sync::{
         Arc,
@@ -19,6 +20,7 @@ use github_runner::{
         },
         rest::{GitHubApi, GitHubRestClient, PollResult},
     },
+    slot::state::RunningJob,
 };
 use mock_http::{FixedClock, LocalMockServer, MockReply, pat_auth, sample_repo};
 
@@ -204,6 +206,7 @@ fn models_rfc3339_runner_names_labels_and_secret_redaction() {
             labels: vec!["self-hosted".to_owned(), "aegis-vm".to_owned()],
             runner_name: None,
             created_at: None,
+            ..Default::default()
         },
         WorkflowJob {
             id: 1,
@@ -211,9 +214,52 @@ fn models_rfc3339_runner_names_labels_and_secret_redaction() {
             labels: vec!["self-hosted".to_owned(), "aegis-vm".to_owned()],
             runner_name: None,
             created_at: None,
+            ..Default::default()
         },
     ];
     assert_eq!(aggregate_jobs(&jobs, &runner_labels).queued.len(), 1);
+}
+
+#[test]
+fn should_keep_the_cleaned_name_and_the_run_of_each_job_that_names_a_runner() {
+    let job = |id: u64, status: &str, runner_name: &str| WorkflowJob {
+        id,
+        status: status.to_owned(),
+        runner_name: Some(runner_name.to_owned()),
+        ..Default::default()
+    };
+    let jobs = vec![
+        WorkflowJob {
+            run_id: Some(9),
+            name: Some("  build\u{202e}\u{1b}[2J  linux ".to_owned()),
+            ..job(1, "in_progress", "aegis-vm-box-s0-1-1")
+        },
+        job(2, "completed", "aegis-vm-box-s1-1-2"),
+        job(3, "queued", "aegis-vm-box-s2-1-3"),
+        job(4, "in_progress", ""),
+    ];
+    let snapshot = aggregate_jobs(&jobs, &["self-hosted".to_owned(), "aegis-vm".to_owned()]);
+    assert_eq!(
+        snapshot.non_queued_jobs,
+        BTreeMap::from([
+            (
+                "aegis-vm-box-s0-1-1".to_owned(),
+                RunningJob {
+                    job_id: 1,
+                    run_id: Some(9),
+                    name: "build?[2J linux".to_owned(),
+                },
+            ),
+            (
+                "aegis-vm-box-s1-1-2".to_owned(),
+                RunningJob {
+                    job_id: 2,
+                    run_id: None,
+                    name: String::new(),
+                },
+            ),
+        ])
+    );
 }
 
 #[test]

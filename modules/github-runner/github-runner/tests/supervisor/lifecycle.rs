@@ -39,6 +39,7 @@ pub fn queued_run_and_job() -> (Vec<WorkflowRun>, Vec<WorkflowJob>) {
             labels: vec!["self-hosted".to_owned(), "aegis-vm".to_owned()],
             runner_name: None,
             created_at: None,
+            ..Default::default()
         }],
     )
 }

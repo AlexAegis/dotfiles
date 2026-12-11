@@ -59,7 +59,7 @@ fn all_states(t0: Instant) -> Vec<SlotState> {
         SlotState::Running {
             runner: r.clone(),
             busy_since: t0,
-            observed_in_jobs: false,
+            job: None,
             deadline: t0 + Duration::from_mins(365),
         },
         SlotState::Stopping {

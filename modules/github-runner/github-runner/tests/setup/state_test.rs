@@ -1,6 +1,6 @@
 use github_runner::{
     config::Config,
-    runtime_state::{IdleStatus, StatusFile, StatusSnapshot},
+    runtime_state::{IdleStatus, StatusFile, StatusMode, StatusSnapshot},
     setup::{
         repo_selection::{parse_repo_selection, sanitize_hostname_tag},
         state::{
@@ -188,10 +188,14 @@ fn unit(active_state: UnitActiveState, main_pid: u32) -> ServiceStatus {
 }
 
 fn snapshot(pid: u32) -> StatusFile {
+    snapshot_in_mode(pid, StatusMode::Active)
+}
+
+fn snapshot_in_mode(pid: u32, mode: StatusMode) -> StatusFile {
     StatusFile::Valid(StatusSnapshot {
         format_version: 1,
         pid,
-        mode: "active".to_owned(),
+        mode,
         updated_unix_secs: 0,
         base_image_age_warning: false,
         idle: IdleStatus::default(),
@@ -208,6 +212,15 @@ fn should_classify_the_service_from_unit_state_and_status_file() {
     );
     assert_eq!(
         classify_service(true, &active(), &snapshot(41), false),
+        ServiceState::Starting
+    );
+    assert_eq!(
+        classify_service(
+            true,
+            &active(),
+            &snapshot_in_mode(42, StatusMode::Starting),
+            false
+        ),
         ServiceState::Starting
     );
     assert_eq!(

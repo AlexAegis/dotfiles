@@ -19,7 +19,7 @@ use crate::{
     },
     reaper::ReaperQueue,
     reconcile::{BaseImageAgeMonitor, StaleRunnerScanner, reconcile_host_only, run_preflight},
-    runtime_state::{IdleStatus, StatusSnapshot, remove_status, write_status_atomic},
+    runtime_state::{IdleStatus, StatusMode, StatusSnapshot, remove_status, write_status_atomic},
     scheduler::Scheduler,
     slot::{
         state::{SlotEvent, SlotState, SupervisorMode},
@@ -109,6 +109,7 @@ impl<'a> Supervisor<'a> {
     }
 
     pub fn startup(&mut self, abort: &AtomicBool) -> Result<()> {
+        self.write_status(StatusMode::Starting);
         let unit_mem = self.deps.units.memory_max_bytes(&vm_unit_name(0))?;
         let slice_mem = self.deps.units.memory_max_bytes(VM_SLICE_UNIT)?;
         validate_memory_limits(
@@ -120,23 +121,26 @@ impl<'a> Supervisor<'a> {
         self.base_image_monitor
             .check_initial(self.deps.storage, self.deps.clock);
         reconcile_host_only(self.deps.units, self.deps.storage, self.deps.clock, abort)?;
+        self.write_status(StatusMode::Starting);
         for repo in run_preflight(&self.config, self.deps.api, abort)? {
             self.stop_serving_public_repo(&repo);
         }
+        self.write_status(StatusMode::Starting);
         self.scan_stale_runners(abort);
-        self.write_status();
+        self.write_status(self.mode.into());
         Ok(())
     }
 
     pub fn run(&mut self, sigterm: &AtomicBool, sigusr1: &AtomicBool) -> Result<()> {
-        self.startup(sigterm)?;
+        if let Err(err) = self.startup(sigterm) {
+            self.remove_status();
+            return Err(err);
+        }
         while !self.step(sigterm, sigusr1) {
             self.deps.clock.sleep(self.settings.loop_tick);
         }
         self.deps.units.release_sleep_inhibit();
-        if let Some(path) = &self.settings.status_path {
-            remove_status(path);
-        }
+        self.remove_status();
         Ok(())
     }
 
@@ -163,7 +167,7 @@ impl<'a> Supervisor<'a> {
         }
         self.sync_sleep_inhibit();
         if self.is_exit_ready() {
-            self.write_status();
+            self.write_status(self.mode.into());
             return true;
         }
         if self.mode != SupervisorMode::ShuttingDown && !sigterm.load(Ordering::Acquire) {
@@ -199,7 +203,7 @@ impl<'a> Supervisor<'a> {
             self.process_signals(sigterm, sigusr1);
         }
         self.sync_sleep_inhibit();
-        self.write_status();
+        self.write_status(self.mode.into());
         self.is_exit_ready()
     }
 
@@ -253,9 +257,7 @@ impl<'a> Supervisor<'a> {
                             self.poller.request_refresh(&runner.repo, retry_at);
                         }
                         SlotState::Running {
-                            runner,
-                            observed_in_jobs: false,
-                            ..
+                            runner, job: None, ..
                         } => self.poller.note_unobserved_job_finished(&runner.repo, now),
                         SlotState::Stopping {
                             runner: Some(runner),
@@ -381,10 +383,16 @@ impl<'a> Supervisor<'a> {
             && self.slots.iter().all(|slot| slot.is_exit_ready(self.mode))
     }
 
-    fn write_status(&self) {
+    fn remove_status(&self) {
+        if let Some(path) = &self.settings.status_path {
+            remove_status(path);
+        }
+    }
+
+    fn write_status(&self, mode: StatusMode) {
         if let Some(path) = &self.settings.status_path {
             let snapshot = StatusSnapshot::from_supervisor(
-                self.mode,
+                mode,
                 &self.slots,
                 self.deps.clock.wall_unix_secs(),
                 self.base_image_monitor.warning(),

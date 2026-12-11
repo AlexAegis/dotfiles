@@ -78,6 +78,7 @@ fn queued_run_and_job() -> (Vec<WorkflowRun>, Vec<WorkflowJob>) {
             labels: vec!["self-hosted".to_owned(), "aegis-vm".to_owned()],
             runner_name: None,
             created_at: None,
+            ..Default::default()
         }],
     )
 }
@@ -376,6 +377,7 @@ fn sequential_supervisor_restarts_mint_distinct_runner_names_and_jit_rate_limit_
         labels: vec!["self-hosted".to_owned(), "aegis-vm".to_owned()],
         runner_name: None,
         created_at: None,
+        ..Default::default()
     });
     let mut api = MockApi::new(MockApiState {
         runs,

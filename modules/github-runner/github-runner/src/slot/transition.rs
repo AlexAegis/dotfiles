@@ -70,7 +70,7 @@ pub fn transition(
             SlotState::Running {
                 runner,
                 busy_since: now,
-                observed_in_jobs: false,
+                job: None,
                 deadline: now + deadlines.run,
             },
             Vec::new(),

@@ -309,9 +309,9 @@ fn refresh_job_demand(
     }
     if !saw_error {
         let snapshot = aggregate_jobs(&all_jobs, &config.runner_labels);
-        for name in &snapshot.non_queued_runner_names {
+        for (runner_name, job) in &snapshot.non_queued_jobs {
             for slot in ctx.slots.iter_mut() {
-                slot.mark_observed_in_jobs(name);
+                slot.observe_job(runner_name, job);
             }
         }
         if let Some(tracker) = trackers.get_mut(repo) {

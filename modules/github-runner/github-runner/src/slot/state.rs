@@ -1,5 +1,7 @@
 use std::time::{Duration, Instant};
 
+use serde::{Deserialize, Serialize};
+
 use crate::{backoff::exponential_backoff, config::RepoKey};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -33,6 +35,13 @@ pub struct RunnerRef {
     pub repo: RepoKey,
     pub runner_id: u64,
     pub runner_name: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RunningJob {
+    pub job_id: u64,
+    pub run_id: Option<u64>,
+    pub name: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -97,7 +106,7 @@ pub enum SlotState {
     Running {
         runner: RunnerRef,
         busy_since: Instant,
-        observed_in_jobs: bool,
+        job: Option<RunningJob>,
         deadline: Instant,
     },
     Stopping {
@@ -198,22 +207,36 @@ impl SlotState {
             Self::Running {
                 runner,
                 busy_since,
-                observed_in_jobs: false,
+                job: None,
                 ..
             } if now < *busy_since + lag_grace => Some(&runner.repo),
             _ => None,
         }
     }
 
-    pub fn mark_observed_in_jobs(&mut self, runner_name: &str) {
-        if let Self::Running {
-            runner,
-            observed_in_jobs,
-            ..
-        } = self
+    pub fn observe_job(&mut self, runner_name: &str, observed: &RunningJob) {
+        if let Self::Running { runner, job, .. } = self
             && runner.runner_name == runner_name
         {
-            *observed_in_jobs = true;
+            *job = Some(observed.clone());
+        }
+    }
+
+    /// The failed tries of the clean or the kill of the slot so far.
+    #[must_use]
+    pub const fn failures(&self) -> Option<u32> {
+        match self {
+            Self::Cleaning { attempts }
+            | Self::QuarantinedClean { attempts, .. }
+            | Self::QuarantinedUnit { attempts, .. } => Some(*attempts),
+            Self::ForceKilling { attempts, .. } => Some(attempts.saturating_sub(1)),
+            Self::Idle
+            | Self::Starting { .. }
+            | Self::WaitingForPickup { .. }
+            | Self::DeletingRunner { .. }
+            | Self::Running { .. }
+            | Self::Stopping { .. }
+            | Self::ShutdownStuckUnit { .. } => None,
         }
     }
 }

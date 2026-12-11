@@ -4,7 +4,7 @@ use github_runner::{
     config::RepoKey,
     slot::{
         state::{
-            DeleteOutcome, RunnerRef, SlotAction, SlotDeadlines, SlotEvent, SlotState,
+            DeleteOutcome, RunnerRef, RunningJob, SlotAction, SlotDeadlines, SlotEvent, SlotState,
             SupervisorMode,
         },
         transition::transition,
@@ -329,7 +329,11 @@ fn running_deadline_transitions_to_stopping_and_reaps_on_exit() {
     let running = SlotState::Running {
         runner: runner.clone(),
         busy_since: t0,
-        observed_in_jobs: true,
+        job: Some(RunningJob {
+            job_id: 100,
+            run_id: Some(1),
+            name: "build".to_owned(),
+        }),
         deadline: t0 + deadlines.run,
     };
     let (still_running, run_before_actions) = transition(

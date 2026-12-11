@@ -23,7 +23,7 @@ use github_runner::{
     idle::{cgroup_signal::CgroupIdleSignal, window::IdleThresholds},
     reaper::ReaperQueue,
     reconcile::{StaleRunnerScanner, reconcile_host_only},
-    runtime_state::{StatusFile, SupervisorLock, read_status},
+    runtime_state::{SupervisorLock, Untrusted, read_status, trusted_snapshot},
     slot_files::{FsSlotStorage, SlotPaths},
     supervisor::{Supervisor, SupervisorDeps, SupervisorSettings},
     systemd_units::{SUPERVISOR_SERVICE_UNIT, SystemdUnitControl, UnitActiveState, UnitControl},
@@ -208,16 +208,20 @@ fn run_reconcile(args: &CliArgs) -> Result<()> {
 fn run_status(args: &CliArgs) -> Result<ExitCode> {
     let units = SystemdUnitControl::connect_system()?;
     let service = units.unit_status(SUPERVISOR_SERVICE_UNIT)?;
-    let is_running = matches!(
+    let unit_running = matches!(
         service.active_state,
         UnitActiveState::Active | UnitActiveState::Activating
-    ) && service.main_pid != 0;
-    if !is_running {
+    );
+    let not_running = || {
         println!("not running (unit state: {:?})", service.active_state);
-        return Ok(ExitCode::from(3));
+        Ok(ExitCode::from(3))
+    };
+    if !unit_running {
+        return not_running();
     }
-    match read_status(&args.status_path)? {
-        StatusFile::Valid(snap) if snap.pid == service.main_pid => {
+    let file = read_status(&args.status_path)?;
+    match trusted_snapshot(&file, service.main_pid) {
+        Ok(snap) => {
             println!(
                 "running pid={} mode={} slots={} base_image_warning={}",
                 snap.pid,
@@ -247,21 +251,22 @@ fn run_status(args: &CliArgs) -> Result<ExitCode> {
             }
             Ok(ExitCode::SUCCESS)
         }
-        StatusFile::Valid(snap) => {
+        Err(Untrusted::NoMainProcess) => not_running(),
+        Err(Untrusted::OtherPid(pid)) => {
             println!(
-                "running pid={} (stale status snapshot pid={})",
-                service.main_pid, snap.pid
+                "running pid={} (stale status snapshot pid={pid})",
+                service.main_pid
             );
             Ok(ExitCode::SUCCESS)
         }
-        StatusFile::Corrupt(reason) => {
+        Err(Untrusted::Corrupt(reason)) => {
             println!(
                 "running pid={} (corrupt status snapshot: {reason})",
                 service.main_pid
             );
             Ok(ExitCode::SUCCESS)
         }
-        StatusFile::Missing => {
+        Err(Untrusted::Missing) => {
             println!("running pid={} (no status snapshot yet)", service.main_pid);
             Ok(ExitCode::SUCCESS)
         }

@@ -7,7 +7,7 @@ use github_runner::{
     config::RepoKey,
     host_resources::ResourceSnapshot,
     scheduler::{AdmissionDecision, AdmissionLimits, Scheduler, check_admission, net_demand},
-    slot::state::{RunnerRef, SlotState, SupervisorMode},
+    slot::state::{RunnerRef, RunningJob, SlotState, SupervisorMode},
 };
 
 fn repo(name: &str) -> RepoKey {
@@ -136,7 +136,7 @@ fn lag_grace_blocks_duplicate_vm_briefly_then_releases_unmatched_slot() {
             runner_name: "aegis-vm-box-s0-1".to_owned(),
         },
         busy_since: t0,
-        observed_in_jobs: false,
+        job: None,
         deadline: t0 + Duration::from_mins(365),
     };
 
@@ -158,7 +158,14 @@ fn lag_grace_blocks_duplicate_vm_briefly_then_releases_unmatched_slot() {
     );
     assert_eq!(after_grace.get(&repo("alpha")), Some(&1));
 
-    running_slot.mark_observed_in_jobs("aegis-vm-box-s0-1");
+    running_slot.observe_job(
+        "aegis-vm-box-s0-1",
+        &RunningJob {
+            job_id: 100,
+            run_id: Some(1),
+            name: "build".to_owned(),
+        },
+    );
     let after_observed = net_demand(
         &repos,
         &raw,
@@ -235,7 +242,11 @@ fn scheduler_deducts_uncommitted_ram_for_starting_and_waiting_slots() {
         SlotState::Running {
             runner,
             busy_since: now,
-            observed_in_jobs: true,
+            job: Some(RunningJob {
+                job_id: 100,
+                run_id: None,
+                name: String::new(),
+            }),
             deadline: now + Duration::from_mins(365),
         },
         SlotState::Idle,

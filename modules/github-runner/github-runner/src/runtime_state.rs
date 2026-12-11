@@ -1,4 +1,5 @@
 use std::{
+    fmt,
     fs::{self, File, OpenOptions},
     io::{ErrorKind, Write},
     os::unix::fs::{OpenOptionsExt, PermissionsExt},
@@ -12,7 +13,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     idle::{gate::QueueWait, signal::IdleReading},
-    slot::state::{SlotState, SupervisorMode},
+    slot::state::{RunningJob, SlotState, SupervisorMode},
 };
 
 pub const STATUS_FORMAT_VERSION: u32 = 1;
@@ -61,6 +62,49 @@ pub struct SlotStatusSummary {
     pub state: String,
     pub repo: Option<String>,
     pub runner_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub job: Option<RunningJob>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failures: Option<u32>,
+}
+
+/// The mode of the status file: the mode of the supervisor, or `Starting`
+/// until its startup ends.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StatusMode {
+    Starting,
+    Active,
+    Draining,
+    ShuttingDown,
+}
+
+impl StatusMode {
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Starting => "starting",
+            Self::Active => SupervisorMode::Active.as_str(),
+            Self::Draining => SupervisorMode::Draining.as_str(),
+            Self::ShuttingDown => SupervisorMode::ShuttingDown.as_str(),
+        }
+    }
+}
+
+impl From<SupervisorMode> for StatusMode {
+    fn from(mode: SupervisorMode) -> Self {
+        match mode {
+            SupervisorMode::Active => Self::Active,
+            SupervisorMode::Draining => Self::Draining,
+            SupervisorMode::ShuttingDown => Self::ShuttingDown,
+        }
+    }
+}
+
+impl fmt::Display for StatusMode {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -87,7 +131,7 @@ impl IdleStatus {
 pub struct StatusSnapshot {
     pub format_version: u32,
     pub pid: u32,
-    pub mode: String,
+    pub mode: StatusMode,
     pub updated_unix_secs: u64,
     pub base_image_age_warning: bool,
     #[serde(default)]
@@ -102,10 +146,31 @@ pub enum StatusFile {
     Corrupt(String),
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Untrusted {
+    NoMainProcess,
+    Missing,
+    OtherPid(u32),
+    Corrupt(String),
+}
+
+/// The snapshot of a status file that speaks for the main process `main_pid`.
+pub fn trusted_snapshot(file: &StatusFile, main_pid: u32) -> Result<&StatusSnapshot, Untrusted> {
+    if main_pid == 0 {
+        return Err(Untrusted::NoMainProcess);
+    }
+    match file {
+        StatusFile::Valid(snapshot) if snapshot.pid == main_pid => Ok(snapshot),
+        StatusFile::Valid(snapshot) => Err(Untrusted::OtherPid(snapshot.pid)),
+        StatusFile::Missing => Err(Untrusted::Missing),
+        StatusFile::Corrupt(reason) => Err(Untrusted::Corrupt(reason.clone())),
+    }
+}
+
 impl StatusSnapshot {
     #[must_use]
     pub fn from_supervisor(
-        mode: SupervisorMode,
+        mode: StatusMode,
         slots: &[SlotState],
         updated_unix_secs: u64,
         base_image_age_warning: bool,
@@ -125,13 +190,18 @@ impl StatusSnapshot {
                     state: state.name().to_owned(),
                     repo: repo.map(ToString::to_string),
                     runner_name: runner.map(|entry| entry.runner_name.clone()),
+                    job: match state {
+                        SlotState::Running { job, .. } => job.clone(),
+                        _ => None,
+                    },
+                    failures: state.failures(),
                 }
             })
             .collect();
         Self {
             format_version: STATUS_FORMAT_VERSION,
             pid: process::id(),
-            mode: mode.as_str().to_owned(),
+            mode,
             updated_unix_secs,
             base_image_age_warning,
             idle,

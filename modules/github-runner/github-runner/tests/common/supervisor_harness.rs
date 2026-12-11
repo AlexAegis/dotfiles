@@ -26,6 +26,7 @@ pub fn queued_run_and_jobs(job_count: usize) -> (Vec<WorkflowRun>, Vec<WorkflowJ
             labels: vec!["self-hosted".to_owned(), "aegis-vm".to_owned()],
             runner_name: None,
             created_at: None,
+            ..Default::default()
         })
         .collect();
     (

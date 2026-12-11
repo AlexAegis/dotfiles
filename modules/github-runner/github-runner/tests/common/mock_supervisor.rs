@@ -214,6 +214,7 @@ pub struct MockStorage {
     pub cleaned: Mutex<Vec<usize>>,
     pub swept: AtomicBool,
     pub fail_prepare: AtomicBool,
+    pub fail_clean: AtomicBool,
     pub base_image_age: Mutex<Result<Option<u64>, String>>,
 }
 
@@ -224,6 +225,7 @@ impl Default for MockStorage {
             cleaned: Mutex::new(Vec::new()),
             swept: AtomicBool::new(false),
             fail_prepare: AtomicBool::new(false),
+            fail_clean: AtomicBool::new(false),
             base_image_age: Mutex::new(Ok(Some(5))),
         }
     }
@@ -239,6 +241,9 @@ impl SlotStorage for MockStorage {
     }
 
     fn clean_slot(&self, slot: usize) -> Result<()> {
+        if self.fail_clean.load(Ordering::Acquire) {
+            bail!("injected clean failure");
+        }
         self.cleaned.lock().unwrap().push(slot);
         Ok(())
     }
