@@ -240,7 +240,7 @@ impl GitHubApi for FallbackInProgressRlApi {
 }
 
 #[test]
-fn fallback_poll_rate_limit_records_limit_clears_demand_and_defers_reaper() {
+fn fallback_poll_rate_limit_records_limit_hides_demand_and_defers_reaper() {
     let clock = FakeClock::with_wall(1_700_000_000);
     let sigterm = AtomicBool::new(false);
     let sigusr1 = AtomicBool::new(false);

@@ -1,6 +1,6 @@
 use github_runner::{
     config::Config,
-    runtime_state::{StatusFile, StatusSnapshot},
+    runtime_state::{IdleStatus, StatusFile, StatusSnapshot},
     setup::{
         repo_selection::{parse_repo_selection, sanitize_hostname_tag},
         state::{
@@ -194,6 +194,7 @@ fn snapshot(pid: u32) -> StatusFile {
         mode: "active".to_owned(),
         updated_unix_secs: 0,
         base_image_age_warning: false,
+        idle: IdleStatus::default(),
         slots: Vec::new(),
     })
 }

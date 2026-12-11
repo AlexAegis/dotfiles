@@ -203,18 +203,17 @@ fn models_rfc3339_runner_names_labels_and_secret_redaction() {
             status: "queued".to_owned(),
             labels: vec!["self-hosted".to_owned(), "aegis-vm".to_owned()],
             runner_name: None,
+            created_at: None,
         },
         WorkflowJob {
             id: 1,
             status: "queued".to_owned(),
             labels: vec!["self-hosted".to_owned(), "aegis-vm".to_owned()],
             runner_name: None,
+            created_at: None,
         },
     ];
-    assert_eq!(
-        aggregate_jobs(&jobs, &runner_labels).queued_matching_jobs,
-        1
-    );
+    assert_eq!(aggregate_jobs(&jobs, &runner_labels).queued.len(), 1);
 }
 
 #[test]

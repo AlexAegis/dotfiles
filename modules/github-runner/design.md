@@ -70,7 +70,7 @@ Polkit authorization (`resources/50-aegis-runner.rules`) allows
 `aegis-runner-ctl` only:
 
 - `org.freedesktop.login1.inhibit-block-sleep` for blocking idle suspend while
-  a slot is active.
+  a slot is active or a queued job waits for an idle host.
 - `org.freedesktop.systemd1.manage-units` for units matching
   `^aegis-runner-vm@[0-9]+\.service$` and verbs `start`, `stop`, `restart`,
   `kill` and `reset-failed`.
@@ -130,6 +130,40 @@ or flushing the table terminates active VMs and blocks new launches.
   `Nice=19`, `IOSchedulingClass=idle` and `RuntimeMaxSec=30min` so concurrent
   jobs never trigger slice OOM kills.
 
+## Idle Admission
+
+A queued job starts only when the host is idle. The RAM and disk admission
+checks of [Resource Caps](#resource-caps) apply to every start.
+
+- CPU use outside the VMs: the `usage_usec` delta of `/sys/fs/cgroup/cpu.stat`
+  minus the delta of the `aegis-runner-vm.slice` cgroup, divided by the elapsed
+  time and the online CPUs (`/sys/devices/system/cpu/online`). A missing VM
+  slice cgroup counts as `0`.
+- Window: one sample every 15 s of awake time (`CLOCK_MONOTONIC`), over
+  `idle_window_secs` (default `300`). The host is idle when the samples cover
+  the whole window, the average is below `idle_cpu_percent` (default `25`) and
+  no interval is above `idle_cpu_peak_percent` (default `50`). A failed read, a
+  counter that decreases, a gap of more than 30 s between samples or a suspend
+  of more than 1 s (`CLOCK_BOOTTIME` ahead of `CLOCK_MONOTONIC`) starts the
+  window again. The first observation after such a suspend samples at once.
+  After each start of the supervisor, the first job that is not overdue waits
+  at least one window.
+- Deadline: while the host is busy, a job whose `created_at` on GitHub is
+  `queue_deadline_secs` (default `72000`, 20 h) or more in the past starts
+  anyway, before GitHub cancels it after 24 h in the queue. A job without a
+  valid `created_at` waits for an idle host.
+- Waiting jobs: the queued jobs of a repository after its first `N` jobs,
+  oldest first. `N` is the larger of two counts: its overdue jobs and the slots
+  that the scheduler counts against its queue. A rate limit hides the queued
+  jobs of a repository from scheduling, but they still count as waiting until
+  the next refresh of the job list.
+- Sleep: the supervisor blocks idle suspend while a job waits for an idle host,
+  in `Active` mode only.
+- Status: `status.json` and `aegis-runner status` show the host state
+  (`measuring`, `unreadable`, `busy`, `cpu_peak` or `idle`), the CPU use
+  outside the VMs, the number of waiting jobs and the age of the oldest
+  waiting job.
+
 ## Supervisor And Launcher Crate
 
 `github-runner/` (Rust edition 2024, `unsafe_code = "forbid"`,
@@ -158,6 +192,8 @@ or flushing the table terminates active VMs and blocks new launches.
     checks and shared per-repo `Retry-After` backoff.
   - Round-robin scheduler (`scheduler.rs`) with bounded `lag_grace`
     anti-duplicate demand accounting and admission checks (`host_resources.rs`).
+  - Idle admission (`idle/`, `github/queued_demand.rs`), as
+    [Idle Admission](#idle-admission) describes.
   - Systemd unit and `login1` sleep-inhibition control (`systemd_units.rs`) and
     setgid-preserving slot storage (`slot_files.rs`).
   - Resumable host setup (`setup/`), as [Setup State](#setup-state) describes.

@@ -2,6 +2,7 @@ pub mod clock;
 pub mod config;
 pub mod github;
 pub mod host_resources;
+pub mod idle;
 pub mod reaper;
 pub mod reconcile;
 pub mod runtime_state;

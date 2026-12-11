@@ -253,6 +253,23 @@ deferred ticks retry on the next idle day well inside GitHub's 63-day runner
 version cutoff. The refresh service runs outside `aegis-runner-vm.slice` with
 its own `MemoryMax=4G`, `MemorySwapMax=0`, `CPUQuota=400%` and `Nice=19` caps.
 
+## Idle Admission
+
+The supervisor starts a queued job only when the CPU use outside the VMs stays
+low over a window, as [design.md](design.md#idle-admission) describes. A job
+that waited `queue_deadline_secs` starts anyway. Set the thresholds in
+`/etc/aegis-runner/config.toml`:
+
+- `idle_cpu_percent`: limit of the average, `1` to `100` (default `25`).
+- `idle_cpu_peak_percent`: limit of each 15 s interval, `idle_cpu_percent` to
+  `100` (default `50`).
+- `idle_window_secs`: `60` to `3600` (default `300`).
+- `queue_deadline_secs`: `3600` to `82800` (default `72000`).
+
+Each restart of `aegis-runner.service`, such as by `pont -fx github-runner`,
+starts the window again, so the next job that is not overdue waits at least one
+window.
+
 ## Sizing
 
 Edit `/etc/aegis-runner/vm.env` to adjust guest limits (defaults: `8` vCPUs,

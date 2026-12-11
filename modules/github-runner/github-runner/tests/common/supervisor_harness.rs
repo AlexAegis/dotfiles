@@ -8,7 +8,7 @@ use github_runner::{
 };
 
 use super::mock_supervisor::{
-    FakeClock, MockApi, MockResources, MockStorage, RecordingUnits, test_config,
+    FakeClock, MockApi, MockResources, MockStorage, RecordingUnits, SharedIdle, test_config,
 };
 
 pub fn default_resources() -> MockResources {
@@ -25,6 +25,7 @@ pub fn queued_run_and_jobs(job_count: usize) -> (Vec<WorkflowRun>, Vec<WorkflowJ
             status: "queued".to_owned(),
             labels: vec!["self-hosted".to_owned(), "aegis-vm".to_owned()],
             runner_name: None,
+            created_at: None,
         })
         .collect();
     (
@@ -70,6 +71,7 @@ pub fn make_sup<'a>(
             resources,
             units,
             storage,
+            idle: Box::new(SharedIdle::idle()),
         },
     )
 }

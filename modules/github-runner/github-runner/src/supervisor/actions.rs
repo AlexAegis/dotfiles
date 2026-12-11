@@ -16,6 +16,7 @@ use crate::{
         visibility::RepositoryNotPrivateError,
     },
     host_resources::HostResources,
+    idle::signal::IdleSignal,
     reaper::ReaperQueue,
     slot::state::{DeleteOutcome, RunnerRef, SlotAction, SlotDeadlines, SlotEvent},
     slot_files::SlotStorage,
@@ -52,6 +53,7 @@ pub struct SupervisorDeps<'a> {
     pub resources: &'a dyn HostResources,
     pub units: &'a mut dyn UnitControl,
     pub storage: &'a dyn SlotStorage,
+    pub idle: Box<dyn IdleSignal>,
 }
 
 pub(super) enum ProvisionOutcome {

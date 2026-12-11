@@ -20,6 +20,10 @@ const MIN_POLL_INTERVAL_SECS: u64 = 5;
 const MAX_POLL_INTERVAL_SECS: u64 = 3600;
 const MIN_QUEUED_FALLBACK_SECS: u64 = 15;
 const MAX_QUEUED_FALLBACK_SECS: u64 = 86_400;
+const MIN_IDLE_WINDOW_SECS: u64 = 60;
+const MAX_IDLE_WINDOW_SECS: u64 = 3600;
+const MIN_QUEUE_DEADLINE_SECS: u64 = 3600;
+const MAX_QUEUE_DEADLINE_SECS: u64 = 82_800;
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct RepoKey {
@@ -74,6 +78,14 @@ pub struct Config {
     pub min_free_disk_gib: u64,
     #[serde(default = "default_runner_labels")]
     pub runner_labels: Vec<String>,
+    #[serde(default = "default_idle_cpu_percent")]
+    pub idle_cpu_percent: u32,
+    #[serde(default = "default_idle_cpu_peak_percent")]
+    pub idle_cpu_peak_percent: u32,
+    #[serde(default = "default_idle_window_secs")]
+    pub idle_window_secs: u64,
+    #[serde(default = "default_queue_deadline_secs")]
+    pub queue_deadline_secs: u64,
     pub auth: AuthConfig,
     pub repos: Vec<RepoKey>,
 }
@@ -96,6 +108,22 @@ fn default_host_reserve_mib() -> u64 {
 
 fn default_min_free_disk_gib() -> u64 {
     25
+}
+
+fn default_idle_cpu_percent() -> u32 {
+    25
+}
+
+fn default_idle_cpu_peak_percent() -> u32 {
+    50
+}
+
+fn default_idle_window_secs() -> u64 {
+    300
+}
+
+fn default_queue_deadline_secs() -> u64 {
+    72_000
 }
 
 fn default_runner_labels() -> Vec<String> {
@@ -123,6 +151,10 @@ impl Config {
             host_reserve_mib: default_host_reserve_mib(),
             min_free_disk_gib: default_min_free_disk_gib(),
             runner_labels: runner_labels.unwrap_or_else(default_runner_labels),
+            idle_cpu_percent: default_idle_cpu_percent(),
+            idle_cpu_peak_percent: default_idle_cpu_peak_percent(),
+            idle_window_secs: default_idle_window_secs(),
+            queue_deadline_secs: default_queue_deadline_secs(),
             auth,
             repos,
         }
@@ -162,9 +194,31 @@ impl Config {
                 "queued_fallback_secs must be between {MIN_QUEUED_FALLBACK_SECS} and {MAX_QUEUED_FALLBACK_SECS}"
             );
         }
+        self.validate_idle()?;
         validate_runner_labels(&self.runner_labels)?;
         validate_auth(&self.auth)?;
         validate_repos(&self.repos)?;
+        Ok(())
+    }
+
+    fn validate_idle(&self) -> Result<()> {
+        if !(1..=100).contains(&self.idle_cpu_percent) {
+            bail!("idle_cpu_percent must be between 1 and 100");
+        }
+        if !(self.idle_cpu_percent..=100).contains(&self.idle_cpu_peak_percent) {
+            bail!("idle_cpu_peak_percent must be between idle_cpu_percent and 100");
+        }
+        if !(MIN_IDLE_WINDOW_SECS..=MAX_IDLE_WINDOW_SECS).contains(&self.idle_window_secs) {
+            bail!(
+                "idle_window_secs must be between {MIN_IDLE_WINDOW_SECS} and {MAX_IDLE_WINDOW_SECS}"
+            );
+        }
+        if !(MIN_QUEUE_DEADLINE_SECS..=MAX_QUEUE_DEADLINE_SECS).contains(&self.queue_deadline_secs)
+        {
+            bail!(
+                "queue_deadline_secs must be between {MIN_QUEUE_DEADLINE_SECS} and {MAX_QUEUE_DEADLINE_SECS}"
+            );
+        }
         Ok(())
     }
 }

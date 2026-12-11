@@ -17,7 +17,8 @@ use tempfile::tempdir;
 use crate::{
     lifecycle::{default_resources, make_sup, queued_run_and_job},
     mock_supervisor::{
-        FakeClock, MockApi, MockApiState, MockStorage, MockUnitsState, RecordingUnits, test_config,
+        FakeClock, MockApi, MockApiState, MockStorage, MockUnitsState, RecordingUnits, SharedIdle,
+        test_config,
     },
 };
 
@@ -36,6 +37,7 @@ fn matching_job(id: u64, status: &str, runner_name: Option<&str>) -> WorkflowJob
         status: status.to_owned(),
         labels: vec!["self-hosted".to_owned(), "aegis-vm".to_owned()],
         runner_name: runner_name.map(str::to_owned),
+        created_at: None,
     }
 }
 
@@ -375,6 +377,7 @@ fn base_image_age_warning_refreshes_periodically_in_status_snapshot() {
             resources: &resources,
             units: &mut units,
             storage: &storage,
+            idle: Box::new(SharedIdle::idle()),
         },
     );
 

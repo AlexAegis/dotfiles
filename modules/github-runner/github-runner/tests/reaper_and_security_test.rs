@@ -299,6 +299,7 @@ fn poller_tracks_fallback_and_recent_runs_separately_and_backs_off_on_job_rate_l
         status: "queued".to_owned(),
         labels: vec!["self-hosted".to_owned(), "aegis-vm".to_owned()],
         runner_name: None,
+        created_at: None,
     };
     let mut api = ScriptedApi {
         regular_reply: Some(PollResult::Runs(vec![WorkflowRun {

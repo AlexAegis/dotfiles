@@ -126,6 +126,40 @@ fn config_enforces_poll_and_fallback_interval_upper_bounds() {
 }
 
 #[test]
+fn config_defaults_and_bounds_the_idle_settings() {
+    let cfg = Config::from_toml(valid_config_toml()).unwrap();
+    assert_eq!(
+        (
+            cfg.idle_cpu_percent,
+            cfg.idle_cpu_peak_percent,
+            cfg.idle_window_secs,
+            cfg.queue_deadline_secs
+        ),
+        (25, 50, 300, 72_000)
+    );
+    let with = |lines: &str| valid_config_toml().replace("[auth]", &format!("{lines}\n[auth]"));
+    let bounds = "idle_cpu_percent = 1\nidle_cpu_peak_percent = 1\nidle_window_secs = 60\nqueue_deadline_secs = 3600";
+    assert!(Config::from_toml(&with(bounds)).is_ok());
+    let upper = "idle_cpu_percent = 100\nidle_cpu_peak_percent = 100\nidle_window_secs = 3600\nqueue_deadline_secs = 82800";
+    assert!(Config::from_toml(&with(upper)).is_ok());
+    for bad in [
+        "idle_cpu_percent = 0",
+        "idle_cpu_percent = 101",
+        "idle_cpu_peak_percent = 24",
+        "idle_cpu_peak_percent = 101",
+        "idle_window_secs = 59",
+        "idle_window_secs = 3601",
+        "queue_deadline_secs = 3599",
+        "queue_deadline_secs = 82801",
+    ] {
+        assert!(
+            Config::from_toml(&with(bad)).is_err(),
+            "{bad} must be rejected"
+        );
+    }
+}
+
+#[test]
 fn vm_sizing_parses_env_file_and_rejects_disk_below_40_gib() {
     let parsed = VmSizing::from_env_str(
         "# comment\nAEGIS_VM_VCPUS=8\nAEGIS_VM_RAM_MIB=\"10240\"\nAEGIS_VM_DISK_GIB='60'\n",

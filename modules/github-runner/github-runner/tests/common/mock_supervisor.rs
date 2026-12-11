@@ -5,7 +5,7 @@ use std::{
     collections::BTreeMap,
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
     },
     time::{Duration, Instant},
 };
@@ -15,6 +15,7 @@ use github_runner::{
     clock::Clock,
     config::{AuthConfig, Config, RepoKey},
     host_resources::{HostResources, ResourceSnapshot},
+    idle::signal::{HostState, IdleReading, IdleSignal},
     slot_files::SlotStorage,
     systemd_units::{ServiceStatus, UnitActiveState, UnitControl},
 };
@@ -50,6 +51,40 @@ impl Clock for FakeClock {
     }
     fn sleep(&self, duration: Duration) {
         self.advance(duration);
+    }
+}
+
+#[derive(Clone)]
+pub struct SharedIdle {
+    pub idle: Arc<AtomicBool>,
+    pub observed: Arc<AtomicUsize>,
+}
+
+impl SharedIdle {
+    pub fn new(idle: bool) -> Self {
+        Self {
+            idle: Arc::new(AtomicBool::new(idle)),
+            observed: Arc::new(AtomicUsize::new(0)),
+        }
+    }
+
+    pub fn idle() -> Self {
+        Self::new(true)
+    }
+}
+
+impl IdleSignal for SharedIdle {
+    fn observe(&mut self) -> IdleReading {
+        self.observed.fetch_add(1, Ordering::AcqRel);
+        let idle = self.idle.load(Ordering::Acquire);
+        IdleReading {
+            state: if idle {
+                HostState::Idle
+            } else {
+                HostState::Busy
+            },
+            busy_percent: Some(if idle { 0 } else { 100 }),
+        }
     }
 }
 
@@ -264,6 +299,10 @@ pub fn test_config(repo_names: &[&str]) -> Config {
             .into_iter()
             .map(str::to_owned)
             .collect(),
+        idle_cpu_percent: 25,
+        idle_cpu_peak_percent: 50,
+        idle_window_secs: 300,
+        queue_deadline_secs: 72_000,
         auth: AuthConfig::Pat {
             credential_name: "github-auth".to_owned(),
         },

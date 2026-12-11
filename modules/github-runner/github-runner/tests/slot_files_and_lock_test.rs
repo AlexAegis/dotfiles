@@ -12,7 +12,8 @@ use std::{
 
 use github_runner::{
     runtime_state::{
-        StatusFile, StatusSnapshot, SupervisorLock, read_status, remove_status, write_status_atomic,
+        IdleStatus, StatusFile, StatusSnapshot, SupervisorLock, read_status, remove_status,
+        write_status_atomic,
     },
     slot::state::{SlotState, SupervisorMode},
     slot_files::{FsSlotStorage, SlotPaths, SlotStorage, ensure_slot_dir},
@@ -249,6 +250,7 @@ fn status_snapshot_validates_format_version_corrupt_json_and_missing_state() {
         &[SlotState::Idle, SlotState::Idle],
         1_700_000_000,
         false,
+        IdleStatus::default(),
     );
     write_status_atomic(&status_path, &snap).unwrap();
     assert_eq!(

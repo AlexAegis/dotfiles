@@ -5,6 +5,10 @@ queued_fallback_secs = 90
 host_reserve_mib = 4096
 min_free_disk_gib = 25
 runner_labels = ["self-hosted", "linux", "x64", "aegis-vm"]
+idle_cpu_percent = 25
+idle_cpu_peak_percent = 50
+idle_window_secs = 300
+queue_deadline_secs = 72000
 
 [auth]
 kind = "github_app"

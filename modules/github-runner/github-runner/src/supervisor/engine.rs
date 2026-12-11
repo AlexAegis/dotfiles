@@ -13,9 +13,13 @@ use crate::{
     github::{
         poller::RepoPoller, rate_limit::RepoRateLimits, runner_lookup::find_busy_slot_indices,
     },
+    idle::{
+        gate::{IdleGate, QueueWait},
+        signal::IdleReading,
+    },
     reaper::ReaperQueue,
     reconcile::{BaseImageAgeMonitor, StaleRunnerScanner, reconcile_host_only, run_preflight},
-    runtime_state::{StatusSnapshot, remove_status, write_status_atomic},
+    runtime_state::{IdleStatus, StatusSnapshot, remove_status, write_status_atomic},
     scheduler::Scheduler,
     slot::{
         state::{SlotEvent, SlotState, SupervisorMode},
@@ -48,6 +52,9 @@ pub struct Supervisor<'a> {
     next_runner_seq: u64,
     next_runner_poll: Instant,
     base_image_monitor: BaseImageAgeMonitor,
+    idle_gate: IdleGate,
+    idle_reading: IdleReading,
+    queue_wait: Option<QueueWait>,
 }
 
 impl<'a> Supervisor<'a> {
@@ -78,6 +85,9 @@ impl<'a> Supervisor<'a> {
         );
         let base_image_monitor = BaseImageAgeMonitor::new(settings.stale_scan_interval, now);
         Self {
+            idle_gate: IdleGate::new(config.queue_deadline_secs),
+            idle_reading: IdleReading::default(),
+            queue_wait: None,
             scheduler: Scheduler::new(lag_grace),
             config,
             sizing,
@@ -142,6 +152,10 @@ impl<'a> Supervisor<'a> {
 
     pub fn step(&mut self, sigterm: &AtomicBool, sigusr1: &AtomicBool) -> bool {
         self.process_signals(sigterm, sigusr1);
+        self.idle_reading = self.deps.idle.observe();
+        if self.mode != SupervisorMode::Active {
+            self.queue_wait = None;
+        }
         self.rate_limits.prune(self.deps.clock.now());
         self.poll_vm_units(sigterm);
         for slot in 0..self.slots.len() {
@@ -351,15 +365,15 @@ impl<'a> Supervisor<'a> {
     }
 
     fn sync_sleep_inhibit(&mut self) {
-        if self.slots.iter().any(SlotState::requires_sleep_inhibit) {
-            let res = self
-                .deps
-                .units
-                .inhibit_sleep("GitHub Actions VM slot active");
-            log_err("inhibit_sleep", res);
+        let why = if self.slots.iter().any(SlotState::requires_sleep_inhibit) {
+            "GitHub Actions VM slot active"
+        } else if self.queue_wait.is_some() {
+            "GitHub Actions jobs wait for an idle host"
         } else {
             self.deps.units.release_sleep_inhibit();
-        }
+            return;
+        };
+        log_err("inhibit_sleep", self.deps.units.inhibit_sleep(why));
     }
 
     fn is_exit_ready(&self) -> bool {
@@ -374,6 +388,7 @@ impl<'a> Supervisor<'a> {
                 &self.slots,
                 self.deps.clock.wall_unix_secs(),
                 self.base_image_monitor.warning(),
+                IdleStatus::new(self.idle_reading, self.queue_wait),
             );
             log_err("write_status", write_status_atomic(path, &snapshot));
         }

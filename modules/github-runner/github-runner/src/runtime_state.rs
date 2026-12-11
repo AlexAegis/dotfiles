@@ -10,7 +10,10 @@ use anyhow::{Context, Result, bail};
 use rustix::fs::{FlockOperation, flock};
 use serde::{Deserialize, Serialize};
 
-use crate::slot::state::{SlotState, SupervisorMode};
+use crate::{
+    idle::{gate::QueueWait, signal::IdleReading},
+    slot::state::{SlotState, SupervisorMode},
+};
 
 pub const STATUS_FORMAT_VERSION: u32 = 1;
 
@@ -60,6 +63,26 @@ pub struct SlotStatusSummary {
     pub runner_name: Option<String>,
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct IdleStatus {
+    pub host_state: String,
+    pub host_busy_percent: Option<u32>,
+    pub waiting_jobs: usize,
+    pub oldest_waiting_job_age_secs: Option<u64>,
+}
+
+impl IdleStatus {
+    #[must_use]
+    pub fn new(reading: IdleReading, wait: Option<QueueWait>) -> Self {
+        Self {
+            host_state: reading.state.as_str().to_owned(),
+            host_busy_percent: reading.busy_percent,
+            waiting_jobs: wait.map_or(0, |wait| wait.waiting_jobs),
+            oldest_waiting_job_age_secs: wait.and_then(|wait| wait.oldest_age_secs),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StatusSnapshot {
     pub format_version: u32,
@@ -67,6 +90,8 @@ pub struct StatusSnapshot {
     pub mode: String,
     pub updated_unix_secs: u64,
     pub base_image_age_warning: bool,
+    #[serde(default)]
+    pub idle: IdleStatus,
     pub slots: Vec<SlotStatusSummary>,
 }
 
@@ -84,6 +109,7 @@ impl StatusSnapshot {
         slots: &[SlotState],
         updated_unix_secs: u64,
         base_image_age_warning: bool,
+        idle: IdleStatus,
     ) -> Self {
         let summaries = slots
             .iter()
@@ -108,6 +134,7 @@ impl StatusSnapshot {
             mode: mode.as_str().to_owned(),
             updated_unix_secs,
             base_image_age_warning,
+            idle,
             slots: summaries,
         }
     }

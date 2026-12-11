@@ -17,7 +17,7 @@ use github_runner::{
 
 use crate::mock_supervisor::{
     FakeClock, MockApi, MockApiState, MockResources, MockStorage, MockUnitsState, RecordingUnits,
-    test_config,
+    SharedIdle, test_config,
 };
 
 pub fn default_resources() -> MockResources {
@@ -38,6 +38,7 @@ pub fn queued_run_and_job() -> (Vec<WorkflowRun>, Vec<WorkflowJob>) {
             status: "queued".to_owned(),
             labels: vec!["self-hosted".to_owned(), "aegis-vm".to_owned()],
             runner_name: None,
+            created_at: None,
         }],
     )
 }
@@ -60,6 +61,7 @@ pub fn make_sup<'a>(
             resources,
             units,
             storage,
+            idle: Box::new(SharedIdle::idle()),
         },
     )
 }

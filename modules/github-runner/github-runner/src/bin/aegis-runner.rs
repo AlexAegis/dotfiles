@@ -1,7 +1,7 @@
 use std::{
     collections::BTreeSet,
     env,
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::ExitCode,
     sync::{
         Arc,
@@ -20,6 +20,7 @@ use github_runner::{
         rest::{DEFAULT_GITHUB_API_BASE, GitHubRestClient},
     },
     host_resources::{SystemHostResources, disk_probe_dir},
+    idle::{cgroup_signal::CgroupIdleSignal, window::IdleThresholds},
     reaper::ReaperQueue,
     reconcile::{StaleRunnerScanner, reconcile_host_only},
     runtime_state::{StatusFile, SupervisorLock, read_status},
@@ -125,6 +126,15 @@ fn run_supervisor(args: &CliArgs) -> Result<()> {
         status_path: Some(args.status_path.clone()),
         ..SupervisorSettings::default()
     };
+    let idle = CgroupIdleSignal::new(
+        Path::new("/sys/fs/cgroup"),
+        Path::new("/sys/devices/system/cpu/online"),
+        IdleThresholds {
+            cpu_percent: config.idle_cpu_percent,
+            peak_percent: config.idle_cpu_peak_percent,
+            window: Duration::from_secs(config.idle_window_secs),
+        },
+    )?;
 
     let mut supervisor = Supervisor::new(
         config,
@@ -136,6 +146,7 @@ fn run_supervisor(args: &CliArgs) -> Result<()> {
             resources: &resources,
             units: &mut units,
             storage: &storage,
+            idle: Box::new(idle),
         },
     );
     supervisor.run(&sigterm, &sigusr1)
@@ -213,6 +224,17 @@ fn run_status(args: &CliArgs) -> Result<ExitCode> {
                 snap.mode,
                 snap.slots.len(),
                 snap.base_image_age_warning
+            );
+            println!(
+                "  host state={} busy={} waiting_jobs={} oldest_wait={}",
+                snap.idle.host_state,
+                snap.idle
+                    .host_busy_percent
+                    .map_or_else(|| "-".to_owned(), |percent| format!("{percent}%")),
+                snap.idle.waiting_jobs,
+                snap.idle
+                    .oldest_waiting_job_age_secs
+                    .map_or_else(|| "-".to_owned(), |secs| format!("{secs}s")),
             );
             for slot in &snap.slots {
                 println!(

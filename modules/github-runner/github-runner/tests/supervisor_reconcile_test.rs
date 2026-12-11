@@ -22,7 +22,7 @@ use github_runner::{
 };
 use mock_supervisor::{
     FakeClock, MockApi, MockApiState, MockResources, MockStorage, MockUnitsState, RecordingUnits,
-    test_config,
+    SharedIdle, test_config,
 };
 use tempfile::tempdir;
 
@@ -45,6 +45,7 @@ fn build_supervisor<'a>(
             resources,
             units,
             storage,
+            idle: Box::new(SharedIdle::idle()),
         },
     )
 }
@@ -76,6 +77,7 @@ fn queued_run_and_job() -> (Vec<WorkflowRun>, Vec<WorkflowJob>) {
             status: "queued".to_owned(),
             labels: vec!["self-hosted".to_owned(), "aegis-vm".to_owned()],
             runner_name: None,
+            created_at: None,
         }],
     )
 }
@@ -373,6 +375,7 @@ fn sequential_supervisor_restarts_mint_distinct_runner_names_and_jit_rate_limit_
         status: "queued".to_owned(),
         labels: vec!["self-hosted".to_owned(), "aegis-vm".to_owned()],
         runner_name: None,
+        created_at: None,
     });
     let mut api = MockApi::new(MockApiState {
         runs,

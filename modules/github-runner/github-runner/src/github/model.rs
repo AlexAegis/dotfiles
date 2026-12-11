@@ -2,7 +2,10 @@ use std::{collections::BTreeSet, fmt};
 
 use serde::{Deserialize, Serialize};
 
-use crate::config::is_standard_label;
+use crate::{
+    config::is_standard_label,
+    github::queued_demand::{QueuedDemand, parse_created_at},
+};
 
 pub const RUNNER_NAME_PREFIX: &str = "aegis-vm-";
 pub const MAX_RETRY_AFTER_SECS: u64 = 3600;
@@ -46,6 +49,8 @@ pub struct WorkflowJob {
     pub labels: Vec<String>,
     #[serde(default)]
     pub runner_name: Option<String>,
+    #[serde(default)]
+    pub created_at: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -89,7 +94,8 @@ impl fmt::Debug for JitConfigResponse {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct RepoJobSnapshot {
-    pub queued_matching_jobs: usize,
+    pub queued: QueuedDemand,
+    pub jobs_without_created_at: BTreeSet<u64>,
     pub non_queued_runner_names: BTreeSet<String>,
 }
 
@@ -121,13 +127,18 @@ pub fn labels_match(job_labels: &[String], runner_labels: &[String]) -> bool {
 pub fn aggregate_jobs(jobs: &[WorkflowJob], runner_labels: &[String]) -> RepoJobSnapshot {
     let mut seen_ids = BTreeSet::new();
     let mut snapshot = RepoJobSnapshot::default();
+    let mut queued_created_at = Vec::new();
     for job in jobs {
         if !seen_ids.insert(job.id) {
             continue;
         }
         if job.status.eq_ignore_ascii_case("queued") {
             if labels_match(&job.labels, runner_labels) {
-                snapshot.queued_matching_jobs += 1;
+                let created = job.created_at.as_deref().and_then(parse_created_at);
+                if created.is_none() {
+                    snapshot.jobs_without_created_at.insert(job.id);
+                }
+                queued_created_at.push(created);
             }
         } else if let Some(name) = &job.runner_name
             && !name.is_empty()
@@ -135,6 +146,7 @@ pub fn aggregate_jobs(jobs: &[WorkflowJob], runner_labels: &[String]) -> RepoJob
             snapshot.non_queued_runner_names.insert(name.clone());
         }
     }
+    snapshot.queued = QueuedDemand::new(queued_created_at);
     snapshot
 }
 

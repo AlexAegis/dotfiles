@@ -11,6 +11,21 @@ impl Supervisor<'_> {
         if abort.load(Ordering::Acquire) || self.mode != SupervisorMode::Active {
             return;
         }
+        let now = self.deps.clock.now();
+        let mut queued_counts = self.poller.queued_counts(&self.rate_limits, now);
+        self.provision_backoff
+            .filter_queued(&mut queued_counts, now, &self.rate_limits);
+        let demand = self.poller.queued_demand();
+        let host_idle = self.idle_reading.is_idle();
+        let now_unix = self.deps.clock.wall_unix_secs();
+        self.idle_gate
+            .filter_queued(&mut queued_counts, &demand, host_idle, now_unix);
+        self.queue_wait = self.idle_gate.queue_wait(
+            &demand,
+            &self.scheduler.in_flight(&self.slots, now),
+            host_idle,
+            now_unix,
+        );
         let resources = match self.deps.resources.snapshot() {
             Ok(resources) => resources,
             Err(err) => {
@@ -18,10 +33,6 @@ impl Supervisor<'_> {
                 return;
             }
         };
-        let now = self.deps.clock.now();
-        let mut queued_counts = self.poller.queued_counts(&self.rate_limits, now);
-        self.provision_backoff
-            .filter_queued(&mut queued_counts, now, &self.rate_limits);
         let limits = AdmissionLimits {
             vm_ram_mib: self.sizing.ram_mib,
             host_reserve_mib: self.config.host_reserve_mib,

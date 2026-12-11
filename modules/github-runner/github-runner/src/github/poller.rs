@@ -10,6 +10,7 @@ use crate::{
     github::{
         http::RateLimitedError,
         model::{WorkflowRun, aggregate_jobs},
+        queued_demand::QueuedDemand,
         rate_limit::RepoRateLimits,
         rest::{GitHubApi, PollResult},
     },
@@ -21,7 +22,9 @@ struct RepoPollTracker {
     next_fallback: Instant,
     recent_active_run_ids: BTreeSet<u64>,
     fallback_active_run_ids: BTreeSet<u64>,
-    queued_jobs: usize,
+    queued: QueuedDemand,
+    queued_stale: bool,
+    jobs_without_created_at: BTreeSet<u64>,
 }
 
 impl RepoPollTracker {
@@ -84,7 +87,9 @@ impl RepoPoller {
                     next_fallback: now + offset,
                     recent_active_run_ids: BTreeSet::new(),
                     fallback_active_run_ids: BTreeSet::new(),
-                    queued_jobs: 0,
+                    queued: QueuedDemand::default(),
+                    queued_stale: false,
+                    jobs_without_created_at: BTreeSet::new(),
                 },
             );
         }
@@ -120,9 +125,7 @@ impl RepoPoller {
             }
             let now = ctx.clock.now();
             if ctx.rate_limits.is_limited(repo, now) {
-                if let Some(tracker) = self.trackers.get_mut(repo) {
-                    tracker.queued_jobs = 0;
-                }
+                mark_queued_stale(&mut self.trackers, repo);
                 continue;
             }
             let (poll_due, fallback_due) = match self.trackers.get(repo) {
@@ -137,6 +140,14 @@ impl RepoPoller {
     }
 
     #[must_use]
+    pub fn queued_demand(&self) -> BTreeMap<RepoKey, QueuedDemand> {
+        self.trackers
+            .iter()
+            .map(|(repo, tracker)| (repo.clone(), tracker.queued.clone()))
+            .collect()
+    }
+
+    #[must_use]
     pub fn queued_counts(
         &self,
         rate_limits: &RepoRateLimits,
@@ -145,10 +156,10 @@ impl RepoPoller {
         self.trackers
             .iter()
             .map(|(repo, tracker)| {
-                let count = if rate_limits.is_limited(repo, now) {
+                let count = if tracker.queued_stale || rate_limits.is_limited(repo, now) {
                     0
                 } else {
-                    tracker.queued_jobs
+                    tracker.queued.len()
                 };
                 (repo.clone(), count)
             })
@@ -157,7 +168,7 @@ impl RepoPoller {
 
     pub fn note_unobserved_job_finished(&mut self, repo: &RepoKey, now: Instant) {
         if let Some(tracker) = self.trackers.get_mut(repo) {
-            tracker.queued_jobs = tracker.queued_jobs.saturating_sub(1);
+            tracker.queued.remove_oldest();
             tracker.next_poll = tracker.next_poll.min(now);
         }
     }
@@ -209,7 +220,7 @@ fn poll_single_repo(
             Ok(PollResult::RateLimited { retry_after }) => {
                 let done = ctx.clock.now();
                 ctx.rate_limits.record(repo, done, retry_after);
-                clear_queued_jobs(trackers, repo);
+                mark_queued_stale(trackers, repo);
                 return;
             }
             Err(err) => {
@@ -247,7 +258,7 @@ fn poll_single_repo(
             FallbackOutcome::RateLimited { retry_after } => {
                 let done = ctx.clock.now();
                 ctx.rate_limits.record(repo, done, retry_after);
-                clear_queued_jobs(trackers, repo);
+                mark_queued_stale(trackers, repo);
                 return;
             }
             FallbackOutcome::Aborted => return,
@@ -286,7 +297,7 @@ fn refresh_job_demand(
                 if let Some(rl) = err.downcast_ref::<RateLimitedError>() {
                     let done = ctx.clock.now();
                     ctx.rate_limits.record(repo, done, rl.retry_after);
-                    clear_queued_jobs(trackers, repo);
+                    mark_queued_stale(trackers, repo);
                     return;
                 }
                 saw_error = true;
@@ -304,14 +315,22 @@ fn refresh_job_demand(
             }
         }
         if let Some(tracker) = trackers.get_mut(repo) {
-            tracker.queued_jobs = snapshot.queued_matching_jobs;
+            for job_id in snapshot
+                .jobs_without_created_at
+                .difference(&tracker.jobs_without_created_at)
+            {
+                eprintln!("aegis-runner: job {job_id} of {repo} has no valid created_at");
+            }
+            tracker.queued = snapshot.queued;
+            tracker.queued_stale = false;
+            tracker.jobs_without_created_at = snapshot.jobs_without_created_at;
         }
     }
 }
 
-fn clear_queued_jobs(trackers: &mut BTreeMap<RepoKey, RepoPollTracker>, repo: &RepoKey) {
+fn mark_queued_stale(trackers: &mut BTreeMap<RepoKey, RepoPollTracker>, repo: &RepoKey) {
     if let Some(tracker) = trackers.get_mut(repo) {
-        tracker.queued_jobs = 0;
+        tracker.queued_stale = true;
     }
 }
 

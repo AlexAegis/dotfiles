@@ -49,6 +49,20 @@ pub fn check_admission(resources: ResourceSnapshot, limits: AdmissionLimits) -> 
     AdmissionDecision::Allowed
 }
 
+fn in_flight_counts(
+    slots: &[SlotState],
+    now: Instant,
+    lag_grace: Duration,
+) -> BTreeMap<RepoKey, usize> {
+    let mut in_flight = BTreeMap::new();
+    for slot in slots {
+        if let Some(repo) = slot.counts_against_queued_demand(now, lag_grace) {
+            *in_flight.entry(repo.clone()).or_insert(0) += 1;
+        }
+    }
+    in_flight
+}
+
 #[must_use]
 pub fn net_demand(
     repos: &[RepoKey],
@@ -57,12 +71,7 @@ pub fn net_demand(
     now: Instant,
     lag_grace: Duration,
 ) -> BTreeMap<RepoKey, usize> {
-    let mut in_flight: BTreeMap<&RepoKey, usize> = BTreeMap::new();
-    for slot in slots {
-        if let Some(repo) = slot.counts_against_queued_demand(now, lag_grace) {
-            *in_flight.entry(repo).or_insert(0) += 1;
-        }
-    }
+    let in_flight = in_flight_counts(slots, now, lag_grace);
     let mut demand = BTreeMap::new();
     for repo in repos {
         let queued = raw_queued.get(repo).copied().unwrap_or(0);
@@ -94,6 +103,11 @@ impl Scheduler {
             cursor: 0,
             lag_grace,
         }
+    }
+
+    #[must_use]
+    pub fn in_flight(&self, slots: &[SlotState], now: Instant) -> BTreeMap<RepoKey, usize> {
+        in_flight_counts(slots, now, self.lag_grace)
     }
 
     #[expect(

@@ -168,10 +168,7 @@ fn jobs_pagination_jitconfig_and_delete_races_work_over_http() {
 
     let jobs = client.list_run_jobs(&repo, 10, &abort).unwrap();
     assert_eq!(jobs.len(), 2);
-    assert_eq!(
-        aggregate_jobs(&jobs, &runner_labels).queued_matching_jobs,
-        2
-    );
+    assert_eq!(aggregate_jobs(&jobs, &runner_labels).queued.len(), 2);
 
     let jit = client
         .generate_jitconfig(&repo, "aegis-vm-box-s0-1-1", &runner_labels, &abort)
