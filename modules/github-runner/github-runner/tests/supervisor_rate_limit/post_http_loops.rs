@@ -7,9 +7,10 @@ use github_runner::{
     github::{
         http::RateLimitedError,
         model::{GitHubRunner, JitConfigResponse, WorkflowJob},
-        poller::{RepoPoller, find_busy_slot_indices},
+        poller::RepoPoller,
         rate_limit::RepoRateLimits,
         rest::{DeleteRunnerResult, GitHubApi, PollResult},
+        runner_lookup::find_busy_slot_indices,
     },
     reaper::ReaperQueue,
     slot::state::{RunnerRef, SlotState},

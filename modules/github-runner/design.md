@@ -146,7 +146,8 @@ or flushing the table terminates active VMs and blocks new launches.
     local cleanup decoupled from background remote runner reaping (`reaper.rs`,
     `supervisor/`).
   - Stable GitHub REST poller (`github/auth.rs`, `github/http.rs`,
-    `github/rate_limit.rs`, `github/rest.rs`, `github/poller.rs`) with
+    `github/rate_limit.rs`, `github/rest.rs`, `github/poller.rs`,
+    `github/runner_lookup.rs`) with
     `If-None-Match` ETag caching, periodic `?status=queued` and
     `?status=in_progress` fallbacks, same-origin `Link: rel="next"` pagination,
     bounded 5 s connect / 10 s global HTTP timeouts, per-request `SIGTERM` abort

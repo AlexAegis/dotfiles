@@ -1,3 +1,5 @@
+mod schedule;
+
 use std::{
     collections::{BTreeSet, VecDeque},
     sync::atomic::{AtomicBool, Ordering},
@@ -9,13 +11,12 @@ use anyhow::Result;
 use crate::{
     config::{Config, VmSizing, validate_memory_limits},
     github::{
-        poller::{RepoPoller, find_busy_slot_indices},
-        rate_limit::RepoRateLimits,
+        poller::RepoPoller, rate_limit::RepoRateLimits, runner_lookup::find_busy_slot_indices,
     },
     reaper::ReaperQueue,
     reconcile::{BaseImageAgeMonitor, StaleRunnerScanner, reconcile_host_only, run_preflight},
     runtime_state::{StatusSnapshot, remove_status, write_status_atomic},
-    scheduler::{AdmissionLimits, Scheduler},
+    scheduler::Scheduler,
     slot::{
         state::{SlotEvent, SlotState, SupervisorMode},
         transition::transition,
@@ -293,49 +294,6 @@ impl<'a> Supervisor<'a> {
             self.deps.clock,
             abort,
         );
-    }
-
-    fn schedule_idle_slots(&mut self, abort: &AtomicBool) {
-        if abort.load(Ordering::Acquire) || self.mode != SupervisorMode::Active {
-            return;
-        }
-        let resources = match self.deps.resources.snapshot() {
-            Ok(resources) => resources,
-            Err(err) => {
-                eprintln!("aegis-runner: host resource snapshot failed: {err}");
-                return;
-            }
-        };
-        let now = self.deps.clock.now();
-        let mut queued_counts = self.poller.queued_counts(&self.rate_limits, now);
-        self.provision_backoff
-            .filter_queued(&mut queued_counts, now, &self.rate_limits);
-        let limits = AdmissionLimits {
-            vm_ram_mib: self.sizing.ram_mib,
-            host_reserve_mib: self.config.host_reserve_mib,
-            min_free_disk_gib: self.config.min_free_disk_gib,
-        };
-        let assignments = self.scheduler.plan_assignments(
-            self.mode,
-            &self.config.repos,
-            &queued_counts,
-            &self.slots,
-            resources,
-            limits,
-            now,
-        );
-        for (slot, repo) in assignments {
-            if abort.load(Ordering::Acquire) {
-                break;
-            }
-            if self
-                .provision_backoff
-                .is_backed_off(&repo, self.deps.clock.now(), &self.rate_limits)
-            {
-                continue;
-            }
-            self.dispatch_slot_event(slot, SlotEvent::AssignJob { repo }, abort);
-        }
     }
 
     fn dispatch_slot_event(&mut self, slot: usize, initial: SlotEvent, abort: &AtomicBool) {
