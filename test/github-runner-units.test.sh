@@ -114,7 +114,7 @@ test_vm_unit() {
 }
 
 test_module_scripts_wiring() {
-	for script in 1.user.sh 2.root.sh 3.root.systemctl.sh r0.root.systemctl.sh r1.root.sh r2.user.sh; do
+	for script in 1.user.sh 2.root.sh 3.root.systemctl.sh 4.root.sh r0.root.systemctl.sh r1.root.sh r2.user.sh; do
 		if [ -x "$mod/$script" ]; then
 			pass "$script exists and is executable"
 		else
@@ -133,6 +133,10 @@ test_module_scripts_wiring() {
 		grep -Fq -- 'aegis-runner-vm-launch' "$mod/r1.root.sh" &&
 		grep -Fq -- 'aegis-runner.service' "$mod/r1.root.sh" &&
 		grep -Fq -- 'aegis-runner-vm@.service' "$mod/r1.root.sh" &&
+		grep -Fq -- 'setup-defaults.toml /etc/aegis-runner/setup-defaults.toml' "$mod/2.root.sh.condition" &&
+		grep -Fq -- '/etc/aegis-runner/setup-defaults.toml' "$mod/2.root.sh" &&
+		grep -Fq -- '/etc/aegis-runner/setup-defaults.toml' "$mod/r1.root.sh" &&
+		! grep -Fq -- 'setup-state.toml' "$mod/r1.root.sh" &&
 		grep -Fq -- 'systemctl is-enabled --quiet aegis-runner.service' "$mod/3.root.systemctl.sh"; then
 		pass "module scripts wire Rust binaries and systemd units consistently"
 	else

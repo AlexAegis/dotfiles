@@ -6,6 +6,7 @@
 mod mock_http;
 
 mod cli_test;
+mod defaults_file_test;
 mod discovery_test;
 mod fakes;
 mod flow_modes_test;

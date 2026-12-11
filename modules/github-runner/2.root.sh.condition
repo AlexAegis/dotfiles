@@ -19,6 +19,7 @@ needs_install "$bin_dir/aegis-runner" /usr/local/libexec/aegis-runner/aegis-runn
 	needs_install ./resources/firewall.nft /etc/aegis-runner/firewall.nft 644 ||
 	needs_install ./resources/vm.env.example /etc/aegis-runner/vm.env.example 644 ||
 	needs_install ./resources/config.toml.example /etc/aegis-runner/config.toml.example 644 ||
+	needs_install ./resources/setup-defaults.toml /etc/aegis-runner/setup-defaults.toml 644 ||
 	needs_install ./resources/sysusers.conf /etc/sysusers.d/aegis-runner.conf 644 ||
 	needs_install ./resources/tmpfiles.conf /etc/tmpfiles.d/aegis-runner.conf 644 ||
 	needs_install ./resources/50-aegis-runner.rules /etc/polkit-1/rules.d/50-aegis-runner.rules 644 ||

@@ -26,6 +26,8 @@ install -Dm 0644 ./resources/vm.env.example \
 	/etc/aegis-runner/vm.env.example
 install -Dm 0644 ./resources/config.toml.example \
 	/etc/aegis-runner/config.toml.example
+install -Dm 0644 ./resources/setup-defaults.toml \
+	/etc/aegis-runner/setup-defaults.toml
 if [ ! -e /etc/aegis-runner/vm.env ]; then
 	install -Dm 0644 ./resources/vm.env.example /etc/aegis-runner/vm.env
 fi

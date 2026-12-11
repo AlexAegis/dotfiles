@@ -12,6 +12,8 @@ rm -f \
 	/etc/aegis-runner/firewall.nft \
 	/etc/aegis-runner/vm.env.example \
 	/etc/aegis-runner/config.toml.example \
+	/etc/aegis-runner/setup-defaults.toml \
+	/var/lib/aegis-runner/.setup.lock \
 	/etc/sysusers.d/aegis-runner.conf \
 	/etc/tmpfiles.d/aegis-runner.conf \
 	/etc/polkit-1/rules.d/50-aegis-runner.rules \

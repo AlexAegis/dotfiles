@@ -1,0 +1,5 @@
+owner = "AlexAegis"
+app_slug = "aegis-ci-runner"
+app_id = 6126258
+installation_id = 190687615
+runner_labels = ["self-hosted", "linux", "x64", "aegis-vm"]
