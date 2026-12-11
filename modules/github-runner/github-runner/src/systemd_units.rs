@@ -1,3 +1,5 @@
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
 use anyhow::{Context, Result};
 use zbus::{
     blocking::Connection,
@@ -5,6 +7,7 @@ use zbus::{
 };
 
 pub const SUPERVISOR_SERVICE_UNIT: &str = "aegis-runner.service";
+pub const FIREWALL_SERVICE_UNIT: &str = "aegis-runner-firewall.service";
 pub const VM_SLICE_UNIT: &str = "aegis-runner-vm.slice";
 pub const VM_UNIT_PATTERN: &str = "aegis-runner-vm@*.service";
 pub const SIGKILL_NUM: i32 = 9;
@@ -88,6 +91,16 @@ impl SystemdUnitControl {
             connection,
             inhibit_fd: None,
         })
+    }
+
+    pub fn main_start_time(&self, unit_name: &str) -> Result<Option<SystemTime>> {
+        let path = self.load_unit(unit_name)?;
+        let micros: u64 = self.get_property(
+            &path,
+            "org.freedesktop.systemd1.Service",
+            "ExecMainStartTimestamp",
+        )?;
+        Ok((micros != 0).then(|| UNIX_EPOCH + Duration::from_micros(micros)))
     }
 
     fn load_unit(&self, unit_name: &str) -> Result<OwnedObjectPath> {

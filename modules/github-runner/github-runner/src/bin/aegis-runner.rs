@@ -64,7 +64,7 @@ impl Default for CliArgs {
 fn parse_args() -> Result<CliArgs> {
     let mut args = env::args().skip(1);
     let Some(command) = args.next() else {
-        bail!("usage: aegis-runner <run|status|reconcile> [options]");
+        bail!("usage: aegis-runner <run|status|reconcile|setup> [options]");
     };
     let mut parsed = CliArgs {
         command,
@@ -247,6 +247,9 @@ fn run_status(args: &CliArgs) -> Result<ExitCode> {
 }
 
 fn main() -> ExitCode {
+    if env::args().nth(1).as_deref() == Some("setup") {
+        return github_runner::setup::run_cli(env::args().skip(2));
+    }
     let outcome = (|| -> Result<ExitCode> {
         let args = parse_args()?;
         match args.command.as_str() {
@@ -259,7 +262,7 @@ fn main() -> ExitCode {
                 Ok(ExitCode::SUCCESS)
             }
             "status" => run_status(&args),
-            other => bail!("unknown command '{other}', expected run, status or reconcile"),
+            other => bail!("unknown command '{other}', expected run, status, reconcile or setup"),
         }
     })();
     match outcome {

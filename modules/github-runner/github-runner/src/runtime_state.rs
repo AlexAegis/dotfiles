@@ -15,12 +15,12 @@ use crate::slot::state::{SlotState, SupervisorMode};
 pub const STATUS_FORMAT_VERSION: u32 = 1;
 
 #[derive(Debug)]
-pub struct SupervisorLock {
+pub struct FileLock {
     _file: File,
 }
 
-impl SupervisorLock {
-    pub fn acquire(lock_path: &Path) -> Result<Self> {
+impl FileLock {
+    pub fn acquire(lock_path: &Path, label: &str) -> Result<Self> {
         let file = OpenOptions::new()
             .read(true)
             .write(true)
@@ -31,11 +31,24 @@ impl SupervisorLock {
             .with_context(|| format!("failed to open lock file {}", lock_path.display()))?;
         if let Err(err) = flock(&file, FlockOperation::NonBlockingLockExclusive) {
             if err == rustix::io::Errno::WOULDBLOCK || err == rustix::io::Errno::AGAIN {
-                bail!("supervisor lock {} is already held", lock_path.display());
+                bail!("{label} {} is already held", lock_path.display());
             }
             return Err(err).with_context(|| format!("flock failed on {}", lock_path.display()));
         }
         Ok(Self { _file: file })
+    }
+}
+
+#[derive(Debug)]
+pub struct SupervisorLock {
+    _lock: FileLock,
+}
+
+impl SupervisorLock {
+    pub fn acquire(lock_path: &Path) -> Result<Self> {
+        Ok(Self {
+            _lock: FileLock::acquire(lock_path, "supervisor lock")?,
+        })
     }
 }
 

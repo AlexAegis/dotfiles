@@ -14,6 +14,8 @@ pub const STANDARD_RUNNER_LABELS: &[&str] = &[
     "macos",
 ];
 
+pub const DEFAULT_CREDENTIAL_NAME: &str = "github-auth";
+
 const MIN_POLL_INTERVAL_SECS: u64 = 5;
 const MAX_POLL_INTERVAL_SECS: u64 = 3600;
 const MIN_QUEUED_FALLBACK_SECS: u64 = 15;
@@ -31,7 +33,7 @@ impl fmt::Display for RepoKey {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum AuthConfig {
     GithubApp {
@@ -56,7 +58,7 @@ impl AuthConfig {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
     pub hostname_tag: String,
@@ -106,6 +108,31 @@ fn default_runner_labels() -> Vec<String> {
 }
 
 impl Config {
+    #[must_use]
+    pub fn with_defaults(
+        hostname_tag: String,
+        runner_labels: Option<Vec<String>>,
+        auth: AuthConfig,
+        repos: Vec<RepoKey>,
+    ) -> Self {
+        Self {
+            hostname_tag,
+            max_concurrent_vms: default_max_concurrent_vms(),
+            poll_interval_secs: default_poll_interval_secs(),
+            queued_fallback_secs: default_queued_fallback_secs(),
+            host_reserve_mib: default_host_reserve_mib(),
+            min_free_disk_gib: default_min_free_disk_gib(),
+            runner_labels: runner_labels.unwrap_or_else(default_runner_labels),
+            auth,
+            repos,
+        }
+    }
+
+    pub fn to_toml_pretty(&self) -> Result<String> {
+        self.validate()?;
+        toml::to_string_pretty(self).context("failed to serialize config TOML")
+    }
+
     pub fn from_file(path: &Path) -> Result<Self> {
         let raw = fs::read_to_string(path)
             .with_context(|| format!("failed to read config {}", path.display()))?;
@@ -119,15 +146,7 @@ impl Config {
     }
 
     pub fn validate(&self) -> Result<()> {
-        if self.hostname_tag.is_empty()
-            || self.hostname_tag.len() > 32
-            || !self
-                .hostname_tag
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
-        {
-            bail!("hostname_tag must be 1..=32 ASCII alphanumeric, '-' or '_' characters");
-        }
+        validate_hostname_tag(&self.hostname_tag)?;
         if self.max_concurrent_vms == 0 || self.max_concurrent_vms > 64 {
             bail!("max_concurrent_vms must be between 1 and 64");
         }
@@ -148,6 +167,18 @@ impl Config {
         validate_repos(&self.repos)?;
         Ok(())
     }
+}
+
+pub fn validate_hostname_tag(tag: &str) -> Result<()> {
+    if tag.is_empty()
+        || tag.len() > 32
+        || !tag
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    {
+        bail!("hostname_tag must be 1..=32 ASCII alphanumeric, '-' or '_' characters");
+    }
+    Ok(())
 }
 
 fn validate_runner_labels(labels: &[String]) -> Result<()> {
@@ -225,7 +256,8 @@ fn validate_repos(repos: &[RepoKey]) -> Result<()> {
     Ok(())
 }
 
-fn is_valid_slug(segment: &str) -> bool {
+#[must_use]
+pub fn is_valid_slug(segment: &str) -> bool {
     !segment.is_empty()
         && segment != "."
         && segment != ".."

@@ -66,6 +66,19 @@ impl fmt::Display for AbortedError {
 
 impl std::error::Error for AbortedError {}
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TokenExchangeStatusError {
+    pub status: u16,
+}
+
+impl fmt::Display for TokenExchangeStatusError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "GitHub App token exchange returned HTTP {}", self.status)
+    }
+}
+
+impl std::error::Error for TokenExchangeStatusError {}
+
 #[must_use]
 pub fn build_http_agent() -> Agent {
     Agent::config_builder()
@@ -92,6 +105,10 @@ struct InstallationTokenResponse {
 
 enum AuthMaterial {
     Pat(SecretString),
+    AppJwt {
+        app_id: u64,
+        encoding_key: EncodingKey,
+    },
     GitHubApp {
         app_id: u64,
         installation_id: u64,
@@ -156,12 +173,29 @@ impl GitHubAuth {
         })
     }
 
+    pub fn from_app_jwt(app_id: u64, pem: &[u8], api_base: &str) -> Result<Self> {
+        let encoding_key = EncodingKey::from_rsa_pem(pem)
+            .context("failed to parse GitHub App RSA private key PEM")?;
+        Ok(Self {
+            api_base: api_base.trim_end_matches('/').to_owned(),
+            agent: build_http_agent(),
+            material: AuthMaterial::AppJwt {
+                app_id,
+                encoding_key,
+            },
+        })
+    }
+
     pub fn bearer_token(&mut self, clock: &dyn Clock, abort: &AtomicBool) -> Result<SecretString> {
         if abort.load(Ordering::Acquire) {
             return Err(AbortedError.into());
         }
         match &mut self.material {
             AuthMaterial::Pat(token) => Ok(token.clone()),
+            AuthMaterial::AppJwt {
+                app_id,
+                encoding_key,
+            } => mint_app_jwt(*app_id, encoding_key, clock.wall_unix_secs()),
             AuthMaterial::GitHubApp {
                 app_id,
                 installation_id,
@@ -193,7 +227,7 @@ impl GitHubAuth {
                     })?;
                 let status = response.status().as_u16();
                 if !(200..300).contains(&status) {
-                    bail!("GitHub App token exchange returned HTTP {status}");
+                    return Err(TokenExchangeStatusError { status }.into());
                 }
                 let body = response
                     .body_mut()

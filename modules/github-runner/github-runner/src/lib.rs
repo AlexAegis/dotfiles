@@ -6,6 +6,7 @@ pub mod reaper;
 pub mod reconcile;
 pub mod runtime_state;
 pub mod scheduler;
+pub mod setup;
 pub mod slot;
 pub mod slot_files;
 pub mod supervisor;
