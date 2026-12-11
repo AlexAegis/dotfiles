@@ -11,7 +11,10 @@ use github_runner::github::{
     rest::{DeleteRunnerResult, GitHubApi, GitHubRestClient, PollResult},
 };
 
-use crate::mock_http::{FixedClock, LocalMockServer, MockReply, pat_auth, sample_repo};
+use crate::{
+    mock_http::{FixedClock, LocalMockServer, MockReply, pat_auth, sample_repo},
+    visibility::repo_visibility_reply,
+};
 
 #[test]
 fn etag_304_fallbacks_and_retry_after_work_over_http() {
@@ -119,6 +122,7 @@ fn jobs_pagination_jitconfig_and_delete_races_work_over_http() {
                 body: r#"{"jobs":[{"id":2,"status":"queued","labels":["self-hosted","aegis-vm"]}]}"#
                     .to_owned(),
             },
+            ("GET", "/repos/example-org/example-repo") => repo_visibility_reply(true),
             ("POST", "/repos/example-org/example-repo/actions/runners/generate-jitconfig") => {
                 assert!(req.body.contains("\"runner_group_id\":1"));
                 MockReply {

@@ -136,6 +136,10 @@ or flushing the table terminates active VMs and blocks new launches.
 `clippy::pedantic`) builds two binaries:
 
 - `aegis-runner` (`run`, `status`, `reconcile`, `setup`):
+  - Private repositories only (`github/visibility.rs`): the startup preflight
+    reads `GET /repos/{repo}`. Before each `generate-jitconfig` request,
+    `GitHubRestClient` reads the visibility again. A public repository gets no
+    runner. The supervisor removes it from the poller and logs it.
   - Single-writer non-blocking kernel `flock` on
     `/run/aegis-runner/supervisor.lock` (`runtime_state.rs`). Diagnostic
     `status.json` is written atomically and read without touching the lock.

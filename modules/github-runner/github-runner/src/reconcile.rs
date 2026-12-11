@@ -11,7 +11,7 @@ use crate::{
     config::{Config, RepoKey},
     github::{
         auth::AbortedError, http::RateLimitedError, model::is_managed_runner_name,
-        rate_limit::RepoRateLimits, rest::GitHubApi,
+        rate_limit::RepoRateLimits, rest::GitHubApi, visibility::RepoVisibility,
     },
     reaper::ReaperQueue,
     slot::state::RunnerRef,
@@ -176,14 +176,21 @@ impl StaleRunnerScanner {
     }
 }
 
-pub fn run_preflight(config: &Config, api: &mut dyn GitHubApi, abort: &AtomicBool) -> Result<()> {
+pub fn run_preflight(
+    config: &Config,
+    api: &mut dyn GitHubApi,
+    abort: &AtomicBool,
+) -> Result<Vec<RepoKey>> {
+    let mut public_repos = Vec::new();
     for repo in &config.repos {
         if abort.load(Ordering::Acquire) {
             return Err(AbortedError.into());
         }
-        api.preflight(repo, abort)?;
+        if api.preflight(repo, abort)? == RepoVisibility::Public {
+            public_repos.push(repo.clone());
+        }
     }
-    Ok(())
+    Ok(public_repos)
 }
 
 #[derive(Debug)]

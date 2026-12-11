@@ -9,7 +9,7 @@ use std::{
 use anyhow::Result;
 
 use crate::{
-    config::{Config, VmSizing, validate_memory_limits},
+    config::{Config, RepoKey, VmSizing, validate_memory_limits},
     github::{
         poller::RepoPoller, rate_limit::RepoRateLimits, runner_lookup::find_busy_slot_indices,
     },
@@ -110,7 +110,9 @@ impl<'a> Supervisor<'a> {
         self.base_image_monitor
             .check_initial(self.deps.storage, self.deps.clock);
         reconcile_host_only(self.deps.units, self.deps.storage, self.deps.clock, abort)?;
-        run_preflight(&self.config, self.deps.api, abort)?;
+        for repo in run_preflight(&self.config, self.deps.api, abort)? {
+            self.stop_serving_public_repo(&repo);
+        }
         self.scan_stale_runners(abort);
         self.write_status();
         Ok(())
@@ -333,11 +335,19 @@ impl<'a> Supervisor<'a> {
                         &self.settings.deadlines,
                     );
                 }
+                if let Some(repo) = outcome.not_private {
+                    self.stop_serving_public_repo(&repo);
+                }
                 if let Some(follow_up) = outcome.follow_up {
                     pending.push_back(follow_up);
                 }
             }
         }
+    }
+
+    fn stop_serving_public_repo(&mut self, repo: &RepoKey) {
+        self.poller.remove_repo(repo);
+        eprintln!("aegis-runner: {repo} is public, not served until the next restart");
     }
 
     fn sync_sleep_inhibit(&mut self) {

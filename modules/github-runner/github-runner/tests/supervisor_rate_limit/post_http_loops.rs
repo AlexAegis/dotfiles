@@ -11,6 +11,7 @@ use github_runner::{
         rate_limit::RepoRateLimits,
         rest::{DeleteRunnerResult, GitHubApi, PollResult},
         runner_lookup::find_busy_slot_indices,
+        visibility::RepoVisibility,
     },
     reaper::ReaperQueue,
     slot::state::{RunnerRef, SlotState},
@@ -127,8 +128,8 @@ struct SlowTwoRepoApi {
 }
 
 impl GitHubApi for SlowTwoRepoApi {
-    fn preflight(&mut self, _repo: &RepoKey, _abort: &AtomicBool) -> Result<()> {
-        Ok(())
+    fn preflight(&mut self, _repo: &RepoKey, _abort: &AtomicBool) -> Result<RepoVisibility> {
+        Ok(RepoVisibility::Private)
     }
     fn poll_runs(
         &mut self,

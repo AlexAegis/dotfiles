@@ -16,6 +16,7 @@ use github_runner::{
         model::{GitHubRunner, JitConfigResponse, WorkflowJob},
         rate_limit::RepoRateLimits,
         rest::{DeleteRunnerResult, GitHubApi, PollResult},
+        visibility::RepoVisibility,
     },
     reaper::ReaperQueue,
     reconcile::{StaleRunnerScanner, check_base_image_warning, reconcile_host_only},
@@ -220,8 +221,8 @@ struct StaleScanApi {
 }
 
 impl GitHubApi for StaleScanApi {
-    fn preflight(&mut self, _repo: &RepoKey, _abort: &AtomicBool) -> Result<()> {
-        Ok(())
+    fn preflight(&mut self, _repo: &RepoKey, _abort: &AtomicBool) -> Result<RepoVisibility> {
+        Ok(RepoVisibility::Private)
     }
     fn poll_runs(
         &mut self,

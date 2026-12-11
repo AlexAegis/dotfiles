@@ -7,11 +7,12 @@ use crate::{
     config::RepoKey,
     github::{
         auth::GitHubAuth,
-        http::{GitHubHttp, HttpMethod, RateLimitedError, check_not_aborted},
+        http::{GitHubHttp, HttpMethod, RateLimitedError, RawResponse, check_not_aborted},
         model::{
             GitHubRunner, JitConfigRequest, JitConfigResponse, JobsResponse, RunnersResponse,
             WorkflowJob, WorkflowRun, WorkflowRunsResponse,
         },
+        visibility::{RepoVisibility, RepositoryNotPrivateError, parse_repo_visibility},
     },
 };
 
@@ -36,7 +37,7 @@ pub enum DeleteRunnerResult {
 }
 
 pub trait GitHubApi {
-    fn preflight(&mut self, repo: &RepoKey, abort: &AtomicBool) -> Result<()>;
+    fn preflight(&mut self, repo: &RepoKey, abort: &AtomicBool) -> Result<RepoVisibility>;
     fn poll_runs(
         &mut self,
         repo: &RepoKey,
@@ -87,10 +88,39 @@ impl<'a> GitHubRestClient<'a> {
             job_pages: BTreeMap::new(),
         }
     }
+
+    fn read_visibility(&mut self, repo: &RepoKey, abort: &AtomicBool) -> Result<RepoVisibility> {
+        let url = format!("{}/repos/{repo}", self.http.api_base());
+        let res = self
+            .http
+            .request(HttpMethod::Get, &url, None, None, abort)?;
+        if let Some(err) = rate_limited_error(&res) {
+            return Err(err);
+        }
+        if res.status != 200 {
+            bail!("GET /repos/{repo} returned HTTP {}", res.status);
+        }
+        parse_repo_visibility(&res.body)
+            .with_context(|| format!("failed to parse the visibility of {repo}"))
+    }
+}
+
+fn retry_after(res: &RawResponse) -> Duration {
+    res.retry_after
+        .unwrap_or(Duration::from_secs(DEFAULT_RATE_LIMIT_RETRY_SECS))
+}
+
+fn rate_limited_error(res: &RawResponse) -> Option<anyhow::Error> {
+    res.is_rate_limited().then(|| {
+        RateLimitedError {
+            retry_after: retry_after(res),
+        }
+        .into()
+    })
 }
 
 impl GitHubApi for GitHubRestClient<'_> {
-    fn preflight(&mut self, repo: &RepoKey, abort: &AtomicBool) -> Result<()> {
+    fn preflight(&mut self, repo: &RepoKey, abort: &AtomicBool) -> Result<RepoVisibility> {
         let base = self.http.api_base().to_owned();
         let runs_url = format!("{base}/repos/{repo}/actions/runs?per_page=1");
         let runs_res = self
@@ -112,7 +142,7 @@ impl GitHubApi for GitHubRestClient<'_> {
                 runners_res.status
             );
         }
-        Ok(())
+        self.read_visibility(repo, abort)
     }
 
     fn poll_runs(
@@ -145,9 +175,7 @@ impl GitHubApi for GitHubRestClient<'_> {
         }
         if res.is_rate_limited() {
             return Ok(PollResult::RateLimited {
-                retry_after: res
-                    .retry_after
-                    .unwrap_or(Duration::from_secs(DEFAULT_RATE_LIMIT_RETRY_SECS)),
+                retry_after: retry_after(&res),
             });
         }
         if res.status != 200 {
@@ -201,13 +229,8 @@ impl GitHubApi for GitHubRestClient<'_> {
                 next_url = entry.next_url;
                 continue;
             }
-            if res.is_rate_limited() {
-                return Err(RateLimitedError {
-                    retry_after: res
-                        .retry_after
-                        .unwrap_or(Duration::from_secs(DEFAULT_RATE_LIMIT_RETRY_SECS)),
-                }
-                .into());
+            if let Some(err) = rate_limited_error(&res) {
+                return Err(err);
             }
             if res.status != 200 {
                 bail!(
@@ -255,13 +278,8 @@ impl GitHubApi for GitHubRestClient<'_> {
             let res = self
                 .http
                 .request(HttpMethod::Get, &url, None, None, abort)?;
-            if res.is_rate_limited() {
-                return Err(RateLimitedError {
-                    retry_after: res
-                        .retry_after
-                        .unwrap_or(Duration::from_secs(DEFAULT_RATE_LIMIT_RETRY_SECS)),
-                }
-                .into());
+            if let Some(err) = rate_limited_error(&res) {
+                return Err(err);
             }
             if res.status != 200 {
                 bail!("list_runners for {repo} returned HTTP {}", res.status);
@@ -281,6 +299,9 @@ impl GitHubApi for GitHubRestClient<'_> {
         labels: &[String],
         abort: &AtomicBool,
     ) -> Result<JitConfigResponse> {
+        if self.read_visibility(repo, abort)? == RepoVisibility::Public {
+            return Err(RepositoryNotPrivateError { repo: repo.clone() }.into());
+        }
         let url = format!(
             "{}/repos/{repo}/actions/runners/generate-jitconfig",
             self.http.api_base()
@@ -294,13 +315,8 @@ impl GitHubApi for GitHubRestClient<'_> {
         let res = self
             .http
             .request(HttpMethod::Post, &url, None, Some(&payload), abort)?;
-        if res.is_rate_limited() {
-            return Err(RateLimitedError {
-                retry_after: res
-                    .retry_after
-                    .unwrap_or(Duration::from_secs(DEFAULT_RATE_LIMIT_RETRY_SECS)),
-            }
-            .into());
+        if let Some(err) = rate_limited_error(&res) {
+            return Err(err);
         }
         if res.status != 201 && res.status != 200 {
             bail!("generate_jitconfig for {repo} returned HTTP {}", res.status);
@@ -331,9 +347,7 @@ impl GitHubApi for GitHubRestClient<'_> {
             404 => Ok(DeleteRunnerResult::NotFound),
             422 => Ok(DeleteRunnerResult::Busy422),
             _ if res.is_rate_limited() => Ok(DeleteRunnerResult::RateLimited {
-                retry_after: res
-                    .retry_after
-                    .unwrap_or(Duration::from_secs(DEFAULT_RATE_LIMIT_RETRY_SECS)),
+                retry_after: retry_after(&res),
             }),
             status => bail!("delete_runner {runner_id} for {repo} returned HTTP {status}"),
         }

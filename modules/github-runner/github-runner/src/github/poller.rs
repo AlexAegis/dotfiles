@@ -162,6 +162,16 @@ impl RepoPoller {
         }
     }
 
+    #[must_use]
+    pub fn serves(&self, repo: &RepoKey) -> bool {
+        self.trackers.contains_key(repo)
+    }
+
+    pub fn remove_repo(&mut self, repo: &RepoKey) {
+        self.repos.retain(|enrolled| enrolled != repo);
+        self.trackers.remove(repo);
+    }
+
     pub fn request_refresh(&mut self, repo: &RepoKey, at: Instant) {
         if let Some(tracker) = self.trackers.get_mut(repo) {
             tracker.next_poll = tracker.next_poll.min(at);

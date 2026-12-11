@@ -40,9 +40,12 @@ impl Supervisor<'_> {
             if abort.load(Ordering::Acquire) {
                 break;
             }
-            if self
-                .provision_backoff
-                .is_backed_off(&repo, self.deps.clock.now(), &self.rate_limits)
+            if !self.poller.serves(&repo)
+                || self.provision_backoff.is_backed_off(
+                    &repo,
+                    self.deps.clock.now(),
+                    &self.rate_limits,
+                )
             {
                 continue;
             }

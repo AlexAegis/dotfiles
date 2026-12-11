@@ -14,7 +14,10 @@ use github_runner::{
     },
 };
 
-use crate::mock_http::{FixedClock, LocalMockServer, MockReply, pat_auth, sample_repo};
+use crate::{
+    mock_http::{FixedClock, LocalMockServer, MockReply, pat_auth, sample_repo},
+    visibility::repo_visibility_reply,
+};
 
 #[test]
 fn rate_limit_propagation_works_for_jobs_runners_and_jit() {
@@ -31,6 +34,7 @@ fn rate_limit_propagation_works_for_jobs_runners_and_jit() {
             headers: vec![("Retry-After".to_owned(), "27".to_owned())],
             body: String::new(),
         },
+        "/repos/example-org/example-repo" => repo_visibility_reply(true),
         "/repos/example-org/example-repo/actions/runners/generate-jitconfig" => MockReply {
             status: 429,
             headers: vec![("Retry-After".to_owned(), "55".to_owned())],

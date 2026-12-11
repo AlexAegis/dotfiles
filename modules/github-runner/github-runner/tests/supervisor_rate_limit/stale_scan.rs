@@ -13,6 +13,7 @@ use github_runner::{
         poller::RepoPoller,
         rate_limit::RepoRateLimits,
         rest::{DeleteRunnerResult, GitHubApi, PollResult},
+        visibility::RepoVisibility,
     },
     slot::state::SlotState,
     supervisor::SupervisorSettings,
@@ -191,8 +192,8 @@ struct FallbackInProgressRlApi {
 }
 
 impl GitHubApi for FallbackInProgressRlApi {
-    fn preflight(&mut self, _repo: &RepoKey, _abort: &AtomicBool) -> Result<()> {
-        Ok(())
+    fn preflight(&mut self, _repo: &RepoKey, _abort: &AtomicBool) -> Result<RepoVisibility> {
+        Ok(RepoVisibility::Private)
     }
     fn poll_runs(
         &mut self,

@@ -10,6 +10,7 @@ use crate::{
         auth::{GitHubAuth, TokenExchangeStatusError},
         http::{GitHubHttp, HttpMethod, RawResponse},
         rest::GitHubRestClient,
+        visibility::{RepoVisibility, RepositoryNotPrivateError, parse_repo_visibility},
     },
     reconcile::run_preflight,
 };
@@ -61,11 +62,6 @@ struct RawRepoPage {
 struct RawRepo {
     name: String,
     owner: RawAccount,
-    private: bool,
-}
-
-#[derive(Deserialize)]
-struct RawRepoVisibility {
     private: bool,
 }
 
@@ -151,18 +147,20 @@ impl GitHubDiscovery {
                 .request(HttpMethod::Get, &url, None, None, abort)
                 .map_err(classify_error)?;
             check_status(&res, &format!("GET /repos/{repo}"))?;
-            let visibility: RawRepoVisibility = serde_json::from_str(&res.body)
+            let visibility = parse_repo_visibility(&res.body)
                 .map_err(|err| DiscoveryError::Unavailable(anyhow!("invalid JSON: {err}")))?;
-            if !visibility.private {
-                return Err(DiscoveryError::Rejected(format!(
-                    "{repo} is public; aegis-runner serves only private repositories"
-                )));
+            if visibility == RepoVisibility::Public {
+                return Err(DiscoveryError::Rejected(
+                    RepositoryNotPrivateError { repo: repo.clone() }.to_string(),
+                ));
             }
         }
         let auth = GitHubAuth::from_bytes(&config.auth, pem, &self.api_base)
             .map_err(|err| DiscoveryError::Rejected(format!("{err:#}")))?;
         let mut api = GitHubRestClient::new(auth, &clock, &self.api_base);
-        run_preflight(config, &mut api, abort).map_err(classify_error)
+        run_preflight(config, &mut api, abort)
+            .map(drop)
+            .map_err(classify_error)
     }
 }
 

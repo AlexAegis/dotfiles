@@ -19,6 +19,10 @@ Never attach self-hosted runners to public repositories or untrusted fork pull
 requests. Jobs run with `sudo` inside each ephemeral guest VM, isolated from
 the host by KVM, systemd namespaces, `passt` and host `nftables`.
 
+The supervisor reads the visibility of each enrolled repository at startup and
+again before each runner registration. It registers no runner for a public
+repository: it logs the repository and stops serving it until the next restart.
+
 See [design.md](design.md) for the architecture, privilege boundaries, egress
 rules, state machine and crate layout.
 

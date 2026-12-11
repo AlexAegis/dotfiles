@@ -13,6 +13,7 @@ use crate::{
         model::format_runner_name,
         rate_limit::RepoRateLimits,
         rest::{DeleteRunnerResult, GitHubApi},
+        visibility::RepositoryNotPrivateError,
     },
     host_resources::HostResources,
     reaper::ReaperQueue,
@@ -136,6 +137,7 @@ impl ProvisionBackoff {
 pub(super) struct ActionOutcome {
     pub follow_up: Option<SlotEvent>,
     pub provision: Option<ProvisionOutcome>,
+    pub not_private: Option<RepoKey>,
 }
 
 pub(super) struct ActionContext<'a> {
@@ -192,6 +194,7 @@ pub(super) fn execute_action(
             ActionOutcome {
                 follow_up: Some(SlotEvent::DeleteResult(outcome)),
                 provision: None,
+                not_private: None,
             }
         }
         SlotAction::QueueReaper { runner, delay } => {
@@ -213,12 +216,14 @@ pub(super) fn execute_action(
             Ok(()) => ActionOutcome {
                 follow_up: Some(SlotEvent::CleanDone),
                 provision: None,
+                not_private: None,
             },
             Err(err) => {
                 eprintln!("aegis-runner: clean_slot({slot}) failed: {err}");
                 ActionOutcome {
                     follow_up: Some(SlotEvent::CleanFailed),
                     provision: None,
+                    not_private: None,
                 }
             }
         },
@@ -243,6 +248,7 @@ fn provision_and_start(
         return ActionOutcome {
             follow_up: Some(SlotEvent::StartFailed(None)),
             provision: None,
+            not_private: None,
         };
     }
     let seq = *ctx.next_runner_seq;
@@ -255,6 +261,13 @@ fn provision_and_start(
         {
             Ok(jit) => jit,
             Err(err) => {
+                if let Some(not_private) = err.downcast_ref::<RepositoryNotPrivateError>() {
+                    return ActionOutcome {
+                        follow_up: Some(SlotEvent::StartFailed(None)),
+                        provision: None,
+                        not_private: Some(not_private.repo.clone()),
+                    };
+                }
                 let provision = if abort.load(Ordering::Acquire) {
                     None
                 } else {
@@ -272,6 +285,7 @@ fn provision_and_start(
                 return ActionOutcome {
                     follow_up: Some(SlotEvent::StartFailed(None)),
                     provision,
+                    not_private: None,
                 };
             }
         };
@@ -284,6 +298,7 @@ fn provision_and_start(
         return ActionOutcome {
             follow_up: Some(SlotEvent::StartFailed(Some(runner))),
             provision: None,
+            not_private: None,
         };
     }
     if let Err(err) = ctx
@@ -294,12 +309,14 @@ fn provision_and_start(
         return ActionOutcome {
             follow_up: Some(SlotEvent::StartFailed(Some(runner))),
             provision: Some(ProvisionOutcome::HostFailed),
+            not_private: None,
         };
     }
     if abort.load(Ordering::Acquire) {
         return ActionOutcome {
             follow_up: Some(SlotEvent::StartFailed(Some(runner))),
             provision: None,
+            not_private: None,
         };
     }
     let unit = vm_unit_name(slot);
@@ -309,11 +326,13 @@ fn provision_and_start(
         return ActionOutcome {
             follow_up: Some(SlotEvent::StartFailed(Some(runner))),
             provision: Some(ProvisionOutcome::HostFailed),
+            not_private: None,
         };
     }
     ActionOutcome {
         follow_up: Some(SlotEvent::StartDispatched { runner }),
         provision: None,
+        not_private: None,
     }
 }
 

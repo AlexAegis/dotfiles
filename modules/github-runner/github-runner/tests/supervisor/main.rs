@@ -3,4 +3,5 @@ mod mock_supervisor;
 
 mod exit_refresh;
 mod lifecycle;
+mod public_repos;
 mod regressions;

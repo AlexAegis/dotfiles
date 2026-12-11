@@ -1,5 +1,5 @@
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
@@ -14,6 +14,7 @@ use github_runner::{
         http::RateLimitedError,
         model::{GitHubRunner, JitConfigResponse, WorkflowJob, WorkflowRun},
         rest::{DeleteRunnerResult, GitHubApi, PollResult},
+        visibility::{RepoVisibility, RepositoryNotPrivateError},
     },
 };
 
@@ -26,6 +27,7 @@ pub struct MockApiState {
     pub trigger_sigusr1_on_first_poll: Option<Arc<AtomicBool>>,
     pub trigger_sigterm_on_jit: Option<Arc<AtomicBool>>,
     pub preflight_fail: bool,
+    pub public_repos: BTreeSet<RepoKey>,
     pub runs: Vec<WorkflowRun>,
     pub jobs: Vec<WorkflowJob>,
     pub jobs_by_run: BTreeMap<u64, Result<Vec<WorkflowJob>, String>>,
@@ -60,6 +62,7 @@ impl Default for MockApiState {
             trigger_sigusr1_on_first_poll: None,
             trigger_sigterm_on_jit: None,
             preflight_fail: false,
+            public_repos: BTreeSet::new(),
             runs: Vec::new(),
             jobs: Vec::new(),
             jobs_by_run: BTreeMap::new(),
@@ -106,11 +109,16 @@ fn advance_if_set(clock: Option<&FakeClock>, delay: Option<Duration>) {
 }
 
 impl GitHubApi for MockApi {
-    fn preflight(&mut self, _repo: &RepoKey, _abort: &AtomicBool) -> Result<()> {
-        if self.state.lock().unwrap().preflight_fail {
+    fn preflight(&mut self, repo: &RepoKey, _abort: &AtomicBool) -> Result<RepoVisibility> {
+        let guard = self.state.lock().unwrap();
+        if guard.preflight_fail {
             bail!("HTTP 403 Forbidden");
         }
-        Ok(())
+        Ok(if guard.public_repos.contains(repo) {
+            RepoVisibility::Public
+        } else {
+            RepoVisibility::Private
+        })
     }
 
     fn poll_runs(
@@ -191,12 +199,16 @@ impl GitHubApi for MockApi {
 
     fn generate_jitconfig(
         &mut self,
-        _repo: &RepoKey,
+        repo: &RepoKey,
         runner_name: &str,
         _labels: &[String],
         _abort: &AtomicBool,
     ) -> Result<JitConfigResponse> {
         let mut guard = self.state.lock().unwrap();
+        if guard.public_repos.contains(repo) {
+            guard.events.push(format!("jit_public:{repo}"));
+            return Err(RepositoryNotPrivateError { repo: repo.clone() }.into());
+        }
         guard.jit_calls += 1;
         advance_if_set(guard.clock.as_ref(), guard.jit_delay);
         if let Some(retry_after) = guard.jit_rate_limit {

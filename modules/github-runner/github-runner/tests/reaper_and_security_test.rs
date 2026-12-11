@@ -17,6 +17,7 @@ use github_runner::{
         poller::RepoPoller,
         rate_limit::RepoRateLimits,
         rest::{DeleteRunnerResult, GitHubApi, GitHubRestClient, PollResult},
+        visibility::RepoVisibility,
     },
     reaper::ReaperQueue,
     slot::state::{RunnerRef, SlotState},
@@ -171,8 +172,8 @@ enum JobFailure {
 }
 
 impl GitHubApi for ScriptedApi {
-    fn preflight(&mut self, _repo: &RepoKey, _abort: &AtomicBool) -> Result<()> {
-        Ok(())
+    fn preflight(&mut self, _repo: &RepoKey, _abort: &AtomicBool) -> Result<RepoVisibility> {
+        Ok(RepoVisibility::Private)
     }
 
     fn poll_runs(
