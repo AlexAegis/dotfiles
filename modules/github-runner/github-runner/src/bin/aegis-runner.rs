@@ -25,11 +25,11 @@ use github_runner::{
     reconcile::{StaleRunnerScanner, reconcile_host_only},
     runtime_state::{SupervisorLock, Untrusted, read_status, trusted_snapshot},
     slot_files::{FsSlotStorage, SlotPaths},
-    supervisor::{Supervisor, SupervisorDeps, SupervisorSettings},
+    supervisor::{DrainSignals, Supervisor, SupervisorDeps, SupervisorSettings},
     systemd_units::{SUPERVISOR_SERVICE_UNIT, SystemdUnitControl, UnitActiveState, UnitControl},
 };
 use signal_hook::{
-    consts::signal::{SIGINT, SIGTERM, SIGUSR1},
+    consts::signal::{SIGINT, SIGTERM},
     flag,
 };
 
@@ -97,10 +97,9 @@ fn next_path(args: &mut impl Iterator<Item = String>, flag_name: &str) -> Result
 
 fn run_supervisor(args: &CliArgs) -> Result<()> {
     let sigterm = Arc::new(AtomicBool::new(false));
-    let sigusr1 = Arc::new(AtomicBool::new(false));
     flag::register(SIGTERM, Arc::clone(&sigterm))?;
     flag::register(SIGINT, Arc::clone(&sigterm))?;
-    flag::register(SIGUSR1, Arc::clone(&sigusr1))?;
+    let drain = DrainSignals::register()?;
 
     let _lock = SupervisorLock::acquire(&args.lock_path)?;
     let config = Config::from_file(&args.config_path)?;
@@ -149,7 +148,7 @@ fn run_supervisor(args: &CliArgs) -> Result<()> {
             idle: Box::new(idle),
         },
     );
-    supervisor.run(&sigterm, &sigusr1)
+    supervisor.run(&sigterm, &drain)
 }
 
 fn run_reconcile(args: &CliArgs) -> Result<()> {

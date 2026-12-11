@@ -10,6 +10,7 @@ use github_runner::{
     github::model::{GitHubRunner, WorkflowJob},
     runtime_state::StatusMode,
     slot::state::{RunningJob, SlotState},
+    supervisor::DrainSignals,
     systemd_units::UnitActiveState,
 };
 use tempfile::tempdir;
@@ -24,7 +25,7 @@ use crate::{
 
 const RUNNER_NAME: &str = "aegis-vm-box-s0-6553f100-1";
 
-fn api_with_queued_job(runners: Vec<GitHubRunner>) -> MockApi {
+pub fn api_with_queued_job(runners: Vec<GitHubRunner>) -> MockApi {
     let (runs, jobs) = queued_run_and_job();
     MockApi::new(MockApiState {
         runs,
@@ -34,7 +35,7 @@ fn api_with_queued_job(runners: Vec<GitHubRunner>) -> MockApi {
     })
 }
 
-fn busy_runner() -> GitHubRunner {
+pub fn busy_runner() -> GitHubRunner {
     GitHubRunner {
         id: 501,
         name: RUNNER_NAME.to_owned(),
@@ -46,7 +47,7 @@ fn busy_runner() -> GitHubRunner {
 #[test]
 fn should_name_the_polled_job_of_a_running_slot_in_the_status_file() {
     let clock = FakeClock::with_wall(1_700_000_000);
-    let (sigterm, sigusr1) = (AtomicBool::new(false), AtomicBool::new(false));
+    let (sigterm, drain) = (AtomicBool::new(false), DrainSignals::default());
     let mut api = api_with_queued_job(vec![busy_runner()]);
     let api_state = Arc::clone(&api.state);
     let resources = default_resources();
@@ -64,9 +65,9 @@ fn should_name_the_polled_job_of_a_running_slot_in_the_status_file() {
         Some(status_path.clone()),
     );
 
-    sup.step(&sigterm, &sigusr1);
+    sup.step(&sigterm, &drain);
     clock.advance(Duration::from_secs(4));
-    sup.step(&sigterm, &sigusr1);
+    sup.step(&sigterm, &drain);
     let unobserved = &status(&status_path).slots[0];
     assert_eq!(unobserved.state, "running");
     assert_eq!(unobserved.job, None);
@@ -80,7 +81,7 @@ fn should_name_the_polled_job_of_a_running_slot_in_the_status_file() {
         ..WorkflowJob::default()
     }];
     clock.advance(Duration::from_secs(11));
-    sup.step(&sigterm, &sigusr1);
+    sup.step(&sigterm, &drain);
 
     let expected = RunningJob {
         job_id: 100,
@@ -99,7 +100,7 @@ fn should_name_the_polled_job_of_a_running_slot_in_the_status_file() {
 #[test]
 fn should_show_the_failed_clean_of_a_slot_in_the_status_file() {
     let clock = FakeClock::with_wall(1_700_000_000);
-    let (sigterm, sigusr1) = (AtomicBool::new(false), AtomicBool::new(false));
+    let (sigterm, drain) = (AtomicBool::new(false), DrainSignals::default());
     let mut api = api_with_queued_job(Vec::new());
     let resources = default_resources();
     let mut units = RecordingUnits::new(MockUnitsState::default());
@@ -117,7 +118,7 @@ fn should_show_the_failed_clean_of_a_slot_in_the_status_file() {
         Some(status_path.clone()),
     );
 
-    sup.step(&sigterm, &sigusr1);
+    sup.step(&sigterm, &drain);
     assert!(matches!(sup.slots()[0], SlotState::Starting { .. }));
     assert_eq!(status(&status_path).slots[0].failures, None);
 
@@ -127,7 +128,7 @@ fn should_show_the_failed_clean_of_a_slot_in_the_status_file() {
         UnitActiveState::Inactive,
     );
     clock.advance(Duration::from_secs(1));
-    sup.step(&sigterm, &sigusr1);
+    sup.step(&sigterm, &drain);
 
     assert!(matches!(
         sup.slots()[0],
@@ -139,11 +140,11 @@ fn should_show_the_failed_clean_of_a_slot_in_the_status_file() {
 }
 
 fn assert_the_written_mode_until_the_exit(
-    raise_signal: impl Fn(&AtomicBool, &AtomicBool),
+    raise_signal: impl Fn(&AtomicBool, &DrainSignals),
     expected: StatusMode,
 ) {
     let clock = FakeClock::with_wall(1_700_000_000);
-    let (sigterm, sigusr1) = (AtomicBool::new(false), AtomicBool::new(false));
+    let (sigterm, drain) = (AtomicBool::new(false), DrainSignals::default());
     let mut api = api_with_queued_job(vec![busy_runner()]);
     let resources = default_resources();
     let mut units = RecordingUnits::new(MockUnitsState::default());
@@ -160,16 +161,16 @@ fn assert_the_written_mode_until_the_exit(
         &SharedIdle::idle(),
         Some(status_path.clone()),
     );
-    sup.step(&sigterm, &sigusr1);
+    sup.step(&sigterm, &drain);
     clock.advance(Duration::from_secs(4));
-    sup.step(&sigterm, &sigusr1);
+    sup.step(&sigterm, &drain);
     let running = status(&status_path);
     assert_eq!(running.mode, StatusMode::Active);
     assert_eq!(running.slots[0].state, "running");
 
-    raise_signal(&sigterm, &sigusr1);
+    raise_signal(&sigterm, &drain);
     clock.advance(Duration::from_secs(1));
-    assert!(!sup.step(&sigterm, &sigusr1));
+    assert!(!sup.step(&sigterm, &drain));
     assert_eq!(status(&status_path).mode, expected);
 
     units_state.lock().unwrap().states.insert(
@@ -178,7 +179,7 @@ fn assert_the_written_mode_until_the_exit(
     );
     let exited = (0..10).any(|_| {
         clock.advance(Duration::from_secs(1));
-        sup.step(&sigterm, &sigusr1)
+        sup.step(&sigterm, &drain)
     });
     assert!(exited);
     assert_eq!(status(&status_path).mode, expected);
@@ -187,7 +188,7 @@ fn assert_the_written_mode_until_the_exit(
 #[test]
 fn should_write_the_draining_mode_after_sigusr1_until_the_exit() {
     assert_the_written_mode_until_the_exit(
-        |_, sigusr1| sigusr1.store(true, Ordering::Release),
+        |_, drain| drain.drain_or_stop.store(true, Ordering::Release),
         StatusMode::Draining,
     );
 }

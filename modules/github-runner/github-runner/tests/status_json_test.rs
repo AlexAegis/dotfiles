@@ -47,6 +47,7 @@ fn should_write_the_status_file_with_its_field_names_and_mode_strings() {
             "mode": "shutting_down",
             "updated_unix_secs": 1_700_000_000,
             "base_image_age_warning": false,
+            "drain_only_signal": true,
             "idle": {
                 "host_state": "",
                 "host_busy_percent": null,
@@ -93,4 +94,23 @@ fn should_write_and_print_each_status_mode_as_its_string() {
             mode
         );
     }
+}
+
+#[test]
+fn should_read_a_status_file_without_the_drain_only_signal_as_false() {
+    let snapshot = StatusSnapshot::from_supervisor(
+        SupervisorMode::Active.into(),
+        &[SlotState::Idle],
+        1_700_000_000,
+        false,
+        IdleStatus::default(),
+    );
+    let mut older = serde_json::to_value(&snapshot).unwrap();
+    older
+        .as_object_mut()
+        .unwrap()
+        .remove("drain_only_signal")
+        .unwrap();
+    let read: StatusSnapshot = serde_json::from_value(older).unwrap();
+    assert!(!read.drain_only_signal);
 }

@@ -11,7 +11,7 @@ use github_runner::{
     github::model::{GitHubRunner, WorkflowJob, WorkflowRun},
     host_resources::ResourceSnapshot,
     slot::state::{SlotState, SupervisorMode},
-    supervisor::{Supervisor, SupervisorDeps, SupervisorSettings},
+    supervisor::{DrainSignals, Supervisor, SupervisorDeps, SupervisorSettings},
     systemd_units::UnitActiveState,
 };
 
@@ -71,7 +71,7 @@ pub fn make_sup<'a>(
 fn sigterm_during_three_repo_poll_aborts_remaining_repos_and_stops_slot_immediately() {
     let clock = FakeClock::with_wall(1_700_000_000);
     let sigterm = Arc::new(AtomicBool::new(false));
-    let sigusr1 = AtomicBool::new(false);
+    let drain = DrainSignals::default();
     let (runs, jobs) = queued_run_and_job();
     let mut api = MockApi::new(MockApiState {
         runs,
@@ -97,10 +97,10 @@ fn sigterm_during_three_repo_poll_aborts_remaining_repos_and_stops_slot_immediat
         &mut units,
         &storage,
     );
-    sup.step(&sigterm, &sigusr1);
+    sup.step(&sigterm, &drain);
     assert!(matches!(sup.slots()[0], SlotState::Starting { .. }));
     clock.advance(Duration::from_secs(4));
-    sup.step(&sigterm, &sigusr1);
+    sup.step(&sigterm, &drain);
     assert!(matches!(sup.slots()[0], SlotState::Running { .. }));
 
     {
@@ -112,7 +112,7 @@ fn sigterm_during_three_repo_poll_aborts_remaining_repos_and_stops_slot_immediat
     }
     clock.advance(Duration::from_secs(30));
 
-    assert!(!sup.step(&sigterm, &sigusr1));
+    assert!(!sup.step(&sigterm, &drain));
     assert!(sigterm.load(Ordering::Acquire));
     {
         let polled = &api_state.lock().unwrap().polled_repos;
@@ -135,12 +135,12 @@ fn sigterm_during_three_repo_poll_aborts_remaining_repos_and_stops_slot_immediat
 fn sigterm_during_jitconfig_skips_vm_start_and_prepare_failure_queues_reaper() {
     let clock = FakeClock::with_wall(1_700_000_000);
     let sigterm = Arc::new(AtomicBool::new(false));
-    let sigusr1 = AtomicBool::new(false);
+    let drain = DrainSignals::default();
     let (runs, jobs) = queued_run_and_job();
     let mut api = MockApi::new(MockApiState {
         runs: runs.clone(),
         jobs: jobs.clone(),
-        trigger_sigterm_on_jit: Some(Arc::clone(&sigterm)),
+        raise_flag_on_jit: Some(Arc::clone(&sigterm)),
         ..MockApiState::default()
     });
     let resources = default_resources();
@@ -155,7 +155,7 @@ fn sigterm_during_jitconfig_skips_vm_start_and_prepare_failure_queues_reaper() {
         &mut units,
         &storage,
     );
-    assert!(sup.step(&sigterm, &sigusr1));
+    assert!(sup.step(&sigterm, &drain));
     assert_eq!(sup.mode(), SupervisorMode::ShuttingDown);
     assert_eq!(sup.slots()[0], SlotState::Idle);
     assert_eq!(*storage.prepared.lock().unwrap(), Vec::<usize>::new());
@@ -180,16 +180,16 @@ fn sigterm_during_jitconfig_skips_vm_start_and_prepare_failure_queues_reaper() {
         &mut units2,
         &storage2,
     );
-    sup2.step(&sigterm2, &sigusr1);
+    sup2.step(&sigterm2, &drain);
     assert_eq!(sup2.slots()[0], SlotState::Idle);
     for _ in 0..9 {
         clock.advance(Duration::from_secs(1));
-        sup2.step(&sigterm2, &sigusr1);
+        sup2.step(&sigterm2, &drain);
     }
     assert_eq!(api2_state.lock().unwrap().deleted_ids, vec![501]);
     assert_eq!(api2_state.lock().unwrap().jit_calls, 1);
     clock.advance(Duration::from_secs(2));
-    sup2.step(&sigterm2, &sigusr1);
+    sup2.step(&sigterm2, &drain);
     assert_eq!(api2_state.lock().unwrap().jit_calls, 2);
 }
 
@@ -197,7 +197,7 @@ fn sigterm_during_jitconfig_skips_vm_start_and_prepare_failure_queues_reaper() {
 fn async_start_unit_with_pending_job_waits_before_treating_unit_as_exited() {
     let clock = FakeClock::with_wall(1_700_000_000);
     let sigterm = AtomicBool::new(false);
-    let sigusr1 = AtomicBool::new(false);
+    let drain = DrainSignals::default();
     let (runs, jobs) = queued_run_and_job();
     let mut api = MockApi::new(MockApiState {
         runs,
@@ -220,7 +220,7 @@ fn async_start_unit_with_pending_job_waits_before_treating_unit_as_exited() {
         &mut units,
         &storage,
     );
-    sup.step(&sigterm, &sigusr1);
+    sup.step(&sigterm, &drain);
     assert!(matches!(sup.slots()[0], SlotState::Starting { .. }));
     assert!(units_state.lock().unwrap().inhibited);
     assert!(
@@ -234,7 +234,7 @@ fn async_start_unit_with_pending_job_waits_before_treating_unit_as_exited() {
     api_state.lock().unwrap().runs.clear();
     api_state.lock().unwrap().jobs.clear();
     clock.advance(Duration::from_secs(1));
-    sup.step(&sigterm, &sigusr1);
+    sup.step(&sigterm, &drain);
     assert!(matches!(sup.slots()[0], SlotState::Starting { .. }));
     assert_eq!(*storage.cleaned.lock().unwrap(), Vec::<usize>::new());
 
@@ -243,7 +243,7 @@ fn async_start_unit_with_pending_job_waits_before_treating_unit_as_exited() {
         UnitActiveState::Failed,
     );
     clock.advance(Duration::from_secs(1));
-    sup.step(&sigterm, &sigusr1);
+    sup.step(&sigterm, &drain);
     assert!(matches!(sup.slots()[0], SlotState::Starting { .. }));
     assert_eq!(*storage.cleaned.lock().unwrap(), Vec::<usize>::new());
 
@@ -253,7 +253,7 @@ fn async_start_unit_with_pending_job_waits_before_treating_unit_as_exited() {
         .pending_jobs
         .insert("aegis-runner-vm@0.service".to_owned(), false);
     clock.advance(Duration::from_secs(15));
-    sup.step(&sigterm, &sigusr1);
+    sup.step(&sigterm, &drain);
     assert_eq!(sup.slots()[0], SlotState::Idle);
     assert_eq!(*storage.cleaned.lock().unwrap(), vec![0]);
 }
@@ -262,7 +262,7 @@ fn async_start_unit_with_pending_job_waits_before_treating_unit_as_exited() {
 fn draining_slot_polls_pickup_to_running_and_double_sigusr1_forces_shutdown() {
     let clock = FakeClock::with_wall(1_700_000_000);
     let sigterm = AtomicBool::new(false);
-    let sigusr1 = AtomicBool::new(false);
+    let drain = DrainSignals::default();
     let (runs, jobs) = queued_run_and_job();
     let mut api = MockApi::new(MockApiState {
         runs,
@@ -281,13 +281,13 @@ fn draining_slot_polls_pickup_to_running_and_double_sigusr1_forces_shutdown() {
         &mut units,
         &storage,
     );
-    sup.step(&sigterm, &sigusr1);
+    sup.step(&sigterm, &drain);
     clock.advance(Duration::from_secs(1));
-    sup.step(&sigterm, &sigusr1);
+    sup.step(&sigterm, &drain);
     assert!(matches!(sup.slots()[0], SlotState::WaitingForPickup { .. }));
 
-    sigusr1.store(true, Ordering::Release);
-    assert!(!sup.step(&sigterm, &sigusr1));
+    drain.drain_or_stop.store(true, Ordering::Release);
+    assert!(!sup.step(&sigterm, &drain));
     assert_eq!(sup.mode(), SupervisorMode::Draining);
 
     api_state.lock().unwrap().runners.push(GitHubRunner {
@@ -297,12 +297,12 @@ fn draining_slot_polls_pickup_to_running_and_double_sigusr1_forces_shutdown() {
         busy: true,
     });
     clock.advance(Duration::from_secs(4));
-    assert!(!sup.step(&sigterm, &sigusr1));
+    assert!(!sup.step(&sigterm, &drain));
     assert!(matches!(sup.slots()[0], SlotState::Running { .. }));
     assert_eq!(api_state.lock().unwrap().deleted_ids, Vec::<u64>::new());
 
-    sigusr1.store(true, Ordering::Release);
-    assert!(!sup.step(&sigterm, &sigusr1));
+    drain.drain_or_stop.store(true, Ordering::Release);
+    assert!(!sup.step(&sigterm, &drain));
     assert_eq!(sup.mode(), SupervisorMode::ShuttingDown);
     assert!(matches!(sup.slots()[0], SlotState::Stopping { .. }));
 }
@@ -311,7 +311,7 @@ fn draining_slot_polls_pickup_to_running_and_double_sigusr1_forces_shutdown() {
 fn runner_busy_vs_stale_jobs_prevents_duplicate_vm_and_startup_validates_memory() {
     let clock = FakeClock::with_wall(1_700_000_000);
     let sigterm = AtomicBool::new(false);
-    let sigusr1 = AtomicBool::new(false);
+    let drain = DrainSignals::default();
     let (runs, jobs) = queued_run_and_job();
     let mut api = MockApi::new(MockApiState {
         runs,
@@ -340,19 +340,19 @@ fn runner_busy_vs_stale_jobs_prevents_duplicate_vm_and_startup_validates_memory(
     sup.startup(&sigterm).unwrap();
     assert!(storage.swept.load(Ordering::Acquire));
 
-    sup.step(&sigterm, &sigusr1);
+    sup.step(&sigterm, &drain);
     assert!(matches!(sup.slots()[0], SlotState::Starting { .. }));
     assert!(matches!(sup.slots()[1], SlotState::Idle));
     assert!(units_state.lock().unwrap().inhibited);
     assert_eq!(units_state.lock().unwrap().killed, Vec::<String>::new());
 
     clock.advance(Duration::from_secs(4));
-    sup.step(&sigterm, &sigusr1);
+    sup.step(&sigterm, &drain);
     assert!(matches!(sup.slots()[0], SlotState::Running { .. }));
     assert!(matches!(sup.slots()[1], SlotState::Idle));
 
     clock.advance(Duration::from_secs(16));
-    sup.step(&sigterm, &sigusr1);
+    sup.step(&sigterm, &drain);
     assert!(matches!(sup.slots()[1], SlotState::Idle));
     assert_eq!(
         api_state

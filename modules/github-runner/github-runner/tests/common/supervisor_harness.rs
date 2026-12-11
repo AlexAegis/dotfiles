@@ -4,7 +4,7 @@ use github_runner::{
     config::{Config, VmSizing},
     github::model::{GitHubRunner, WorkflowJob, WorkflowRun},
     host_resources::ResourceSnapshot,
-    supervisor::{Supervisor, SupervisorDeps, SupervisorSettings},
+    supervisor::{DrainSignals, Supervisor, SupervisorDeps, SupervisorSettings},
 };
 
 use super::mock_supervisor::{
@@ -82,8 +82,8 @@ pub fn step_after(
     clock: &FakeClock,
     secs: u64,
     sigterm: &AtomicBool,
-    sigusr1: &AtomicBool,
+    drain: &DrainSignals,
 ) {
     clock.advance(Duration::from_secs(secs));
-    sup.step(sigterm, sigusr1);
+    sup.step(sigterm, drain);
 }

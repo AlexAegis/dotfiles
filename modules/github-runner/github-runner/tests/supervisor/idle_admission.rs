@@ -19,7 +19,7 @@ use github_runner::{
     host_resources::{HostResources, ResourceSnapshot},
     runtime_state::{StatusFile, StatusSnapshot, read_status},
     slot::state::SlotState,
-    supervisor::{Supervisor, SupervisorDeps, SupervisorSettings},
+    supervisor::{DrainSignals, Supervisor, SupervisorDeps, SupervisorSettings},
     systemd_units::UnitActiveState,
 };
 use jiff::Timestamp;
@@ -104,7 +104,7 @@ impl HostResources for FailingResources {
 #[test]
 fn should_hold_a_new_job_while_the_host_is_busy_and_start_it_when_idle() {
     let clock = FakeClock::with_wall(NOW);
-    let (sigterm, sigusr1) = (AtomicBool::new(false), AtomicBool::new(false));
+    let (sigterm, drain) = (AtomicBool::new(false), DrainSignals::default());
     let mut api = api_with_jobs(vec![queued_job(100, 0)]);
     let api_state = Arc::clone(&api.state);
     let resources = default_resources();
@@ -124,7 +124,7 @@ fn should_hold_a_new_job_while_the_host_is_busy_and_start_it_when_idle() {
         Some(status_path.clone()),
     );
     for _ in 0..3 {
-        sup.step(&sigterm, &sigusr1);
+        sup.step(&sigterm, &drain);
         clock.advance(Duration::from_secs(5));
     }
     assert_eq!(api_state.lock().unwrap().jit_calls, 0);
@@ -135,7 +135,7 @@ fn should_hold_a_new_job_while_the_host_is_busy_and_start_it_when_idle() {
     assert_eq!(held.idle.host_state, "busy");
 
     idle.idle.store(true, Ordering::Release);
-    sup.step(&sigterm, &sigusr1);
+    sup.step(&sigterm, &drain);
     assert_eq!(api_state.lock().unwrap().jit_calls, 1);
     let started = status(&status_path);
     assert_eq!(started.idle.host_state, "idle");
@@ -145,7 +145,7 @@ fn should_hold_a_new_job_while_the_host_is_busy_and_start_it_when_idle() {
 #[test]
 fn should_start_only_the_overdue_job_while_busy_and_none_after_its_vm_ends() {
     let clock = FakeClock::with_wall(NOW);
-    let (sigterm, sigusr1) = (AtomicBool::new(false), AtomicBool::new(false));
+    let (sigterm, drain) = (AtomicBool::new(false), DrainSignals::default());
     let mut api = api_with_jobs(vec![queued_job(100, 21), queued_job(101, 0)]);
     let api_state = Arc::clone(&api.state);
     let resources = default_resources();
@@ -156,7 +156,7 @@ fn should_start_only_the_overdue_job_while_busy_and_none_after_its_vm_ends() {
     let mut sup = supervisor(
         &clock, &mut api, &resources, &mut units, &storage, &idle, None,
     );
-    sup.step(&sigterm, &sigusr1);
+    sup.step(&sigterm, &drain);
     {
         let mut api = api_state.lock().unwrap();
         assert_eq!(api.jit_calls, 1);
@@ -171,7 +171,7 @@ fn should_start_only_the_overdue_job_while_busy_and_none_after_its_vm_ends() {
     }
     for _ in 0..4 {
         clock.advance(Duration::from_secs(5));
-        sup.step(&sigterm, &sigusr1);
+        sup.step(&sigterm, &drain);
     }
     assert!(matches!(sup.slots()[0], SlotState::Running { .. }));
 
@@ -183,7 +183,7 @@ fn should_start_only_the_overdue_job_while_busy_and_none_after_its_vm_ends() {
     );
     for _ in 0..12 {
         clock.advance(Duration::from_secs(5));
-        sup.step(&sigterm, &sigusr1);
+        sup.step(&sigterm, &drain);
     }
     assert_eq!(sup.slots()[0], SlotState::Idle);
     assert_eq!(api_state.lock().unwrap().jit_calls, 1);
@@ -192,7 +192,7 @@ fn should_start_only_the_overdue_job_while_busy_and_none_after_its_vm_ends() {
 #[test]
 fn should_release_the_sleep_block_of_waiting_jobs_when_draining_and_keep_measuring() {
     let clock = FakeClock::with_wall(NOW);
-    let (sigterm, sigusr1) = (AtomicBool::new(false), AtomicBool::new(false));
+    let (sigterm, drain) = (AtomicBool::new(false), DrainSignals::default());
     let mut api = api_with_jobs(vec![queued_job(100, 0)]);
     let resources = default_resources();
     let mut units = RecordingUnits::new(MockUnitsState::default());
@@ -202,16 +202,16 @@ fn should_release_the_sleep_block_of_waiting_jobs_when_draining_and_keep_measuri
     let mut sup = supervisor(
         &clock, &mut api, &resources, &mut units, &storage, &idle, None,
     );
-    sup.step(&sigterm, &sigusr1);
+    sup.step(&sigterm, &drain);
     assert!(units_state.lock().unwrap().inhibited);
-    sigusr1.store(true, Ordering::Release);
+    drain.drain_or_stop.store(true, Ordering::Release);
     clock.advance(Duration::from_secs(1));
-    sup.step(&sigterm, &sigusr1);
+    sup.step(&sigterm, &drain);
     assert!(!units_state.lock().unwrap().inhibited);
     let before = idle.observed.load(Ordering::Acquire);
     for _ in 0..3 {
         clock.advance(Duration::from_secs(1));
-        sup.step(&sigterm, &sigusr1);
+        sup.step(&sigterm, &drain);
     }
     assert_eq!(idle.observed.load(Ordering::Acquire), before + 3);
 }
@@ -219,7 +219,7 @@ fn should_release_the_sleep_block_of_waiting_jobs_when_draining_and_keep_measuri
 #[test]
 fn should_keep_the_sleep_block_and_the_waiting_jobs_through_a_rate_limit() {
     let clock = FakeClock::with_wall(NOW);
-    let (sigterm, sigusr1) = (AtomicBool::new(false), AtomicBool::new(false));
+    let (sigterm, drain) = (AtomicBool::new(false), DrainSignals::default());
     let mut api = api_with_jobs(vec![queued_job(100, 0)]);
     let api_state = Arc::clone(&api.state);
     let resources = default_resources();
@@ -238,12 +238,12 @@ fn should_keep_the_sleep_block_and_the_waiting_jobs_through_a_rate_limit() {
         &idle,
         Some(status_path.clone()),
     );
-    sup.step(&sigterm, &sigusr1);
+    sup.step(&sigterm, &drain);
     assert!(units_state.lock().unwrap().inhibited);
     api_state.lock().unwrap().poll_rate_limit = Some(Duration::from_secs(3600));
     for _ in 0..5 {
         clock.advance(Duration::from_secs(16));
-        sup.step(&sigterm, &sigusr1);
+        sup.step(&sigterm, &drain);
     }
     assert!(units_state.lock().unwrap().inhibited);
     assert_eq!(status(&status_path).idle.waiting_jobs, 1);
@@ -253,7 +253,7 @@ fn should_keep_the_sleep_block_and_the_waiting_jobs_through_a_rate_limit() {
 #[test]
 fn should_not_count_a_job_whose_slot_starts_as_waiting() {
     let clock = FakeClock::with_wall(NOW);
-    let (sigterm, sigusr1) = (AtomicBool::new(false), AtomicBool::new(false));
+    let (sigterm, drain) = (AtomicBool::new(false), DrainSignals::default());
     let mut api = api_with_jobs(vec![queued_job(100, 0)]);
     let api_state = Arc::clone(&api.state);
     let resources = default_resources();
@@ -271,11 +271,11 @@ fn should_not_count_a_job_whose_slot_starts_as_waiting() {
         &idle,
         Some(status_path.clone()),
     );
-    sup.step(&sigterm, &sigusr1);
+    sup.step(&sigterm, &drain);
     assert_eq!(api_state.lock().unwrap().jit_calls, 1);
     idle.idle.store(false, Ordering::Release);
     clock.advance(Duration::from_secs(1));
-    sup.step(&sigterm, &sigusr1);
+    sup.step(&sigterm, &drain);
     assert!(
         sup.slots()[0]
             .counts_against_queued_demand(clock.now(), Duration::ZERO)
@@ -289,7 +289,7 @@ fn should_not_count_a_job_whose_slot_starts_as_waiting() {
 #[test]
 fn should_count_waiting_jobs_when_the_resource_snapshot_fails() {
     let clock = FakeClock::with_wall(NOW);
-    let (sigterm, sigusr1) = (AtomicBool::new(false), AtomicBool::new(false));
+    let (sigterm, drain) = (AtomicBool::new(false), DrainSignals::default());
     let mut api = api_with_jobs(vec![queued_job(100, 0)]);
     let resources = FailingResources;
     let mut units = RecordingUnits::new(MockUnitsState::default());
@@ -307,7 +307,7 @@ fn should_count_waiting_jobs_when_the_resource_snapshot_fails() {
         &idle,
         Some(status_path.clone()),
     );
-    sup.step(&sigterm, &sigusr1);
+    sup.step(&sigterm, &drain);
     assert_eq!(status(&status_path).idle.waiting_jobs, 1);
     assert!(units_state.lock().unwrap().inhibited);
 }

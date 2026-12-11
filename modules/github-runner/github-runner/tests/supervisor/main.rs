@@ -1,6 +1,7 @@
 #[path = "../common/mock_supervisor.rs"]
 mod mock_supervisor;
 
+mod drain_signal;
 mod exit_refresh;
 mod idle_admission;
 mod job_status;

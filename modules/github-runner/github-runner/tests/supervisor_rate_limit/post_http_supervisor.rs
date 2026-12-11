@@ -8,7 +8,7 @@ use github_runner::{
     config::RepoKey,
     github::rest::DeleteRunnerResult,
     slot::state::{SlotDeadlines, SlotState},
-    supervisor::SupervisorSettings,
+    supervisor::{DrainSignals, SupervisorSettings},
 };
 
 use crate::{
@@ -32,7 +32,7 @@ fn repo_key(name: &str) -> RepoKey {
 fn slow_list_runners_anchors_rate_limit_to_post_http_clock_for_same_step_reaper_and_poller() {
     let clock = FakeClock::with_wall(1_700_000_000);
     let sigterm = AtomicBool::new(false);
-    let sigusr1 = AtomicBool::new(false);
+    let drain = DrainSignals::default();
     let repo1 = repo_key("repo-1");
     let repo2 = repo_key("repo-2");
     let mut api = MockApi::new(MockApiState {
@@ -63,8 +63,8 @@ fn slow_list_runners_anchors_rate_limit_to_post_http_clock_for_same_step_reaper_
     );
 
     sup.startup(&sigterm).unwrap();
-    sup.step(&sigterm, &sigusr1);
-    step_after(&mut sup, &clock, 7, &sigterm, &sigusr1);
+    sup.step(&sigterm, &drain);
+    step_after(&mut sup, &clock, 7, &sigterm, &drain);
     {
         let a = api_state.lock().unwrap();
         assert_eq!(a.deleted_ids, vec![999]);
@@ -81,7 +81,7 @@ fn slow_list_runners_anchors_rate_limit_to_post_http_clock_for_same_step_reaper_
             .insert(repo2.clone(), Duration::from_secs(10));
         a.delete_result = Ok(DeleteRunnerResult::Deleted);
     }
-    step_after(&mut sup, &clock, 18, &sigterm, &sigusr1);
+    step_after(&mut sup, &clock, 18, &sigterm, &drain);
     {
         let a = api_state.lock().unwrap();
         assert_eq!(a.deleted_ids, vec![999]);
@@ -95,7 +95,7 @@ fn slow_list_runners_anchors_rate_limit_to_post_http_clock_for_same_step_reaper_
         a.list_runners_errors.clear();
         a.list_runners_rate_limits.clear();
     }
-    step_after(&mut sup, &clock, 9, &sigterm, &sigusr1);
+    step_after(&mut sup, &clock, 9, &sigterm, &drain);
     {
         let a = api_state.lock().unwrap();
         assert_eq!(a.deleted_ids, vec![999]);
@@ -103,7 +103,7 @@ fn slow_list_runners_anchors_rate_limit_to_post_http_clock_for_same_step_reaper_
         assert_eq!(r2_polls, 1);
     }
 
-    step_after(&mut sup, &clock, 1, &sigterm, &sigusr1);
+    step_after(&mut sup, &clock, 1, &sigterm, &drain);
     {
         let a = api_state.lock().unwrap();
         assert_eq!(a.deleted_ids, vec![999, 999]);
@@ -115,7 +115,7 @@ fn slow_list_runners_anchors_rate_limit_to_post_http_clock_for_same_step_reaper_
 #[test]
 fn slow_jit_and_delete_actions_anchor_rate_limit_to_post_http_clock() {
     let sigterm = AtomicBool::new(false);
-    let sigusr1 = AtomicBool::new(false);
+    let drain = DrainSignals::default();
     let resources = default_resources();
 
     let jit_clock = FakeClock::with_wall(1_700_000_000);
@@ -140,7 +140,7 @@ fn slow_jit_and_delete_actions_anchor_rate_limit_to_post_http_clock() {
         &mut jit_units,
         &jit_storage,
     );
-    jit_sup.step(&sigterm, &sigusr1);
+    jit_sup.step(&sigterm, &drain);
     assert_eq!(jit_state.lock().unwrap().jit_calls, 1);
 
     {
@@ -148,11 +148,11 @@ fn slow_jit_and_delete_actions_anchor_rate_limit_to_post_http_clock() {
         a.jit_delay = None;
         a.jit_rate_limit = None;
     }
-    step_after(&mut jit_sup, &jit_clock, 9, &sigterm, &sigusr1);
+    step_after(&mut jit_sup, &jit_clock, 9, &sigterm, &drain);
     assert_eq!(jit_state.lock().unwrap().jit_calls, 1);
     assert_eq!(jit_state.lock().unwrap().polled_repos.len(), 1);
 
-    step_after(&mut jit_sup, &jit_clock, 1, &sigterm, &sigusr1);
+    step_after(&mut jit_sup, &jit_clock, 1, &sigterm, &drain);
     assert_eq!(jit_state.lock().unwrap().polled_repos.len(), 2);
     assert_eq!(jit_state.lock().unwrap().jit_calls, 2);
 
@@ -185,8 +185,8 @@ fn slow_jit_and_delete_actions_anchor_rate_limit_to_post_http_clock() {
         &del_storage,
     );
     del_sup.startup(&sigterm).unwrap();
-    del_sup.step(&sigterm, &sigusr1);
-    step_after(&mut del_sup, &del_clock, 5, &sigterm, &sigusr1);
+    del_sup.step(&sigterm, &drain);
+    step_after(&mut del_sup, &del_clock, 5, &sigterm, &drain);
     assert!(matches!(
         del_sup.slots()[0],
         SlotState::WaitingForPickup { .. }
@@ -199,7 +199,7 @@ fn slow_jit_and_delete_actions_anchor_rate_limit_to_post_http_clock() {
             retry_after: Duration::from_secs(10),
         });
     }
-    step_after(&mut del_sup, &del_clock, 10, &sigterm, &sigusr1);
+    step_after(&mut del_sup, &del_clock, 10, &sigterm, &drain);
     assert_eq!(del_state.lock().unwrap().deleted_ids, vec![999, 501]);
 
     {
@@ -207,10 +207,10 @@ fn slow_jit_and_delete_actions_anchor_rate_limit_to_post_http_clock() {
         a.delete_delay = None;
         a.delete_result = Ok(DeleteRunnerResult::Deleted);
     }
-    step_after(&mut del_sup, &del_clock, 9, &sigterm, &sigusr1);
+    step_after(&mut del_sup, &del_clock, 9, &sigterm, &drain);
     assert_eq!(del_state.lock().unwrap().deleted_ids, vec![999, 501]);
 
-    step_after(&mut del_sup, &del_clock, 1, &sigterm, &sigusr1);
+    step_after(&mut del_sup, &del_clock, 1, &sigterm, &drain);
     assert_eq!(
         del_state.lock().unwrap().deleted_ids,
         vec![999, 501, 501, 999]

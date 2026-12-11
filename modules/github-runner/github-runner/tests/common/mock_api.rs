@@ -25,7 +25,7 @@ pub struct MockApiState {
     pub polled_repos: Vec<RepoKey>,
     pub trigger_sigterm_on_first_poll: Option<Arc<AtomicBool>>,
     pub trigger_sigusr1_on_first_poll: Option<Arc<AtomicBool>>,
-    pub trigger_sigterm_on_jit: Option<Arc<AtomicBool>>,
+    pub raise_flag_on_jit: Option<Arc<AtomicBool>>,
     pub preflight_fail: bool,
     pub public_repos: BTreeSet<RepoKey>,
     pub runs: Vec<WorkflowRun>,
@@ -60,7 +60,7 @@ impl Default for MockApiState {
             polled_repos: Vec::new(),
             trigger_sigterm_on_first_poll: None,
             trigger_sigusr1_on_first_poll: None,
-            trigger_sigterm_on_jit: None,
+            raise_flag_on_jit: None,
             preflight_fail: false,
             public_repos: BTreeSet::new(),
             runs: Vec::new(),
@@ -220,7 +220,7 @@ impl GitHubApi for MockApi {
             bail!("HTTP 500");
         }
         guard.events.push(format!("jit:{runner_name}"));
-        if let Some(flag) = &guard.trigger_sigterm_on_jit {
+        if let Some(flag) = &guard.raise_flag_on_jit {
             flag.store(true, Ordering::Release);
         }
         let id = 500 + guard.jit_calls as u64;

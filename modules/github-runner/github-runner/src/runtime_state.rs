@@ -135,6 +135,8 @@ pub struct StatusSnapshot {
     pub updated_unix_secs: u64,
     pub base_image_age_warning: bool,
     #[serde(default)]
+    pub drain_only_signal: bool,
+    #[serde(default)]
     pub idle: IdleStatus,
     pub slots: Vec<SlotStatusSummary>,
 }
@@ -204,6 +206,7 @@ impl StatusSnapshot {
             mode,
             updated_unix_secs,
             base_image_age_warning,
+            drain_only_signal: true,
             idle,
             slots: summaries,
         }

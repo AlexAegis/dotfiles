@@ -25,9 +25,12 @@ use crate::{
         state::{SlotEvent, SlotState, SupervisorMode},
         transition::transition,
     },
-    supervisor::actions::{
-        ActionContext, ProvisionBackoff, SupervisorDeps, SupervisorSettings, execute_action,
-        log_err,
+    supervisor::{
+        actions::{
+            ActionContext, ProvisionBackoff, SupervisorDeps, SupervisorSettings, execute_action,
+            log_err,
+        },
+        signals::DrainSignals,
     },
     systemd_units::{UnitActiveState, VM_SLICE_UNIT, vm_unit_name},
 };
@@ -131,12 +134,12 @@ impl<'a> Supervisor<'a> {
         Ok(())
     }
 
-    pub fn run(&mut self, sigterm: &AtomicBool, sigusr1: &AtomicBool) -> Result<()> {
+    pub fn run(&mut self, sigterm: &AtomicBool, drain: &DrainSignals) -> Result<()> {
         if let Err(err) = self.startup(sigterm) {
             self.remove_status();
             return Err(err);
         }
-        while !self.step(sigterm, sigusr1) {
+        while !self.step(sigterm, drain) {
             self.deps.clock.sleep(self.settings.loop_tick);
         }
         self.deps.units.release_sleep_inhibit();
@@ -154,8 +157,8 @@ impl<'a> Supervisor<'a> {
         &self.slots
     }
 
-    pub fn step(&mut self, sigterm: &AtomicBool, sigusr1: &AtomicBool) -> bool {
-        self.process_signals(sigterm, sigusr1);
+    pub fn step(&mut self, sigterm: &AtomicBool, drain: &DrainSignals) -> bool {
+        self.process_signals(sigterm, drain);
         self.idle_reading = self.deps.idle.observe();
         if self.mode != SupervisorMode::Active {
             self.queue_wait = None;
@@ -193,26 +196,24 @@ impl<'a> Supervisor<'a> {
                     self.deps.clock,
                     sigterm,
                 );
-                self.process_signals(sigterm, sigusr1);
+                self.process_signals(sigterm, drain);
                 if self.mode == SupervisorMode::Active && !sigterm.load(Ordering::Acquire) {
                     self.schedule_idle_slots(sigterm);
                 }
             }
         }
-        if sigterm.load(Ordering::Acquire) || sigusr1.load(Ordering::Acquire) {
-            self.process_signals(sigterm, sigusr1);
-        }
+        self.process_signals(sigterm, drain);
         self.sync_sleep_inhibit();
         self.write_status(self.mode.into());
         self.is_exit_ready()
     }
 
-    fn process_signals(&mut self, sigterm: &AtomicBool, sigusr1: &AtomicBool) {
-        if sigterm.load(Ordering::Acquire) {
-            self.mode = SupervisorMode::ShuttingDown;
-        } else if sigusr1.swap(false, Ordering::AcqRel) {
-            self.mode = self.mode.on_drain_requested();
-        }
+    fn process_signals(&mut self, sigterm: &AtomicBool, drain: &DrainSignals) {
+        self.mode = if sigterm.load(Ordering::Acquire) {
+            SupervisorMode::ShuttingDown
+        } else {
+            drain.apply(self.mode)
+        };
         if self.mode == SupervisorMode::ShuttingDown && !self.shutdown_broadcast {
             self.shutdown_broadcast = true;
             for slot in 0..self.slots.len() {

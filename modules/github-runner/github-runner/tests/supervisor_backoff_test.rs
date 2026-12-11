@@ -15,7 +15,7 @@ use github_runner::{
     config::{Config, RepoKey},
     github::{model::GitHubRunner, rest::DeleteRunnerResult},
     slot::state::SlotState,
-    supervisor::SupervisorSettings,
+    supervisor::{DrainSignals, SupervisorSettings},
     systemd_units::UnitActiveState,
 };
 use harness::{
@@ -35,7 +35,7 @@ fn two_repo_single_slot_config() -> Config {
 fn async_early_vm_exit_from_starting_backs_off_exponentially_until_running() {
     let clock = FakeClock::with_wall(1_700_000_000);
     let sigterm = AtomicBool::new(false);
-    let sigusr1 = AtomicBool::new(false);
+    let drain = DrainSignals::default();
     let (runs, jobs) = queued_run_and_jobs(1);
     let mut api = MockApi::new(MockApiState {
         runs,
@@ -60,22 +60,22 @@ fn async_early_vm_exit_from_starting_backs_off_exponentially_until_running() {
         &storage,
     );
 
-    sup.step(&sigterm, &sigusr1);
+    sup.step(&sigterm, &drain);
     assert_eq!(api_state.lock().unwrap().jit_calls, 1);
     for _ in 0..10 {
         clock.advance(Duration::from_secs(1));
-        sup.step(&sigterm, &sigusr1);
+        sup.step(&sigterm, &drain);
     }
     assert_eq!(api_state.lock().unwrap().jit_calls, 1);
 
     clock.advance(Duration::from_secs(1));
-    sup.step(&sigterm, &sigusr1);
+    sup.step(&sigterm, &drain);
     assert_eq!(api_state.lock().unwrap().jit_calls, 2);
 
     clock.advance(Duration::from_secs(1));
-    sup.step(&sigterm, &sigusr1);
+    sup.step(&sigterm, &drain);
     clock.advance(Duration::from_secs(15));
-    sup.step(&sigterm, &sigusr1);
+    sup.step(&sigterm, &drain);
     assert_eq!(api_state.lock().unwrap().jit_calls, 2);
 
     units_state.lock().unwrap().start_override = None;
@@ -86,10 +86,10 @@ fn async_early_vm_exit_from_starting_backs_off_exponentially_until_running() {
         busy: true,
     });
     clock.advance(Duration::from_secs(6));
-    sup.step(&sigterm, &sigusr1);
+    sup.step(&sigterm, &drain);
     assert_eq!(api_state.lock().unwrap().jit_calls, 3);
     clock.advance(Duration::from_secs(4));
-    sup.step(&sigterm, &sigusr1);
+    sup.step(&sigterm, &drain);
     assert!(matches!(sup.slots()[0], SlotState::Running { .. }));
     assert!(units_state.lock().unwrap().inhibited);
 
@@ -102,12 +102,12 @@ fn async_early_vm_exit_from_starting_backs_off_exponentially_until_running() {
         guard.start_override = Some((UnitActiveState::Failed, false));
     }
     clock.advance(Duration::from_secs(1));
-    sup.step(&sigterm, &sigusr1);
+    sup.step(&sigterm, &drain);
     assert_eq!(api_state.lock().unwrap().jit_calls, 4);
     clock.advance(Duration::from_secs(1));
-    sup.step(&sigterm, &sigusr1);
+    sup.step(&sigterm, &drain);
     clock.advance(Duration::from_secs(10));
-    sup.step(&sigterm, &sigusr1);
+    sup.step(&sigterm, &drain);
     assert_eq!(api_state.lock().unwrap().jit_calls, 5);
     assert_eq!(storage.prepared.lock().unwrap().len(), 5);
     assert_ne!(*storage.cleaned.lock().unwrap(), Vec::<usize>::new());
@@ -121,7 +121,7 @@ fn async_early_vm_exit_from_starting_backs_off_exponentially_until_running() {
 fn waiting_for_pickup_early_inactive_and_failed_exits_back_off_both_repos() {
     let clock = FakeClock::with_wall(1_700_000_000);
     let sigterm = AtomicBool::new(false);
-    let sigusr1 = AtomicBool::new(false);
+    let drain = DrainSignals::default();
     let (runs, jobs) = queued_run_and_jobs(1);
     let mut api = MockApi::new(MockApiState {
         runs,
@@ -143,9 +143,9 @@ fn waiting_for_pickup_early_inactive_and_failed_exits_back_off_both_repos() {
         &storage,
     );
 
-    sup.step(&sigterm, &sigusr1);
+    sup.step(&sigterm, &drain);
     clock.advance(Duration::from_secs(1));
-    sup.step(&sigterm, &sigusr1);
+    sup.step(&sigterm, &drain);
     assert!(matches!(sup.slots()[0], SlotState::WaitingForPickup { .. }));
 
     units_state.lock().unwrap().states.insert(
@@ -154,15 +154,15 @@ fn waiting_for_pickup_early_inactive_and_failed_exits_back_off_both_repos() {
     );
     for _ in 0..10 {
         clock.advance(Duration::from_secs(1));
-        sup.step(&sigterm, &sigusr1);
+        sup.step(&sigterm, &drain);
     }
     assert_eq!(api_state.lock().unwrap().jit_calls, 1);
 
     clock.advance(Duration::from_secs(1));
-    sup.step(&sigterm, &sigusr1);
+    sup.step(&sigterm, &drain);
     assert_eq!(api_state.lock().unwrap().jit_calls, 2);
     clock.advance(Duration::from_secs(1));
-    sup.step(&sigterm, &sigusr1);
+    sup.step(&sigterm, &drain);
     assert!(matches!(sup.slots()[0], SlotState::WaitingForPickup { .. }));
 
     units_state.lock().unwrap().states.insert(
@@ -170,13 +170,13 @@ fn waiting_for_pickup_early_inactive_and_failed_exits_back_off_both_repos() {
         UnitActiveState::Failed,
     );
     clock.advance(Duration::from_secs(1));
-    sup.step(&sigterm, &sigusr1);
+    sup.step(&sigterm, &drain);
     clock.advance(Duration::from_secs(19));
-    sup.step(&sigterm, &sigusr1);
+    sup.step(&sigterm, &drain);
     assert_eq!(api_state.lock().unwrap().jit_calls, 2);
 
     clock.advance(Duration::from_secs(1));
-    sup.step(&sigterm, &sigusr1);
+    sup.step(&sigterm, &drain);
     assert_eq!(api_state.lock().unwrap().jit_calls, 3);
     {
         let u = units_state.lock().unwrap();
@@ -195,7 +195,7 @@ fn waiting_for_pickup_early_inactive_and_failed_exits_back_off_both_repos() {
 #[test]
 fn host_local_prepare_and_start_unit_failures_back_off_second_repo() {
     let sigterm = AtomicBool::new(false);
-    let sigusr1 = AtomicBool::new(false);
+    let drain = DrainSignals::default();
     let (runs, jobs) = queued_run_and_jobs(1);
     let resources = default_resources();
 
@@ -220,11 +220,11 @@ fn host_local_prepare_and_start_unit_failures_back_off_second_repo() {
     );
     sup_prep.startup(&sigterm).unwrap();
     assert!(storage_prep.swept.load(Ordering::Acquire));
-    sup_prep.step(&sigterm, &sigusr1);
+    sup_prep.step(&sigterm, &drain);
     assert_eq!(api_prep_state.lock().unwrap().jit_calls, 1);
     for _ in 0..9 {
         clock_prep.advance(Duration::from_secs(1));
-        sup_prep.step(&sigterm, &sigusr1);
+        sup_prep.step(&sigterm, &drain);
     }
     assert_eq!(api_prep_state.lock().unwrap().jit_calls, 1);
 
@@ -249,11 +249,11 @@ fn host_local_prepare_and_start_unit_failures_back_off_second_repo() {
         &mut units_start,
         &storage_start,
     );
-    sup_start.step(&sigterm, &sigusr1);
+    sup_start.step(&sigterm, &drain);
     assert_eq!(api_start_state.lock().unwrap().jit_calls, 1);
     for _ in 0..9 {
         clock_start.advance(Duration::from_secs(1));
-        sup_start.step(&sigterm, &sigusr1);
+        sup_start.step(&sigterm, &drain);
     }
     assert_eq!(api_start_state.lock().unwrap().jit_calls, 1);
 }
@@ -262,7 +262,7 @@ fn host_local_prepare_and_start_unit_failures_back_off_second_repo() {
 fn poller_rate_limits_defer_reaper_until_retry_after_expires() {
     let clock = FakeClock::with_wall(1_700_000_000);
     let sigterm = AtomicBool::new(false);
-    let sigusr1 = AtomicBool::new(false);
+    let drain = DrainSignals::default();
     let (runs, jobs) = queued_run_and_jobs(1);
     let mut api = MockApi::new(MockApiState {
         runs,
@@ -287,12 +287,12 @@ fn poller_rate_limits_defer_reaper_until_retry_after_expires() {
     );
 
     sup.startup(&sigterm).unwrap();
-    sup.step(&sigterm, &sigusr1);
+    sup.step(&sigterm, &drain);
     assert_eq!(api_state.lock().unwrap().deleted_ids, vec![999]);
 
-    step_after(&mut sup, &clock, 15, &sigterm, &sigusr1);
+    step_after(&mut sup, &clock, 15, &sigterm, &drain);
     assert_eq!(api_state.lock().unwrap().deleted_ids, vec![999]);
-    step_after(&mut sup, &clock, 44, &sigterm, &sigusr1);
+    step_after(&mut sup, &clock, 44, &sigterm, &drain);
     assert_eq!(api_state.lock().unwrap().deleted_ids, vec![999]);
 
     {
@@ -300,9 +300,9 @@ fn poller_rate_limits_defer_reaper_until_retry_after_expires() {
         a.poll_rate_limit = None;
         a.jobs_rate_limit = Some(Duration::from_secs(50));
     }
-    step_after(&mut sup, &clock, 1, &sigterm, &sigusr1);
+    step_after(&mut sup, &clock, 1, &sigterm, &drain);
     assert_eq!(api_state.lock().unwrap().deleted_ids, vec![999, 999]);
-    step_after(&mut sup, &clock, 30, &sigterm, &sigusr1);
+    step_after(&mut sup, &clock, 30, &sigterm, &drain);
     assert_eq!(api_state.lock().unwrap().deleted_ids, vec![999, 999]);
 
     {
@@ -310,7 +310,7 @@ fn poller_rate_limits_defer_reaper_until_retry_after_expires() {
         a.jobs_rate_limit = None;
         a.delete_result = Ok(DeleteRunnerResult::Deleted);
     }
-    step_after(&mut sup, &clock, 20, &sigterm, &sigusr1);
+    step_after(&mut sup, &clock, 20, &sigterm, &drain);
     assert_eq!(api_state.lock().unwrap().deleted_ids, vec![999, 999, 999]);
 }
 
@@ -318,7 +318,7 @@ fn poller_rate_limits_defer_reaper_until_retry_after_expires() {
 fn list_runners_rate_limits_throttle_same_step_without_stalling_sibling_repo() {
     let clock = FakeClock::with_wall(1_700_000_000);
     let sigterm = AtomicBool::new(false);
-    let sigusr1 = AtomicBool::new(false);
+    let drain = DrainSignals::default();
     let repo1 = RepoKey {
         owner: "example-org".to_owned(),
         name: "repo-1".to_owned(),
@@ -352,11 +352,11 @@ fn list_runners_rate_limits_throttle_same_step_without_stalling_sibling_repo() {
     );
 
     sup.startup(&sigterm).unwrap();
-    sup.step(&sigterm, &sigusr1);
+    sup.step(&sigterm, &drain);
     assert_eq!(api_state.lock().unwrap().deleted_ids, vec![999, 999]);
-    step_after(&mut sup, &clock, 1, &sigterm, &sigusr1);
-    step_after(&mut sup, &clock, 6, &sigterm, &sigusr1);
-    step_after(&mut sup, &clock, 1, &sigterm, &sigusr1);
+    step_after(&mut sup, &clock, 1, &sigterm, &drain);
+    step_after(&mut sup, &clock, 6, &sigterm, &drain);
+    step_after(&mut sup, &clock, 1, &sigterm, &drain);
     assert!(matches!(sup.slots()[0], SlotState::WaitingForPickup { .. }));
     assert!(matches!(sup.slots()[1], SlotState::WaitingForPickup { .. }));
 
@@ -365,7 +365,7 @@ fn list_runners_rate_limits_throttle_same_step_without_stalling_sibling_repo() {
         .unwrap()
         .list_runners_rate_limits
         .insert(repo1.clone(), Duration::from_secs(60));
-    step_after(&mut sup, &clock, 7, &sigterm, &sigusr1);
+    step_after(&mut sup, &clock, 7, &sigterm, &drain);
     assert!(matches!(sup.slots()[1], SlotState::WaitingForPickup { .. }));
     {
         let a = api_state.lock().unwrap();
@@ -392,7 +392,7 @@ fn list_runners_rate_limits_throttle_same_step_without_stalling_sibling_repo() {
         status: "online".to_owned(),
         busy: true,
     });
-    step_after(&mut sup, &clock, 3, &sigterm, &sigusr1);
+    step_after(&mut sup, &clock, 3, &sigterm, &drain);
     assert!(matches!(sup.slots()[1], SlotState::Running { .. }));
     let r1_lists_at_18 = runners_log
         .lock()

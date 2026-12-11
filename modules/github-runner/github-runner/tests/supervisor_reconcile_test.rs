@@ -17,7 +17,7 @@ use github_runner::{
     },
     host_resources::ResourceSnapshot,
     slot::state::{SlotDeadlines, SlotState, SupervisorMode},
-    supervisor::{Supervisor, SupervisorDeps, SupervisorSettings},
+    supervisor::{DrainSignals, Supervisor, SupervisorDeps, SupervisorSettings},
     systemd_units::UnitActiveState,
 };
 use mock_supervisor::{
@@ -88,27 +88,27 @@ fn drive_slot0_to_quarantined(
     clock: &FakeClock,
     api_state: &Arc<Mutex<MockApiState>>,
     sigterm: &AtomicBool,
-    sigusr1: &AtomicBool,
+    drain: &DrainSignals,
 ) {
-    sup.step(sigterm, sigusr1);
+    sup.step(sigterm, drain);
     assert!(matches!(sup.slots()[0], SlotState::Starting { .. }));
     api_state.lock().unwrap().runs.clear();
     api_state.lock().unwrap().jobs.clear();
 
     clock.advance(Duration::from_secs(1));
-    sup.step(sigterm, sigusr1);
+    sup.step(sigterm, drain);
     assert!(matches!(sup.slots()[0], SlotState::WaitingForPickup { .. }));
 
     clock.advance(Duration::from_secs(5));
-    sup.step(sigterm, sigusr1);
+    sup.step(sigterm, drain);
     assert!(matches!(sup.slots()[0], SlotState::Stopping { .. }));
 
     clock.advance(Duration::from_secs(20));
-    sup.step(sigterm, sigusr1);
+    sup.step(sigterm, drain);
     assert!(matches!(sup.slots()[0], SlotState::ForceKilling { .. }));
 
     clock.advance(Duration::from_secs(10));
-    sup.step(sigterm, sigusr1);
+    sup.step(sigterm, drain);
     assert!(matches!(sup.slots()[0], SlotState::QuarantinedUnit { .. }));
 }
 
@@ -118,7 +118,7 @@ fn two_slot_shutdown_with_quarantined_and_running_exits_bounded_within_45s() {
     let status_path = dir.path().join("status.json");
     let clock = FakeClock::with_wall(1_700_000_000);
     let sigterm = AtomicBool::new(false);
-    let sigusr1 = AtomicBool::new(false);
+    let drain = DrainSignals::default();
     let (runs, jobs) = queued_run_and_job();
     let mut api = MockApi::new(MockApiState {
         runs: runs.clone(),
@@ -154,7 +154,7 @@ fn two_slot_shutdown_with_quarantined_and_running_exits_bounded_within_45s() {
         &storage,
     );
 
-    drive_slot0_to_quarantined(&mut sup, &clock, &api_state, &sigterm, &sigusr1);
+    drive_slot0_to_quarantined(&mut sup, &clock, &api_state, &sigterm, &drain);
 
     {
         let mut guard = api_state.lock().unwrap();
@@ -163,9 +163,9 @@ fn two_slot_shutdown_with_quarantined_and_running_exits_bounded_within_45s() {
         guard.runners = vec![gh_runner(502, "aegis-vm-box-s1-6553f100-2", true)];
     }
     clock.advance(Duration::from_secs(2));
-    sup.step(&sigterm, &sigusr1);
+    sup.step(&sigterm, &drain);
     clock.advance(Duration::from_secs(3));
-    sup.step(&sigterm, &sigusr1);
+    sup.step(&sigterm, &drain);
     assert!(matches!(sup.slots()[1], SlotState::Running { .. }));
     assert!(units_state.lock().unwrap().inhibited);
 
@@ -179,7 +179,7 @@ fn two_slot_shutdown_with_quarantined_and_running_exits_bounded_within_45s() {
 
     sigterm.store(true, Ordering::Release);
     let mut ticks = 0u64;
-    while !sup.step(&sigterm, &sigusr1) {
+    while !sup.step(&sigterm, &drain) {
         clock.advance(Duration::from_secs(1));
         ticks += 1;
         assert!(ticks <= 40, "shutdown exceeded bounded timeout at {ticks}s");
@@ -209,7 +209,7 @@ fn two_slot_shutdown_with_quarantined_and_running_exits_bounded_within_45s() {
 fn sigusr1_drains_and_pickup_delete_503_still_cleans_local_slot() {
     let clock = FakeClock::with_wall(1_700_000_000);
     let sigterm = AtomicBool::new(false);
-    let sigusr1 = AtomicBool::new(false);
+    let drain = DrainSignals::default();
     let (runs, jobs) = queued_run_and_job();
     let mut api = MockApi::new(MockApiState {
         runs,
@@ -238,24 +238,24 @@ fn sigusr1_drains_and_pickup_delete_503_still_cleans_local_slot() {
         &mut units,
         &storage,
     );
-    sup.step(&sigterm, &sigusr1);
+    sup.step(&sigterm, &drain);
     clock.advance(Duration::from_secs(1));
-    sup.step(&sigterm, &sigusr1);
+    sup.step(&sigterm, &drain);
     assert!(matches!(sup.slots()[0], SlotState::WaitingForPickup { .. }));
 
-    sigusr1.store(true, Ordering::Release);
-    assert!(!sup.step(&sigterm, &sigusr1));
+    drain.drain_or_stop.store(true, Ordering::Release);
+    assert!(!sup.step(&sigterm, &drain));
     assert_eq!(sup.mode(), SupervisorMode::Draining);
 
     clock.advance(Duration::from_secs(11));
-    assert!(!sup.step(&sigterm, &sigusr1));
+    assert!(!sup.step(&sigterm, &drain));
     assert!(matches!(sup.slots()[0], SlotState::Stopping { .. }));
 
     units_state.lock().unwrap().states.insert(
         "aegis-runner-vm@0.service".to_owned(),
         UnitActiveState::Inactive,
     );
-    assert!(sup.step(&sigterm, &sigusr1));
+    assert!(sup.step(&sigterm, &drain));
     assert_eq!(sup.slots()[0], SlotState::Idle);
     assert_eq!(*storage.cleaned.lock().unwrap(), vec![0]);
 
@@ -280,7 +280,7 @@ fn sigusr1_drains_and_pickup_delete_503_still_cleans_local_slot() {
 #[test]
 fn reaper_runs_before_scheduling_and_periodic_stale_scan_reaps_orphans() {
     let sigterm = AtomicBool::new(false);
-    let sigusr1 = AtomicBool::new(false);
+    let drain = DrainSignals::default();
     let (runs, jobs) = queued_run_and_job();
     let resources = default_resources();
     let clock = FakeClock::with_wall(1_700_000_100);
@@ -310,7 +310,7 @@ fn reaper_runs_before_scheduling_and_periodic_stale_scan_reaps_orphans() {
         &storage,
     );
     sup.startup(&sigterm).unwrap();
-    sup.step(&sigterm, &sigusr1);
+    sup.step(&sigterm, &drain);
 
     let first_minted = {
         let guard = api_state.lock().unwrap();
@@ -334,14 +334,14 @@ fn reaper_runs_before_scheduling_and_periodic_stale_scan_reaps_orphans() {
         ];
     }
     clock.advance(Duration::from_secs(31));
-    sup.step(&sigterm, &sigusr1);
+    sup.step(&sigterm, &drain);
     assert_eq!(api_state.lock().unwrap().deleted_ids, vec![1, 999]);
 }
 
 #[test]
 fn sequential_supervisor_restarts_mint_distinct_runner_names_and_jit_rate_limit_backs_off() {
     let sigterm = AtomicBool::new(false);
-    let sigusr1 = AtomicBool::new(false);
+    let drain = DrainSignals::default();
     let (runs, jobs) = queued_run_and_job();
     let resources = default_resources();
 
@@ -364,7 +364,7 @@ fn sequential_supervisor_restarts_mint_distinct_runner_names_and_jit_rate_limit_
             &mut units,
             &storage,
         );
-        sup.step(&sigterm, &sigusr1);
+        sup.step(&sigterm, &drain);
         state.lock().unwrap().events[0].clone()
     };
     assert_ne!(mint_at(1_700_000_100), mint_at(1_700_000_200));
@@ -398,14 +398,14 @@ fn sequential_supervisor_restarts_mint_distinct_runner_names_and_jit_rate_limit_
         &storage,
     );
     for _ in 0..10 {
-        sup.step(&sigterm, &sigusr1);
+        sup.step(&sigterm, &drain);
         clock.advance(Duration::from_secs(1));
     }
     assert_eq!(state.lock().unwrap().jit_calls, 1);
 
     state.lock().unwrap().jit_rate_limit = None;
     clock.advance(Duration::from_secs(50));
-    sup.step(&sigterm, &sigusr1);
+    sup.step(&sigterm, &drain);
     assert_eq!(state.lock().unwrap().jit_calls, 3);
     assert!(matches!(sup.slots()[0], SlotState::Starting { .. }));
     assert!(matches!(sup.slots()[1], SlotState::Starting { .. }));

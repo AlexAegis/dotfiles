@@ -4,7 +4,7 @@ use std::{
     time::Duration,
 };
 
-use github_runner::config::RepoKey;
+use github_runner::{config::RepoKey, supervisor::DrainSignals};
 
 use crate::{
     lifecycle::{default_resources, make_sup, queued_run_and_job},
@@ -48,7 +48,7 @@ fn refused_mints(state: &Arc<Mutex<MockApiState>>) -> usize {
 fn should_stop_serving_a_repository_that_turned_public_and_serve_the_private_one() {
     let clock = FakeClock::with_wall(1_700_000_000);
     let sigterm = AtomicBool::new(false);
-    let sigusr1 = AtomicBool::new(false);
+    let drain = DrainSignals::default();
     let mut api = api_with_public_repo_1();
     let api_state = Arc::clone(&api.state);
     let resources = default_resources();
@@ -63,7 +63,7 @@ fn should_stop_serving_a_repository_that_turned_public_and_serve_the_private_one
         &storage,
     );
     for _ in 0..80 {
-        sup.step(&sigterm, &sigusr1);
+        sup.step(&sigterm, &drain);
         clock.advance(Duration::from_secs(15));
     }
     assert_eq!(refused_mints(&api_state), 1);
@@ -76,7 +76,7 @@ fn should_stop_serving_a_repository_that_turned_public_and_serve_the_private_one
 fn should_skip_a_public_repository_at_startup_and_serve_the_others() {
     let clock = FakeClock::with_wall(1_700_000_000);
     let sigterm = AtomicBool::new(false);
-    let sigusr1 = AtomicBool::new(false);
+    let drain = DrainSignals::default();
     let mut api = api_with_public_repo_1();
     let api_state = Arc::clone(&api.state);
     let resources = default_resources();
@@ -92,7 +92,7 @@ fn should_skip_a_public_repository_at_startup_and_serve_the_others() {
     );
     sup.startup(&sigterm).unwrap();
     for _ in 0..4 {
-        sup.step(&sigterm, &sigusr1);
+        sup.step(&sigterm, &drain);
         clock.advance(Duration::from_secs(15));
     }
     assert_eq!(polls_of(&api_state, "repo-1"), 0);
@@ -104,7 +104,7 @@ fn should_skip_a_public_repository_at_startup_and_serve_the_others() {
 fn should_refuse_a_public_repository_once_when_several_slots_take_its_jobs() {
     let clock = FakeClock::with_wall(1_700_000_000);
     let sigterm = AtomicBool::new(false);
-    let sigusr1 = AtomicBool::new(false);
+    let drain = DrainSignals::default();
     let mut api = api_with_public_repo_1();
     let api_state = Arc::clone(&api.state);
     {
@@ -125,7 +125,7 @@ fn should_refuse_a_public_repository_once_when_several_slots_take_its_jobs() {
         &storage,
     );
     for _ in 0..20 {
-        sup.step(&sigterm, &sigusr1);
+        sup.step(&sigterm, &drain);
         clock.advance(Duration::from_secs(15));
     }
     assert_eq!(refused_mints(&api_state), 1);

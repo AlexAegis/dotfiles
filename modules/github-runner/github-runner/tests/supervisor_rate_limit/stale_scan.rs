@@ -16,7 +16,7 @@ use github_runner::{
         visibility::RepoVisibility,
     },
     slot::state::SlotState,
-    supervisor::SupervisorSettings,
+    supervisor::{DrainSignals, SupervisorSettings},
 };
 
 use crate::{
@@ -44,7 +44,7 @@ fn count_repo(log: &Arc<Mutex<Vec<RepoKey>>>, repo: &RepoKey) -> usize {
 fn rate_limited_repo_stale_scan_does_not_amplify_healthy_sibling() {
     let clock = FakeClock::with_wall(1_700_000_000);
     let sigterm = AtomicBool::new(false);
-    let sigusr1 = AtomicBool::new(false);
+    let drain = DrainSignals::default();
     let repo1 = repo_key("repo-1");
     let repo2 = repo_key("repo-2");
     let runners_log = Arc::new(Mutex::new(Vec::new()));
@@ -74,9 +74,9 @@ fn rate_limited_repo_stale_scan_does_not_amplify_healthy_sibling() {
     assert_eq!(count_repo(&runners_log, &repo1), 1);
     assert_eq!(count_repo(&runners_log, &repo2), 1);
 
-    step_after(&mut sup, &clock, 5, &sigterm, &sigusr1);
-    step_after(&mut sup, &clock, 5, &sigterm, &sigusr1);
-    step_after(&mut sup, &clock, 5, &sigterm, &sigusr1);
+    step_after(&mut sup, &clock, 5, &sigterm, &drain);
+    step_after(&mut sup, &clock, 5, &sigterm, &drain);
+    step_after(&mut sup, &clock, 5, &sigterm, &drain);
 
     assert_eq!(count_repo(&runners_log, &repo1), 4);
     assert_eq!(count_repo(&runners_log, &repo2), 1);
@@ -86,7 +86,7 @@ fn rate_limited_repo_stale_scan_does_not_amplify_healthy_sibling() {
 fn poll_rate_limit_deferring_one_repo_stale_scan_does_not_rescan_sibling() {
     let clock = FakeClock::with_wall(1_700_000_000);
     let sigterm = AtomicBool::new(false);
-    let sigusr1 = AtomicBool::new(false);
+    let drain = DrainSignals::default();
     let repo1 = repo_key("repo-1");
     let repo2 = repo_key("repo-2");
     let runners_log = Arc::new(Mutex::new(Vec::new()));
@@ -121,14 +121,14 @@ fn poll_rate_limit_deferring_one_repo_stale_scan_does_not_rescan_sibling() {
         .unwrap()
         .poll_rate_limits
         .insert(repo1.clone(), Duration::from_secs(11));
-    step_after(&mut sup, &clock, 590, &sigterm, &sigusr1);
+    step_after(&mut sup, &clock, 590, &sigterm, &drain);
     api_state.lock().unwrap().poll_rate_limits.clear();
 
-    step_after(&mut sup, &clock, 10, &sigterm, &sigusr1);
+    step_after(&mut sup, &clock, 10, &sigterm, &drain);
     assert_eq!(count_repo(&runners_log, &repo1), 1);
     assert_eq!(count_repo(&runners_log, &repo2), 2);
 
-    step_after(&mut sup, &clock, 1, &sigterm, &sigusr1);
+    step_after(&mut sup, &clock, 1, &sigterm, &drain);
     assert_eq!(count_repo(&runners_log, &repo1), 2);
     assert_eq!(count_repo(&runners_log, &repo2), 2);
 }
@@ -137,7 +137,7 @@ fn poll_rate_limit_deferring_one_repo_stale_scan_does_not_rescan_sibling() {
 fn periodic_stale_scan_rate_limit_suppresses_due_reaper_entry_in_same_step() {
     let clock = FakeClock::with_wall(1_700_000_000);
     let sigterm = AtomicBool::new(false);
-    let sigusr1 = AtomicBool::new(false);
+    let drain = DrainSignals::default();
     let repo1 = repo_key("repo-1");
     let mut api = MockApi::new(MockApiState {
         runners: vec![stale_runner(999)],
@@ -163,7 +163,7 @@ fn periodic_stale_scan_rate_limit_suppresses_due_reaper_entry_in_same_step() {
     );
 
     sup.startup(&sigterm).unwrap();
-    sup.step(&sigterm, &sigusr1);
+    sup.step(&sigterm, &drain);
     assert_eq!(api_state.lock().unwrap().deleted_ids, vec![999]);
     assert_eq!(api_state.lock().unwrap().polled_repos.len(), 1);
 
@@ -173,16 +173,16 @@ fn periodic_stale_scan_rate_limit_suppresses_due_reaper_entry_in_same_step() {
             .insert(repo1, Duration::from_secs(45));
         a.delete_result = Ok(DeleteRunnerResult::Deleted);
     }
-    step_after(&mut sup, &clock, 15, &sigterm, &sigusr1);
+    step_after(&mut sup, &clock, 15, &sigterm, &drain);
     assert_eq!(api_state.lock().unwrap().deleted_ids, vec![999]);
     assert_eq!(api_state.lock().unwrap().polled_repos.len(), 1);
 
-    step_after(&mut sup, &clock, 44, &sigterm, &sigusr1);
+    step_after(&mut sup, &clock, 44, &sigterm, &drain);
     assert_eq!(api_state.lock().unwrap().deleted_ids, vec![999]);
     assert_eq!(api_state.lock().unwrap().polled_repos.len(), 1);
 
     api_state.lock().unwrap().list_runners_rate_limits.clear();
-    step_after(&mut sup, &clock, 1, &sigterm, &sigusr1);
+    step_after(&mut sup, &clock, 1, &sigterm, &drain);
     assert_eq!(api_state.lock().unwrap().deleted_ids, vec![999, 999]);
     assert_eq!(api_state.lock().unwrap().polled_repos.len(), 2);
 }
@@ -243,7 +243,7 @@ impl GitHubApi for FallbackInProgressRlApi {
 fn fallback_poll_rate_limit_records_limit_hides_demand_and_defers_reaper() {
     let clock = FakeClock::with_wall(1_700_000_000);
     let sigterm = AtomicBool::new(false);
-    let sigusr1 = AtomicBool::new(false);
+    let drain = DrainSignals::default();
     let repo1 = repo_key("repo-1");
     let mut cfg = single_slot_config();
     cfg.queued_fallback_secs = 30;
@@ -267,8 +267,8 @@ fn fallback_poll_rate_limit_records_limit_hides_demand_and_defers_reaper() {
     );
 
     sup.startup(&sigterm).unwrap();
-    sup.step(&sigterm, &sigusr1);
-    step_after(&mut sup, &clock, 15, &sigterm, &sigusr1);
+    sup.step(&sigterm, &drain);
+    step_after(&mut sup, &clock, 15, &sigterm, &drain);
     assert_eq!(api_state.lock().unwrap().deleted_ids, vec![999, 999]);
 
     let (runs, jobs) = queued_run_and_jobs(1);
@@ -280,18 +280,18 @@ fn fallback_poll_rate_limit_records_limit_hides_demand_and_defers_reaper() {
             .insert(repo1.clone(), Duration::from_secs(60));
         a.delete_result = Ok(DeleteRunnerResult::Deleted);
     }
-    step_after(&mut sup, &clock, 15, &sigterm, &sigusr1);
+    step_after(&mut sup, &clock, 15, &sigterm, &drain);
     assert_eq!(api_state.lock().unwrap().jit_calls, 0);
 
-    step_after(&mut sup, &clock, 15, &sigterm, &sigusr1);
+    step_after(&mut sup, &clock, 15, &sigterm, &drain);
     assert_eq!(api_state.lock().unwrap().deleted_ids, vec![999, 999]);
     assert_eq!(api_state.lock().unwrap().jit_calls, 0);
 
-    step_after(&mut sup, &clock, 44, &sigterm, &sigusr1);
+    step_after(&mut sup, &clock, 44, &sigterm, &drain);
     assert_eq!(api_state.lock().unwrap().deleted_ids, vec![999, 999]);
 
     api_state.lock().unwrap().fallback_rate_limits.clear();
-    step_after(&mut sup, &clock, 1, &sigterm, &sigusr1);
+    step_after(&mut sup, &clock, 1, &sigterm, &drain);
     assert_eq!(api_state.lock().unwrap().deleted_ids, vec![999, 999, 999]);
     assert_eq!(api_state.lock().unwrap().jit_calls, 1);
 

@@ -198,6 +198,7 @@ fn snapshot_in_mode(pid: u32, mode: StatusMode) -> StatusFile {
         mode,
         updated_unix_secs: 0,
         base_image_age_warning: false,
+        drain_only_signal: true,
         idle: IdleStatus::default(),
         slots: Vec::new(),
     })

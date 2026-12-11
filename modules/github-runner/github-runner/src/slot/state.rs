@@ -28,6 +28,14 @@ impl SupervisorMode {
             Self::Draining | Self::ShuttingDown => Self::ShuttingDown,
         }
     }
+
+    #[must_use]
+    pub const fn on_drain_only_requested(self) -> Self {
+        match self {
+            Self::Active | Self::Draining => Self::Draining,
+            Self::ShuttingDown => Self::ShuttingDown,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

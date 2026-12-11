@@ -13,7 +13,7 @@ use github_runner::{
         visibility::RepoVisibility,
     },
     runtime_state::{StatusFile, StatusMode, StatusSnapshot, read_status},
-    supervisor::{Supervisor, SupervisorDeps, SupervisorSettings},
+    supervisor::{DrainSignals, Supervisor, SupervisorDeps, SupervisorSettings},
     systemd_units::{ServiceStatus, UnitControl, VM_SLICE_UNIT},
 };
 use tempfile::tempdir;
@@ -229,7 +229,7 @@ fn should_write_the_starting_mode_before_each_startup_phase_and_the_active_mode_
 #[test]
 fn should_leave_no_status_file_after_a_failed_preflight() {
     let clock = FakeClock::with_wall(1_700_000_000);
-    let (sigterm, sigusr1) = (AtomicBool::new(false), AtomicBool::new(false));
+    let (sigterm, drain) = (AtomicBool::new(false), DrainSignals::default());
     let mut api = MockApi::new(MockApiState {
         preflight_fail: true,
         ..MockApiState::default()
@@ -249,6 +249,6 @@ fn should_leave_no_status_file_after_a_failed_preflight() {
         Some(status_path.clone()),
     );
 
-    assert!(sup.run(&sigterm, &sigusr1).is_err());
+    assert!(sup.run(&sigterm, &drain).is_err());
     assert_eq!(read_status(&status_path).unwrap(), StatusFile::Missing);
 }

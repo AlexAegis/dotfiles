@@ -220,8 +220,20 @@ Before the token expires, encrypt its replacement with step 2 and run
 
 Send `SIGUSR1`
 (`sudo systemctl kill --kill-whom=main -s SIGUSR1 aegis-runner.service`) to
-drain active slots without accepting new jobs. A second `SIGUSR1` or
-`systemctl stop` stops active slots immediately within `TimeoutStopSec=45`.
+drain active slots without accepting new jobs. Send `SIGUSR2`
+(`sudo systemctl kill --kill-whom=main -s SIGUSR2 aegis-runner.service`) to
+drain without a stop of the running jobs, also when it comes again. After
+either drain, the supervisor exits when the last job ends.
+
+A `SIGUSR1` during a drain, also one after a `SIGUSR2`, or `systemctl stop`
+stops active slots immediately within `TimeoutStopSec=45`. The supervisor
+can take two signals in one read, so send this `SIGUSR1` after
+`aegis-runner status` shows `mode=draining`.
+
+A supervisor that predates `SIGUSR2` support terminates on `SIGUSR2`, the
+default action of the signal. Its restart (`Restart=on-failure`) then stops
+the running jobs. Before you send `SIGUSR2`, check that
+`/run/aegis-runner/status.json` contains `"drain_only_signal": true`.
 
 ## Base Image Build And Refresh
 

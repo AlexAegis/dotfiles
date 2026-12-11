@@ -3,7 +3,9 @@ use std::{
     time::Duration,
 };
 
-use github_runner::{slot::state::SlotState, systemd_units::UnitActiveState};
+use github_runner::{
+    slot::state::SlotState, supervisor::DrainSignals, systemd_units::UnitActiveState,
+};
 
 use crate::{
     lifecycle::{default_resources, make_sup, queued_run_and_job},
@@ -16,7 +18,7 @@ use crate::{
 fn waiting_for_pickup_exit_refreshes_poller_at_backoff_expiry_before_relaunch() {
     let clock = FakeClock::with_wall(1_700_000_000);
     let sigterm = AtomicBool::new(false);
-    let sigusr1 = AtomicBool::new(false);
+    let drain = DrainSignals::default();
     let (runs, jobs) = queued_run_and_job();
     let mut cfg = test_config(&["repo-1"]);
     cfg.max_concurrent_vms = 1;
@@ -34,12 +36,12 @@ fn waiting_for_pickup_exit_refreshes_poller_at_backoff_expiry_before_relaunch() 
     let storage = MockStorage::default();
     let mut sup = make_sup(cfg, &clock, &mut api, &resources, &mut units, &storage);
 
-    sup.step(&sigterm, &sigusr1);
+    sup.step(&sigterm, &drain);
     assert!(matches!(sup.slots()[0], SlotState::Starting { .. }));
     assert_eq!(api_state.lock().unwrap().jit_calls, 1);
 
     clock.advance(Duration::from_secs(1));
-    sup.step(&sigterm, &sigusr1);
+    sup.step(&sigterm, &drain);
     assert!(matches!(sup.slots()[0], SlotState::WaitingForPickup { .. }));
 
     {
@@ -52,12 +54,12 @@ fn waiting_for_pickup_exit_refreshes_poller_at_backoff_expiry_before_relaunch() 
         UnitActiveState::Inactive,
     );
     clock.advance(Duration::from_secs(3));
-    sup.step(&sigterm, &sigusr1);
+    sup.step(&sigterm, &drain);
     assert_eq!(sup.slots()[0], SlotState::Idle);
     assert_eq!(api_state.lock().unwrap().jit_calls, 1);
 
     clock.advance(Duration::from_secs(10));
-    sup.step(&sigterm, &sigusr1);
+    sup.step(&sigterm, &drain);
     assert_eq!(sup.slots()[0], SlotState::Idle);
     assert_eq!(api_state.lock().unwrap().jit_calls, 1);
     assert_eq!(api_state.lock().unwrap().polled_repos.len(), 2);
@@ -67,7 +69,7 @@ fn waiting_for_pickup_exit_refreshes_poller_at_backoff_expiry_before_relaunch() 
 fn stopping_exit_after_pickup_timeout_refreshes_poller_before_relaunch() {
     let clock = FakeClock::with_wall(1_700_000_000);
     let sigterm = AtomicBool::new(false);
-    let sigusr1 = AtomicBool::new(false);
+    let drain = DrainSignals::default();
     let (runs, jobs) = queued_run_and_job();
     let mut cfg = test_config(&["repo-1"]);
     cfg.max_concurrent_vms = 1;
@@ -86,16 +88,16 @@ fn stopping_exit_after_pickup_timeout_refreshes_poller_before_relaunch() {
     let storage = MockStorage::default();
     let mut sup = make_sup(cfg, &clock, &mut api, &resources, &mut units, &storage);
 
-    sup.step(&sigterm, &sigusr1);
+    sup.step(&sigterm, &drain);
     assert!(matches!(sup.slots()[0], SlotState::Starting { .. }));
     assert_eq!(api_state.lock().unwrap().jit_calls, 1);
 
     clock.advance(Duration::from_secs(1));
-    sup.step(&sigterm, &sigusr1);
+    sup.step(&sigterm, &drain);
     assert!(matches!(sup.slots()[0], SlotState::WaitingForPickup { .. }));
 
     clock.advance(Duration::from_secs(90));
-    sup.step(&sigterm, &sigusr1);
+    sup.step(&sigterm, &drain);
     assert!(matches!(sup.slots()[0], SlotState::Stopping { .. }));
 
     {
@@ -108,7 +110,7 @@ fn stopping_exit_after_pickup_timeout_refreshes_poller_before_relaunch() {
         UnitActiveState::Inactive,
     );
     clock.advance(Duration::from_secs(1));
-    sup.step(&sigterm, &sigusr1);
+    sup.step(&sigterm, &drain);
     assert_eq!(sup.slots()[0], SlotState::Idle);
     assert_eq!(api_state.lock().unwrap().jit_calls, 1);
     assert_eq!(api_state.lock().unwrap().polled_repos.len(), 2);
@@ -118,7 +120,7 @@ fn stopping_exit_after_pickup_timeout_refreshes_poller_before_relaunch() {
 fn starting_exit_refreshes_poller_at_backoff_expiry_before_relaunch() {
     let clock = FakeClock::with_wall(1_700_000_000);
     let sigterm = AtomicBool::new(false);
-    let sigusr1 = AtomicBool::new(false);
+    let drain = DrainSignals::default();
     let (runs, jobs) = queued_run_and_job();
     let mut cfg = test_config(&["repo-1"]);
     cfg.max_concurrent_vms = 1;
@@ -139,7 +141,7 @@ fn starting_exit_refreshes_poller_at_backoff_expiry_before_relaunch() {
     let storage = MockStorage::default();
     let mut sup = make_sup(cfg, &clock, &mut api, &resources, &mut units, &storage);
 
-    sup.step(&sigterm, &sigusr1);
+    sup.step(&sigterm, &drain);
     assert!(matches!(sup.slots()[0], SlotState::Starting { .. }));
     assert_eq!(api_state.lock().unwrap().jit_calls, 1);
 
@@ -159,11 +161,11 @@ fn starting_exit_refreshes_poller_at_backoff_expiry_before_relaunch() {
             .insert("aegis-runner-vm@0.service".to_owned(), false);
     }
     clock.advance(Duration::from_secs(4));
-    sup.step(&sigterm, &sigusr1);
+    sup.step(&sigterm, &drain);
     assert_eq!(sup.slots()[0], SlotState::Idle);
 
     clock.advance(Duration::from_secs(10));
-    sup.step(&sigterm, &sigusr1);
+    sup.step(&sigterm, &drain);
     assert_eq!(sup.slots()[0], SlotState::Idle);
     assert_eq!(api_state.lock().unwrap().jit_calls, 1);
     assert_eq!(api_state.lock().unwrap().polled_repos.len(), 2);
