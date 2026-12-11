@@ -20,16 +20,33 @@ fail() {
 
 rules="$tmp/rules.d"
 copies="$tmp/share"
-check="$tmp/rule-check.sh"
+main_rule=50-aegis-runner.rules
+owner_rule=51-aegis-runner-owner.rules
+main_check="$tmp/main-rule-check.sh"
+owner_check="$tmp/owner-rule-check.sh"
 
-{
-	sed -n '/^needs_install() {$/,/^}$/p' "$condition"
-	printf 'if\n'
-	grep -F '50-aegis-runner.rules' "$condition" | sed '$s/ ||$//'
-	printf 'then exit 0; else exit 1; fi\n'
-} | sed -e "s#/etc/polkit-1/rules.d#$rules#g" \
-	-e "s#/usr/local/share/aegis-runner#$copies#g" \
-	-e "s#root:root#$(id -un):$(id -gn)#g" >"$check"
+write_check() {
+	{
+		sed -n '/^[a-z_]*() {$/,/^}$/p' "$condition"
+		grep '^owner_rule=' "$condition"
+		printf 'if\n'
+		grep -F "$1" "$condition" | sed '$s/ ||$//'
+		printf 'then exit 0; else exit 1; fi\n'
+	} | sed -e "s#/etc/polkit-1/rules.d#$rules#g" \
+		-e "s#/usr/local/share/aegis-runner#$copies#g" \
+		-e "s#root:root#$(id -un):$(id -gn)#g" >"$2"
+}
+
+write_check "$main_rule" "$main_check"
+write_check "$owner_rule" "$owner_check"
+
+owner_text_for() {
+	env SUDO_USER="$1" sh "$mod/resources/render-owner-rule.sh"
+}
+
+main_text=$(cat "$mod/resources/$main_rule")
+owner_text=$(owner_text_for owner_1)
+other_owner_text=$(owner_text_for owner_2)
 
 reset_folders() {
 	chmod 0755 "$rules" 2>/dev/null
@@ -38,20 +55,16 @@ reset_folders() {
 }
 
 place() {
-	folder="$1"
-	content="$2"
-	if [ "$content" = rule ]; then
-		cp "$mod/resources/50-aegis-runner.rules" "$folder/50-aegis-runner.rules"
-	else
-		printf '%s\n' "$content" >"$folder/50-aegis-runner.rules"
-	fi
-	chmod 0644 "$folder/50-aegis-runner.rules"
+	printf '%s\n' "$3" >"$1/$2"
+	chmod 0644 "$1/$2"
 }
 
 expect() {
-	label="$1"
-	want="$2"
-	(cd "$mod" && sh "$check")
+	check="$1"
+	owner="$2"
+	label="$3"
+	want="$4"
+	(cd "$mod" && env SUDO_USER="$owner" sh "$check" 2>/dev/null)
 	got=$?
 	if [ "$got" -eq "$want" ]; then
 		pass "$label"
@@ -60,52 +73,130 @@ expect() {
 	fi
 }
 
-if grep -Fc '50-aegis-runner.rules' "$condition" | grep -qx 2; then
-	pass "2.root.sh.condition checks the polkit rule and its copy"
-else
-	fail "2.root.sh.condition does not have one line for the rule and one for its copy"
-fi
+expect_main() {
+	expect "$main_check" owner_1 "$@"
+}
+
+expect_owner() {
+	expect "$owner_check" owner_1 "owner rule: $1" "$2"
+}
+
+expect_root() {
+	expect "$owner_check" root "owner rule as root: $1" "$2"
+}
+
+for rule in "$main_rule" "$owner_rule"; do
+	if grep -Fc "$rule" "$condition" | grep -qx 2; then
+		pass "2.root.sh.condition checks $rule and its copy"
+	else
+		fail "2.root.sh.condition does not have one line for $rule and one for its copy"
+	fi
+done
 
 reset_folders
-place "$copies" rule
-place "$rules" rule
-expect "rule and copy equal: skip" 1
+place "$copies" "$main_rule" "$main_text"
+place "$rules" "$main_rule" "$main_text"
+expect_main "rule and copy equal: skip" 1
 
 reset_folders
-place "$rules" rule
-expect "no copy: run" 0
+place "$rules" "$main_rule" "$main_text"
+expect_main "no copy: run" 0
 
 reset_folders
-place "$copies" old
-place "$rules" old
-expect "copy of an older rule: run" 0
+place "$copies" "$main_rule" old
+place "$rules" "$main_rule" old
+expect_main "copy of an older rule: run" 0
 
 reset_folders
-place "$copies" rule
-chmod 0600 "$copies/50-aegis-runner.rules"
-place "$rules" rule
-expect "copy with mode 600: run" 0
+place "$copies" "$main_rule" "$main_text"
+chmod 0600 "$copies/$main_rule"
+place "$rules" "$main_rule" "$main_text"
+expect_main "copy with mode 600: run" 0
 
 reset_folders
-place "$copies" rule
-place "$rules" old
-expect "installed rule older than its copy: run" 0
+place "$copies" "$main_rule" "$main_text"
+place "$rules" "$main_rule" old
+expect_main "installed rule older than its copy: run" 0
 
 reset_folders
-place "$copies" rule
-expect "installed rule missing: run" 0
+place "$copies" "$main_rule" "$main_text"
+expect_main "installed rule missing: run" 0
 
 reset_folders
-place "$copies" rule
+place "$copies" "$main_rule" "$main_text"
 rmdir "$rules"
-expect "rules folder missing: run" 0
+expect_main "rules folder missing: run" 0
+
+reset_folders
+place "$copies" "$owner_rule" "$owner_text"
+place "$rules" "$owner_rule" "$owner_text"
+expect_owner "rule and copy equal: skip" 1
+
+reset_folders
+place "$rules" "$owner_rule" "$owner_text"
+expect_owner "no copy: run" 0
+
+reset_folders
+place "$copies" "$owner_rule" "$other_owner_text"
+place "$rules" "$owner_rule" "$other_owner_text"
+expect_owner "copy of the rule of another user: run" 0
+
+reset_folders
+place "$copies" "$owner_rule" "$owner_text"
+place "$rules" "$owner_rule" "$other_owner_text"
+expect_owner "installed rule differs from its copy: run" 0
+
+reset_folders
+place "$copies" "$owner_rule" "$owner_text"
+expect_owner "installed rule missing: run" 0
+
+reset_folders
+place "$copies" "$owner_rule" "$owner_text"
+rmdir "$rules"
+expect_owner "rules folder missing: run" 0
+
+reset_folders
+expect_root "no rule and no copy: skip" 1
+
+reset_folders
+place "$copies" "$owner_rule" "$owner_text"
+expect_root "copy left: run" 0
+
+reset_folders
+place "$rules" "$owner_rule" "$owner_text"
+expect_root "installed rule left: run" 0
+
+reset_folders
+expect "$owner_check" Owner "owner rule: refused name: fail" 2
 
 if [ "$(id -u)" -ne 0 ]; then
 	reset_folders
-	place "$copies" rule
-	place "$rules" old
+	place "$copies" "$main_rule" "$main_text"
+	place "$rules" "$main_rule" old
 	chmod 0000 "$rules"
-	expect "rules folder not searchable, copy equal: skip" 1
+	expect_main "rules folder not searchable, copy equal: skip" 1
+
+	reset_folders
+	place "$copies" "$owner_rule" "$owner_text"
+	place "$rules" "$owner_rule" "$other_owner_text"
+	chmod 0000 "$rules"
+	expect_owner "rules folder not searchable, copy equal: skip" 1
+
+	reset_folders
+	place "$copies" "$owner_rule" "$other_owner_text"
+	place "$rules" "$owner_rule" "$owner_text"
+	chmod 0000 "$rules"
+	expect_owner "rules folder not searchable, copy of another user: run" 0
+
+	reset_folders
+	place "$rules" "$owner_rule" "$owner_text"
+	chmod 0000 "$rules"
+	expect_owner "rules folder not searchable, no copy: run" 0
+
+	reset_folders
+	place "$rules" "$owner_rule" "$owner_text"
+	chmod 0000 "$rules"
+	expect_root "rules folder not searchable, no copy: skip" 1
 fi
 
 [ "$failures" -eq 0 ] || {

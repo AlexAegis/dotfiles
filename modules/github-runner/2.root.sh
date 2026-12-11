@@ -2,6 +2,7 @@
 set -eu
 
 bin_dir="${XDG_DATA_HOME:?}/github-runner/bin"
+owner_rule=$(sh ./resources/render-owner-rule.sh)
 
 install -Dm 0755 "$bin_dir/aegis-runner" \
 	/usr/local/libexec/aegis-runner/aegis-runner
@@ -40,6 +41,14 @@ install -Dm 0644 ./resources/50-aegis-runner.rules \
 	/etc/polkit-1/rules.d/50-aegis-runner.rules
 install -Dm 0644 ./resources/50-aegis-runner.rules \
 	/usr/local/share/aegis-runner/50-aegis-runner.rules
+for owner_rule_file in /etc/polkit-1/rules.d/51-aegis-runner-owner.rules \
+	/usr/local/share/aegis-runner/51-aegis-runner-owner.rules; do
+	if [ -n "$owner_rule" ]; then
+		printf '%s\n' "$owner_rule" | install -Dm 0644 /dev/stdin "$owner_rule_file"
+	else
+		rm -f "$owner_rule_file"
+	fi
+done
 
 install -Dm 0644 ./resources/aegis-runner.service \
 	/etc/systemd/system/aegis-runner.service

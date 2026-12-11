@@ -142,6 +142,11 @@ test_polkit_rule() {
 		pass "polkit JS runtime check skipped (no bun or node)"
 		return
 	fi
+	owner_rule="$tmp/51-aegis-runner-owner.rules"
+	env SUDO_USER=owner_1 sh "$res/render-owner-rule.sh" >"$owner_rule" || {
+		fail "render-owner-rule.sh failed for owner_1"
+		return
+	}
 
 	cat <<'EOF' >"$tmp/check-polkit.js"
 const fs = require("fs");
@@ -150,10 +155,13 @@ globalThis.polkit = {
 	Result: { YES: "YES", NO: "NO", NOT_HANDLED: "NOT_HANDLED" },
 	addRule(fn) { rules.push(fn); },
 };
-eval(fs.readFileSync(process.argv[2], "utf8"));
-function check(user, id, unit, verb, expected) {
+for (const file of process.argv.slice(2)) {
+	eval(fs.readFileSync(file, "utf8"));
+}
+const desktop = { local: true, active: true };
+function check(user, id, unit, verb, expected, seat = {}) {
 	const action = { id, lookup: (k) => (k === "unit" ? unit : k === "verb" ? verb : "") };
-	const subject = { user };
+	const subject = { user, local: false, active: false, ...seat };
 	let got = "NOT_HANDLED";
 	for (const fn of rules) {
 		const r = fn(action, subject);
@@ -174,11 +182,26 @@ check("aegis-runner-ctl", "org.freedesktop.systemd1.manage-units", "aegis-runner
 check("aegis-runner-ctl", "org.freedesktop.systemd1.manage-units", "aegis-runner-vm@abc.service", "start", "NOT_HANDLED");
 check("aegis-runner-vm", "org.freedesktop.systemd1.manage-units", "aegis-runner-vm@0.service", "start", "NOT_HANDLED");
 check("other", "org.freedesktop.login1.inhibit-block-sleep", "", "", "NOT_HANDLED");
+check("aegis-runner-ctl", "org.freedesktop.systemd1.manage-units", "aegis-runner.service", "start", "NOT_HANDLED", desktop);
+const manage = "org.freedesktop.systemd1.manage-units";
+for (const verb of ["start", "stop", "restart", "kill"]) {
+	check("owner_1", manage, "aegis-runner.service", verb, "YES", desktop);
+	check("owner_1", manage, "aegis-runner.service", verb, "NOT_HANDLED", { local: true, active: false });
+	check("owner_1", manage, "aegis-runner.service", verb, "NOT_HANDLED", { local: false, active: true });
+	check("owner_2", manage, "aegis-runner.service", verb, "NOT_HANDLED", desktop);
+	check("owner_1", manage, "aegis-runner-vm@0.service", verb, "NOT_HANDLED", desktop);
+	check("owner_1", manage, "aegis-runner-firewall.service", verb, "NOT_HANDLED", desktop);
+}
+for (const verb of ["reload", "reset-failed", "try-restart", "reload-or-restart", ""]) {
+	check("owner_1", manage, "aegis-runner.service", verb, "NOT_HANDLED", desktop);
+}
+check("owner_1", "org.freedesktop.systemd1.manage-unit-files", "aegis-runner.service", "", "NOT_HANDLED", desktop);
+check("owner_1", "org.freedesktop.login1.inhibit-block-sleep", "", "", "NOT_HANDLED", desktop);
 EOF
-	if "$js_runner" "$tmp/check-polkit.js" "$rule"; then
-		pass "50-aegis-runner.rules grants exact verbs/units to aegis-runner-ctl only"
+	if "$js_runner" "$tmp/check-polkit.js" "$rule" "$owner_rule"; then
+		pass "polkit rules grant exact verbs/units to aegis-runner-ctl and the active local owner only"
 	else
-		fail "50-aegis-runner.rules evaluation failed"
+		fail "polkit rules evaluation failed"
 	fi
 }
 

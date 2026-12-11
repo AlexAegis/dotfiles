@@ -18,6 +18,8 @@ rm -f \
 	/etc/tmpfiles.d/aegis-runner.conf \
 	/etc/polkit-1/rules.d/50-aegis-runner.rules \
 	/usr/local/share/aegis-runner/50-aegis-runner.rules \
+	/etc/polkit-1/rules.d/51-aegis-runner-owner.rules \
+	/usr/local/share/aegis-runner/51-aegis-runner-owner.rules \
 	/etc/systemd/system/aegis-runner.service \
 	/etc/systemd/system/aegis-runner-vm@.service \
 	/etc/systemd/system/aegis-runner-firewall.service \

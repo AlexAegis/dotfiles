@@ -182,17 +182,19 @@ test_polkit_rule_copy() {
 	else
 		fail "2.root.sh does not install the polkit rule before its copy"
 	fi
-	if grep -Fxq -- "	/etc/polkit-1/rules.d/50-aegis-runner.rules \\" "$mod/r1.root.sh"; then
-		pass "r1.root.sh removes the installed polkit rule"
-	else
-		fail "r1.root.sh does not remove the installed polkit rule"
-	fi
-	if removes_then_rmdirs /usr/local/share/aegis-runner/50-aegis-runner.rules \
-		/usr/local/share/aegis-runner; then
-		pass "r1.root.sh removes the polkit rule copy, then its folder, then reloads"
-	else
-		fail "r1.root.sh does not remove the polkit rule copy in order"
-	fi
+	for rule in 50-aegis-runner.rules 51-aegis-runner-owner.rules; do
+		if grep -Fxq -- "	/etc/polkit-1/rules.d/$rule \\" "$mod/r1.root.sh"; then
+			pass "r1.root.sh removes the installed $rule"
+		else
+			fail "r1.root.sh does not remove the installed $rule"
+		fi
+		if removes_then_rmdirs "/usr/local/share/aegis-runner/$rule" \
+			/usr/local/share/aegis-runner; then
+			pass "r1.root.sh removes the copy of $rule, then its folder, then reloads"
+		else
+			fail "r1.root.sh does not remove the copy of $rule in order"
+		fi
+	done
 }
 
 test_module_scripts_wiring() {

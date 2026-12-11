@@ -75,6 +75,26 @@ Polkit authorization (`resources/50-aegis-runner.rules`) allows
   `^aegis-runner-vm@[0-9]+\.service$` and verbs `start`, `stop`, `restart`,
   `kill` and `reset-failed`.
 
+The owner rule (`resources/51-aegis-runner-owner.rules.in`) allows the
+installing user `org.freedesktop.systemd1.manage-units` for
+`aegis-runner.service` with the verbs `start`, `stop`, `restart` and `kill`,
+while the subject is local and active. In every other case the default of
+systemd applies: `auth_admin_keep` or `auth_admin`. A call without interactive
+authorization, such as `systemctl --no-ask-password`, gets this default as a
+refusal.
+
+- Reach: polkit maps a process outside any login session, such as a user unit
+  or a `systemd-run --user` call from SSH, to the display session of its user.
+  Such a process passes while that session is active. A process inside an SSH
+  login session is not local. The display session is not active while another
+  session of the seat is, such as a login on a text console.
+- `kill`: every signal. polkit gets the unit and the verb, not the signal.
+- Name: `resources/render-owner-rule.sh` renders the rule for `SUDO_USER`, or
+  for the user that runs it, and refuses a name outside `^[a-z_][a-z0-9_-]*$`.
+  For `root` it prints nothing, and `2.root.sh` removes an installed rule. A
+  refused name fails the condition. It also fails the step before the step
+  writes a file, so the step installs nothing until the name is valid.
+
 ## Network Egress Isolation
 
 Two independent layers block LAN, loopback, link-local, metadata and host

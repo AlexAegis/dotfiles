@@ -9,6 +9,20 @@ needs_install() {
 		[ "$(stat -c '%U:%G %a' "$dst" 2>/dev/null)" != "root:root $mode" ]
 }
 
+rules_searchable() {
+	[ ! -e /etc/polkit-1/rules.d ] || [ -x /etc/polkit-1/rules.d ]
+}
+
+needs_owner_rule() {
+	if [ -n "$owner_rule" ]; then
+		printf '%s\n' "$owner_rule" | needs_install - "$1" 644
+	else
+		[ -e "$1" ]
+	fi
+}
+
+owner_rule=$(sh ./resources/render-owner-rule.sh) || exit 2
+
 needs_install "$bin_dir/aegis-runner" /usr/local/libexec/aegis-runner/aegis-runner 755 ||
 	needs_install "$bin_dir/aegis-runner-vm-launch" /usr/local/libexec/aegis-runner/aegis-runner-vm-launch 755 ||
 	[ "$(readlink /usr/local/bin/aegis-runner 2>/dev/null)" != '/usr/local/libexec/aegis-runner/aegis-runner' ] ||
@@ -23,7 +37,9 @@ needs_install "$bin_dir/aegis-runner" /usr/local/libexec/aegis-runner/aegis-runn
 	needs_install ./resources/sysusers.conf /etc/sysusers.d/aegis-runner.conf 644 ||
 	needs_install ./resources/tmpfiles.conf /etc/tmpfiles.d/aegis-runner.conf 644 ||
 	needs_install ./resources/50-aegis-runner.rules /usr/local/share/aegis-runner/50-aegis-runner.rules 644 ||
-	{ { [ ! -e /etc/polkit-1/rules.d ] || [ -x /etc/polkit-1/rules.d ]; } && needs_install ./resources/50-aegis-runner.rules /etc/polkit-1/rules.d/50-aegis-runner.rules 644; } ||
+	{ rules_searchable && needs_install ./resources/50-aegis-runner.rules /etc/polkit-1/rules.d/50-aegis-runner.rules 644; } ||
+	needs_owner_rule /usr/local/share/aegis-runner/51-aegis-runner-owner.rules ||
+	{ rules_searchable && needs_owner_rule /etc/polkit-1/rules.d/51-aegis-runner-owner.rules; } ||
 	needs_install ./resources/aegis-runner.service /etc/systemd/system/aegis-runner.service 644 ||
 	needs_install ./resources/aegis-runner-vm@.service /etc/systemd/system/aegis-runner-vm@.service 644 ||
 	needs_install ./resources/aegis-runner-firewall.service /etc/systemd/system/aegis-runner-firewall.service 644 ||

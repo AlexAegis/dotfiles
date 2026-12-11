@@ -61,13 +61,18 @@ pont -ex github-runner
     later runs preserve local sizing edits).
   - `config.toml.example`: reference supervisor configuration.
   - `setup-defaults.toml`: defaults of `aegis-runner setup`.
-- System accounts, directories, polkit rule and systemd units:
+- System accounts, directories, polkit rules and systemd units:
   - `/etc/sysusers.d/aegis-runner.conf` (`aegis-runner-ctl` and
     `aegis-runner-vm` in group `kvm`).
   - `/etc/tmpfiles.d/aegis-runner.conf` (`/run/aegis-runner`,
     `/var/lib/aegis-runner/images` and `2750` `slots` directories).
   - `/etc/polkit-1/rules.d/50-aegis-runner.rules`, and a copy in
     `/usr/local/share/aegis-runner` for the condition below.
+  - `/etc/polkit-1/rules.d/51-aegis-runner-owner.rules`, and a copy in
+    `/usr/local/share/aegis-runner`: the rule of
+    [Supervisor Control](#supervisor-control) for the installing user, which
+    `resources/render-owner-rule.sh` renders. When the installing user is
+    `root`, the step removes both.
   - `aegis-runner.service`, `aegis-runner-vm@.service`,
     `aegis-runner-firewall.service`, `aegis-runner-vm.slice`,
     `aegis-runner-image-refresh.service` and `aegis-runner-image-refresh.timer`.
@@ -78,11 +83,11 @@ pont -ex github-runner
 `2.root.sh.condition` skips `2.root.sh` when every installed binary, script,
 unit, account, group and directory matches. Without sudo, the condition
 cannot search `/etc/polkit-1/rules.d` (`0750 root:polkitd`). It compares
-`resources/50-aegis-runner.rules` with the copy in
-`/usr/local/share/aegis-runner` instead, which `2.root.sh` installs after the
-rule. Under `sudo pont`, or when the folder is missing, it also compares the
-installed rule. Without sudo, an edit or a removal of the installed rule shows
-only at the next `sudo pont`.
+`resources/50-aegis-runner.rules` and the rendered owner rule with their copies
+in `/usr/local/share/aegis-runner` instead, which `2.root.sh` installs after
+each rule. Under `sudo pont`, or when the folder is missing, it also compares
+the installed rules. Without sudo, an edit or a removal of an installed rule
+shows only at the next `sudo pont`.
 
 `3.root.systemctl.sh` enables and reloads or starts
 `aegis-runner-firewall.service`, enables and starts
@@ -235,6 +240,12 @@ default action of the signal. Its restart (`Restart=on-failure`) then stops
 the running jobs. Before you send `SIGUSR2`, check that
 `/run/aegis-runner/status.json` contains `"drain_only_signal": true`.
 
+The installing user starts, stops, restarts and signals `aegis-runner.service`
+without a password while its local session is active, such as with
+`systemctl restart aegis-runner.service`.
+[Privilege Separation](design.md#privilege-separation) describes the reach of
+this rule.
+
 ## Base Image Build And Refresh
 
 The `image` step of the setup builds the first
@@ -340,6 +351,13 @@ Verify polkit authorization as `aegis-runner-ctl`:
 ```sh
 sudo -u aegis-runner-ctl systemd-inhibit --what=sleep --mode=block --who=test --why=test true
 sudo -u aegis-runner-ctl systemctl --no-ask-password stop aegis-runner-firewall.service # expect refusal
+```
+
+Verify the owner rule while `aegis-runner.service` is active:
+
+```sh
+systemctl --no-ask-password restart aegis-runner.service # in the desktop session: expect success
+ssh localhost systemctl --no-ask-password start aegis-runner.service # expect refusal
 ```
 
 ## Removal
