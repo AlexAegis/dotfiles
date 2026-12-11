@@ -1,26 +1,62 @@
 #!/bin/sh
 # source everything in a folder
+set +a
 # Save IFS so callers (e.g. sddm's wayland-session "exec $@") still
 # word-split correctly after sourcein returns.
 _sourcein_old_ifs="${IFS-__unset__}"
+_sourcein_capture_fail() {
+	set +a
+	_sourcein_ret=$1
+}
 IFS='
 '
-set -af
+set -f
 # DIR and REGEX only: when sourced, $1 and $2 belong to the caller
 # Can ignore because globbing is disabled with the `f` flag
 # shellcheck disable=SC2044
 for f in $(find "$DIR" -mindepth 1 -maxdepth 1 -regex "$REGEX" | sort); do
+	if [ "$_sourcein_old_ifs" = "__unset__" ]; then
+		unset -v IFS
+	else
+		IFS="$_sourcein_old_ifs"
+	fi
 	[ ! "$QUIET" ] && echo "Sourcing $f"
-	# shellcheck disable=SC1090
-	[ -e "$f" ] && . "$f"
-	ret="$?"
-	# The kde module's env.sh matches this message
-	[ "$ret" != 0 ] && printf '%s\n' "Return value of $f is $ret"
+	if [ -e "$f" ]; then
+		set -a
+		# shellcheck disable=SC1090
+		if . "$f"; then
+			set +a
+			unset -v _sourcein_ret
+		else
+			_sourcein_capture_fail "$?"
+			set +a
+		fi
+	else
+		_sourcein_ret=1
+	fi
+	if [ -n "${ZSH_VERSION:-}" ]; then
+		# shellcheck disable=SC3044
+		typeset -g +x IFS
+	fi
+	unset -v IFS
+	if [ "$_sourcein_old_ifs" != "__unset__" ]; then
+		IFS="$_sourcein_old_ifs"
+	fi
+	if [ -n "${_sourcein_ret:-}" ]; then
+		# The kde module's env.sh matches this message
+		printf '%s\n' "Return value of $f is $_sourcein_ret"
+		unset -v _sourcein_ret
+	fi
+	unset -v f
 done
 set +af
-if [ "$_sourcein_old_ifs" = "__unset__" ]; then
-	unset IFS
-else
+if [ -n "${ZSH_VERSION:-}" ]; then
+	# shellcheck disable=SC3044
+	typeset -g +x IFS
+fi
+unset -v IFS
+if [ "$_sourcein_old_ifs" != "__unset__" ]; then
 	IFS="$_sourcein_old_ifs"
 fi
-unset -v _sourcein_old_ifs f ret
+unset -f _sourcein_capture_fail
+unset -v _sourcein_old_ifs _sourcein_ret f
