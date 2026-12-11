@@ -89,5 +89,7 @@ PATH=$(loadenv_dedupe "$PATH")
 [ -z "${LD_LIBRARY_PATH:-}" ] ||
 	LD_LIBRARY_PATH=$(loadenv_dedupe "$LD_LIBRARY_PATH")
 unset -f loadenv_dedupe
+unset -v DIR REGEX script_location script_link_location current_pwd \
+	loadenv_rc_exts loadenv_source_rc ext
 
 set +a

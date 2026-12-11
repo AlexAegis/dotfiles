@@ -1,5 +1,6 @@
 #!/bin/sh
 # source everything in a folder
+set +a
 # Save IFS so callers (e.g. sddm's wayland-session "exec $@") still
 # word-split correctly after sourcein returns.
 _sourcein_old_ifs="${IFS-__unset__}"
