@@ -38,6 +38,8 @@ install -Dm 0644 ./resources/tmpfiles.conf \
 	/etc/tmpfiles.d/aegis-runner.conf
 install -Dm 0644 ./resources/50-aegis-runner.rules \
 	/etc/polkit-1/rules.d/50-aegis-runner.rules
+install -Dm 0644 ./resources/50-aegis-runner.rules \
+	/usr/local/share/aegis-runner/50-aegis-runner.rules
 
 install -Dm 0644 ./resources/aegis-runner.service \
 	/etc/systemd/system/aegis-runner.service

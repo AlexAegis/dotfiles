@@ -17,6 +17,7 @@ rm -f \
 	/etc/sysusers.d/aegis-runner.conf \
 	/etc/tmpfiles.d/aegis-runner.conf \
 	/etc/polkit-1/rules.d/50-aegis-runner.rules \
+	/usr/local/share/aegis-runner/50-aegis-runner.rules \
 	/etc/systemd/system/aegis-runner.service \
 	/etc/systemd/system/aegis-runner-vm@.service \
 	/etc/systemd/system/aegis-runner-firewall.service \
@@ -26,5 +27,6 @@ rm -f \
 	/etc/systemd/system/aegis-runner-image-refresh.timer
 
 rmdir /usr/local/libexec/aegis-runner 2>/dev/null || true
+rmdir /usr/local/share/aegis-runner 2>/dev/null || true
 rmdir /etc/systemd/system/aegis.slice.d 2>/dev/null || true
 systemctl daemon-reload

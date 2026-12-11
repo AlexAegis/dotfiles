@@ -66,7 +66,8 @@ pont -ex github-runner
     `aegis-runner-vm` in group `kvm`).
   - `/etc/tmpfiles.d/aegis-runner.conf` (`/run/aegis-runner`,
     `/var/lib/aegis-runner/images` and `2750` `slots` directories).
-  - `/etc/polkit-1/rules.d/50-aegis-runner.rules`.
+  - `/etc/polkit-1/rules.d/50-aegis-runner.rules`, and a copy in
+    `/usr/local/share/aegis-runner` for the condition below.
   - `aegis-runner.service`, `aegis-runner-vm@.service`,
     `aegis-runner-firewall.service`, `aegis-runner-vm.slice`,
     `aegis-runner-image-refresh.service` and `aegis-runner-image-refresh.timer`.
@@ -75,9 +76,13 @@ pont -ex github-runner
     which contains `aegis-runner-vm.slice`.
 
 `2.root.sh.condition` skips `2.root.sh` when every installed binary, script,
-unit, account, group and directory matches under `sudo pont`. Under non-sudo
-`pont`, `/etc/polkit-1/rules.d` is `0750 root:polkitd`, so the condition fails
-closed and runs `2.root.sh` idempotently.
+unit, account, group and directory matches. Without sudo, the condition
+cannot search `/etc/polkit-1/rules.d` (`0750 root:polkitd`). It compares
+`resources/50-aegis-runner.rules` with the copy in
+`/usr/local/share/aegis-runner` instead, which `2.root.sh` installs after the
+rule. Under `sudo pont`, or when the folder is missing, it also compares the
+installed rule. Without sudo, an edit or a removal of the installed rule shows
+only at the next `sudo pont`.
 
 `3.root.systemctl.sh` enables and reloads or starts
 `aegis-runner-firewall.service`, enables and starts

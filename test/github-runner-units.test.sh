@@ -148,20 +148,50 @@ test_aegis_slice_install() {
 	fi
 }
 
-test_aegis_slice_removal() {
-	target=/etc/systemd/system/aegis.slice.d/50-aegis-runner.conf
+removes_then_rmdirs() {
+	target="$1"
+	folder="$2"
 	rm_at=$(line_of "$mod/r1.root.sh" "rm -f \\")
 	removed_at=$(line_of "$mod/r1.root.sh" "	$target \\")
-	rmdir_at=$(line_of "$mod/r1.root.sh" 'rmdir /etc/systemd/system/aegis.slice.d 2>/dev/null || true')
+	rmdir_at=$(line_of "$mod/r1.root.sh" "rmdir $folder 2>/dev/null || true")
 	reload_at=$(last_line_of "$mod/r1.root.sh" 'systemctl daemon-reload')
-	if [ -n "$rm_at" ] && [ -n "$removed_at" ] && [ -n "$rmdir_at" ] && [ -n "$reload_at" ] &&
+	[ -n "$rm_at" ] && [ -n "$removed_at" ] && [ -n "$rmdir_at" ] && [ -n "$reload_at" ] &&
 		[ "$rm_at" -lt "$removed_at" ] && [ "$removed_at" -lt "$rmdir_at" ] &&
 		awk -v from="$rm_at" -v to="$removed_at" \
 			'NR >= from && NR < to && !/ \\$/ { broken = 1 } END { exit broken }' "$mod/r1.root.sh" &&
-		[ "$rmdir_at" -lt "$reload_at" ]; then
+		[ "$rmdir_at" -lt "$reload_at" ]
+}
+
+test_aegis_slice_removal() {
+	if removes_then_rmdirs /etc/systemd/system/aegis.slice.d/50-aegis-runner.conf \
+		/etc/systemd/system/aegis.slice.d; then
 		pass "r1.root.sh removes the aegis.slice drop-in, then its folder, then reloads"
 	else
 		fail "r1.root.sh does not remove the aegis.slice drop-in in order"
+	fi
+}
+
+test_polkit_rule_copy() {
+	rule_line="install -Dm 0644 ./resources/50-aegis-runner.rules \\"
+	rule_at=$(line_of "$mod/2.root.sh" "$rule_line")
+	copy_at=$(last_line_of "$mod/2.root.sh" "$rule_line")
+	if [ -n "$rule_at" ] && [ -n "$copy_at" ] && [ "$rule_at" -lt "$copy_at" ] &&
+		[ "$(sed -n "$((rule_at + 1))p" "$mod/2.root.sh")" = '	/etc/polkit-1/rules.d/50-aegis-runner.rules' ] &&
+		[ "$(sed -n "$((copy_at + 1))p" "$mod/2.root.sh")" = '	/usr/local/share/aegis-runner/50-aegis-runner.rules' ]; then
+		pass "2.root.sh installs the polkit rule, then its copy"
+	else
+		fail "2.root.sh does not install the polkit rule before its copy"
+	fi
+	if grep -Fxq -- "	/etc/polkit-1/rules.d/50-aegis-runner.rules \\" "$mod/r1.root.sh"; then
+		pass "r1.root.sh removes the installed polkit rule"
+	else
+		fail "r1.root.sh does not remove the installed polkit rule"
+	fi
+	if removes_then_rmdirs /usr/local/share/aegis-runner/50-aegis-runner.rules \
+		/usr/local/share/aegis-runner; then
+		pass "r1.root.sh removes the polkit rule copy, then its folder, then reloads"
+	else
+		fail "r1.root.sh does not remove the polkit rule copy in order"
 	fi
 }
 
@@ -201,6 +231,7 @@ test_vm_unit
 test_aegis_slice_cpu_weight
 test_aegis_slice_install
 test_aegis_slice_removal
+test_polkit_rule_copy
 test_module_scripts_wiring
 
 [ "$failures" -eq 0 ] || {
