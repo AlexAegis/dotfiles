@@ -47,6 +47,8 @@ install -Dm 0644 ./resources/aegis-runner-firewall.service \
 	/etc/systemd/system/aegis-runner-firewall.service
 install -Dm 0644 ./resources/aegis-runner-vm.slice \
 	/etc/systemd/system/aegis-runner-vm.slice
+install -Dm 0644 ./resources/aegis.slice.d/50-aegis-runner.conf \
+	/etc/systemd/system/aegis.slice.d/50-aegis-runner.conf
 install -Dm 0644 ./resources/aegis-runner-image-refresh.service \
 	/etc/systemd/system/aegis-runner-image-refresh.service
 install -Dm 0644 ./resources/aegis-runner-image-refresh.timer \

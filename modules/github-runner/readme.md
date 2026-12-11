@@ -70,6 +70,9 @@ pont -ex github-runner
   - `aegis-runner.service`, `aegis-runner-vm@.service`,
     `aegis-runner-firewall.service`, `aegis-runner-vm.slice`,
     `aegis-runner-image-refresh.service` and `aegis-runner-image-refresh.timer`.
+  - `/etc/systemd/system/aegis.slice.d/50-aegis-runner.conf`: `CPUWeight=idle`
+    on `aegis.slice`, the top-level slice that contains `aegis-runner.slice`,
+    which contains `aegis-runner-vm.slice`.
 
 `2.root.sh.condition` skips `2.root.sh` when every installed binary, script,
 unit, account, group and directory matches under `sudo pont`. Under non-sudo
@@ -295,6 +298,7 @@ sudo /usr/local/libexec/aegis-runner/check-firewall.sh
 sudo systemctl reload aegis-runner-firewall.service
 sudo nft -u list table inet aegis_runner_egress
 aegis-runner status
+cat /sys/fs/cgroup/aegis.slice/cpu.idle # expect 1 after the first VM start
 ```
 
 Verify fail-closed firewall detection:

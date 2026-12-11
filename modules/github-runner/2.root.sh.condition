@@ -27,6 +27,7 @@ needs_install "$bin_dir/aegis-runner" /usr/local/libexec/aegis-runner/aegis-runn
 	needs_install ./resources/aegis-runner-vm@.service /etc/systemd/system/aegis-runner-vm@.service 644 ||
 	needs_install ./resources/aegis-runner-firewall.service /etc/systemd/system/aegis-runner-firewall.service 644 ||
 	needs_install ./resources/aegis-runner-vm.slice /etc/systemd/system/aegis-runner-vm.slice 644 ||
+	needs_install ./resources/aegis.slice.d/50-aegis-runner.conf /etc/systemd/system/aegis.slice.d/50-aegis-runner.conf 644 ||
 	needs_install ./resources/aegis-runner-image-refresh.service /etc/systemd/system/aegis-runner-image-refresh.service 644 ||
 	needs_install ./resources/aegis-runner-image-refresh.timer /etc/systemd/system/aegis-runner-image-refresh.timer 644 ||
 	[ ! -e /etc/aegis-runner/vm.env ] ||

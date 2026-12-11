@@ -113,6 +113,58 @@ test_vm_unit() {
 		"RuntimeMaxSec=22200"
 }
 
+line_of() {
+	grep -Fxn -- "$2" "$1" | head -n 1 | cut -d: -f1
+}
+
+last_line_of() {
+	grep -Fxn -- "$2" "$1" | tail -n 1 | cut -d: -f1
+}
+
+test_aegis_slice_cpu_weight() {
+	dropin="$res/aegis.slice.d/50-aegis-runner.conf"
+	if printf '[Slice]\nCPUWeight=idle\n' | cmp -s - "$dropin"; then
+		pass "aegis.slice drop-in sets only CPUWeight=idle"
+	else
+		fail "aegis.slice drop-in is not exactly [Slice] CPUWeight=idle"
+	fi
+}
+
+test_aegis_slice_install() {
+	target=/etc/systemd/system/aegis.slice.d/50-aegis-runner.conf
+	install_at=$(line_of "$mod/2.root.sh" "install -Dm 0644 ./resources/aegis.slice.d/50-aegis-runner.conf \\")
+	reload_at=$(last_line_of "$mod/2.root.sh" 'systemctl daemon-reload')
+	if [ -n "$install_at" ] && [ -n "$reload_at" ] &&
+		[ "$(sed -n "$((install_at + 1))p" "$mod/2.root.sh")" = "	$target" ] &&
+		[ "$install_at" -lt "$reload_at" ]; then
+		pass "2.root.sh installs the aegis.slice drop-in before daemon-reload"
+	else
+		fail "2.root.sh does not install the aegis.slice drop-in before daemon-reload"
+	fi
+	if grep -Fxq -- "	needs_install ./resources/aegis.slice.d/50-aegis-runner.conf $target 644 ||" "$mod/2.root.sh.condition"; then
+		pass "2.root.sh.condition checks the aegis.slice drop-in"
+	else
+		fail "2.root.sh.condition does not check the aegis.slice drop-in"
+	fi
+}
+
+test_aegis_slice_removal() {
+	target=/etc/systemd/system/aegis.slice.d/50-aegis-runner.conf
+	rm_at=$(line_of "$mod/r1.root.sh" "rm -f \\")
+	removed_at=$(line_of "$mod/r1.root.sh" "	$target \\")
+	rmdir_at=$(line_of "$mod/r1.root.sh" 'rmdir /etc/systemd/system/aegis.slice.d 2>/dev/null || true')
+	reload_at=$(last_line_of "$mod/r1.root.sh" 'systemctl daemon-reload')
+	if [ -n "$rm_at" ] && [ -n "$removed_at" ] && [ -n "$rmdir_at" ] && [ -n "$reload_at" ] &&
+		[ "$rm_at" -lt "$removed_at" ] && [ "$removed_at" -lt "$rmdir_at" ] &&
+		awk -v from="$rm_at" -v to="$removed_at" \
+			'NR >= from && NR < to && !/ \\$/ { broken = 1 } END { exit broken }' "$mod/r1.root.sh" &&
+		[ "$rmdir_at" -lt "$reload_at" ]; then
+		pass "r1.root.sh removes the aegis.slice drop-in, then its folder, then reloads"
+	else
+		fail "r1.root.sh does not remove the aegis.slice drop-in in order"
+	fi
+}
+
 test_module_scripts_wiring() {
 	for script in 1.user.sh 2.root.sh 3.root.systemctl.sh 4.root.sh r0.root.systemctl.sh r1.root.sh r2.user.sh; do
 		if [ -x "$mod/$script" ]; then
@@ -146,6 +198,9 @@ test_module_scripts_wiring() {
 
 test_supervisor_unit
 test_vm_unit
+test_aegis_slice_cpu_weight
+test_aegis_slice_install
+test_aegis_slice_removal
 test_module_scripts_wiring
 
 [ "$failures" -eq 0 ] || {

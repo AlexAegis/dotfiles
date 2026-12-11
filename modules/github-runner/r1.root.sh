@@ -21,8 +21,10 @@ rm -f \
 	/etc/systemd/system/aegis-runner-vm@.service \
 	/etc/systemd/system/aegis-runner-firewall.service \
 	/etc/systemd/system/aegis-runner-vm.slice \
+	/etc/systemd/system/aegis.slice.d/50-aegis-runner.conf \
 	/etc/systemd/system/aegis-runner-image-refresh.service \
 	/etc/systemd/system/aegis-runner-image-refresh.timer
 
 rmdir /usr/local/libexec/aegis-runner 2>/dev/null || true
+rmdir /etc/systemd/system/aegis.slice.d 2>/dev/null || true
 systemctl daemon-reload
