@@ -6,6 +6,7 @@ use std::{
 };
 
 use crate::{
+    backoff::Backoff,
     clock::Clock,
     config::{Config, RepoKey, VmSizing},
     github::{
@@ -63,8 +64,8 @@ pub(super) enum ProvisionOutcome {
 
 #[derive(Default)]
 pub(super) struct ProvisionBackoff {
-    host: Option<(u32, Instant)>,
-    repos: BTreeMap<RepoKey, (u32, Instant)>,
+    host: Backoff<Instant>,
+    repos: BTreeMap<RepoKey, Backoff<Instant>>,
 }
 
 impl ProvisionBackoff {
@@ -74,11 +75,11 @@ impl ProvisionBackoff {
         now: Instant,
         rate_limits: &RepoRateLimits,
     ) -> bool {
-        self.host.is_some_and(|(_, retry_at)| now < retry_at)
+        self.host.is_waiting(now)
             || self
                 .repos
                 .get(repo)
-                .is_some_and(|(_, retry_at)| now < *retry_at)
+                .is_some_and(|backoff| backoff.is_waiting(now))
             || rate_limits.is_limited(repo, now)
     }
 
@@ -96,7 +97,7 @@ impl ProvisionBackoff {
     }
 
     pub(super) fn record_running(&mut self, repo: &RepoKey) {
-        self.host = None;
+        self.host.record_success();
         self.repos.remove(repo);
     }
 
@@ -105,12 +106,8 @@ impl ProvisionBackoff {
         now: Instant,
         deadlines: &SlotDeadlines,
     ) -> Instant {
-        let (attempts, prev_until) = self
-            .host
-            .map_or((1, now), |(prev, until)| (prev.saturating_add(1), until));
-        let until = prev_until.max(now + deadlines.quarantine_backoff(attempts));
-        self.host = Some((attempts, until));
-        until
+        self.host
+            .record_failure(now, deadlines.quarantine_base, deadlines.quarantine_max)
     }
 
     pub(super) fn record(
@@ -121,12 +118,11 @@ impl ProvisionBackoff {
     ) {
         match outcome {
             ProvisionOutcome::RepoFailed(repo) => {
-                let (attempts, prev_until) = self
-                    .repos
-                    .get(&repo)
-                    .map_or((1, now), |&(prev, until)| (prev.saturating_add(1), until));
-                let until = prev_until.max(now + deadlines.quarantine_backoff(attempts));
-                self.repos.insert(repo, (attempts, until));
+                self.repos.entry(repo).or_default().record_failure(
+                    now,
+                    deadlines.quarantine_base,
+                    deadlines.quarantine_max,
+                );
             }
             ProvisionOutcome::HostFailed => {
                 self.record_host_failure(now, deadlines);

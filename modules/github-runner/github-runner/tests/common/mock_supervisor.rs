@@ -1,3 +1,5 @@
+#[path = "fake_clock.rs"]
+mod fake_clock;
 #[path = "mock_api.rs"]
 mod mock_api;
 
@@ -7,12 +9,10 @@ use std::{
         Arc, Mutex,
         atomic::{AtomicBool, AtomicUsize, Ordering},
     },
-    time::{Duration, Instant},
 };
 
 use anyhow::{Result, bail};
 use github_runner::{
-    clock::Clock,
     config::{AuthConfig, Config, RepoKey},
     host_resources::{HostResources, ResourceSnapshot},
     idle::signal::{HostState, IdleReading, IdleSignal},
@@ -20,39 +20,8 @@ use github_runner::{
     systemd_units::{ServiceStatus, UnitActiveState, UnitControl},
 };
 
+pub use fake_clock::FakeClock;
 pub use mock_api::{MockApi, MockApiState};
-
-#[derive(Clone)]
-pub struct FakeClock {
-    now: Arc<Mutex<Instant>>,
-    wall: Arc<Mutex<u64>>,
-}
-
-impl FakeClock {
-    pub fn with_wall(wall_unix_secs: u64) -> Self {
-        Self {
-            now: Arc::new(Mutex::new(Instant::now())),
-            wall: Arc::new(Mutex::new(wall_unix_secs)),
-        }
-    }
-
-    pub fn advance(&self, delta: Duration) {
-        *self.now.lock().unwrap() += delta;
-        *self.wall.lock().unwrap() += delta.as_secs();
-    }
-}
-
-impl Clock for FakeClock {
-    fn now(&self) -> Instant {
-        *self.now.lock().unwrap()
-    }
-    fn wall_unix_secs(&self) -> u64 {
-        *self.wall.lock().unwrap()
-    }
-    fn sleep(&self, duration: Duration) {
-        self.advance(duration);
-    }
-}
 
 #[derive(Clone)]
 pub struct SharedIdle {

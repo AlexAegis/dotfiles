@@ -5,6 +5,7 @@ use std::{
 };
 
 use crate::{
+    backoff::exponential_backoff,
     clock::Clock,
     config::RepoKey,
     github::{
@@ -109,16 +110,10 @@ impl ReaperQueue {
 
     fn schedule_retry(&mut self, key: &(RepoKey, u64), now: Instant, previous_attempts: u32) {
         let attempts = previous_attempts.saturating_add(1);
-        let delay = backoff_for(attempts);
+        let delay = exponential_backoff(BASE_BACKOFF, MAX_BACKOFF, attempts);
         if let Some(entry) = self.entries.get_mut(key) {
             entry.attempts = attempts;
             entry.next_try = now + delay;
         }
     }
-}
-
-fn backoff_for(attempts: u32) -> Duration {
-    let shift = attempts.saturating_sub(1).min(8);
-    let factor = 1_u32.checked_shl(shift).unwrap_or(u32::MAX);
-    BASE_BACKOFF.saturating_mul(factor).min(MAX_BACKOFF)
 }

@@ -1,6 +1,6 @@
 use std::time::{Duration, Instant};
 
-use crate::config::RepoKey;
+use crate::{backoff::exponential_backoff, config::RepoKey};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SupervisorMode {
@@ -74,11 +74,7 @@ impl Default for SlotDeadlines {
 impl SlotDeadlines {
     #[must_use]
     pub fn quarantine_backoff(&self, attempts: u32) -> Duration {
-        let shift = attempts.saturating_sub(1).min(10);
-        let factor = 1_u32.checked_shl(shift).unwrap_or(u32::MAX);
-        self.quarantine_base
-            .saturating_mul(factor)
-            .min(self.quarantine_max)
+        exponential_backoff(self.quarantine_base, self.quarantine_max, attempts)
     }
 }
 
