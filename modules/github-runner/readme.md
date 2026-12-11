@@ -56,6 +56,7 @@ pont -ex github-runner
   - `vm.env.example` and `/etc/aegis-runner/vm.env` (seeded only when absent so
     later runs preserve local sizing edits).
   - `config.toml.example`: reference supervisor configuration.
+  - `setup-defaults.toml`: defaults of `aegis-runner setup`.
 - System accounts, directories, polkit rule and systemd units:
   - `/etc/sysusers.d/aegis-runner.conf` (`aegis-runner-ctl` and
     `aegis-runner-vm` in group `kvm`).
@@ -76,28 +77,134 @@ closed and runs `2.root.sh` idempotently.
 `aegis-runner-image-refresh.timer` and restarts `aegis-runner.service` if it is
 already enabled.
 
-## Configuration And Credential Setup
+`4.root.sh` runs `aegis-runner setup`, as [Setup](#setup) describes. On a
+configured host it prints `aegis-runner setup: complete` without prompts.
+
+## Setup
+
+Run the setup at any time:
+
+```sh
+sudo aegis-runner setup
+```
+
+The setup derives its state from the host on each run, asks only for what is
+missing and stops at any prompt on `skip`, `Ctrl-C` or `Ctrl-D`. Nothing that
+it saved is lost, so the next run continues at the same step.
+
+Under `pont -ex github-runner`, answer `skip` to stop. pont then records the
+module as installed. While the files of the module stay unchanged, a later
+`pont -ex github-runner` does not run the setup again: continue with
+`sudo aegis-runner setup`. `Ctrl-C` also reaches pont, which can stop without
+recording the module.
+
+Steps:
+
+1. `app-id`: the ID of the GitHub App that registers the runners. The default
+   comes from `/etc/aegis-runner/setup-defaults.toml`.
+2. `credential`: the path of the private key `.pem` of the App.
+   `systemd-creds` encrypts it into
+   `/etc/credstore.encrypted/aegis-runner-github` (`0400 root:root`). After
+   that, the setup offers to delete the plaintext key. It does not delete a
+   key through a symlink.
+3. `installation-id`: found with `GET /app/installations`. Only an
+   installation that is not suspended and that grants the permissions below
+   counts.
+4. `config`: the private repositories of the installation
+   (`GET /installation/repositories`) and the `hostname_tag` of this host.
+   The setup writes `/etc/aegis-runner/config.toml`
+   (`0640 root:aegis-runner-ctl`).
+5. `image`: builds `base.qcow2` after a confirmation, as
+   [Base Image Build And Refresh](#base-image-build-and-refresh) describes.
+6. `service`: checks that each enrolled repository is private, runs the
+   supervisor preflight, enables and starts `aegis-runner.service`, then waits
+   up to 15 s for its status snapshot. When `config.toml` or the credential
+   changed after the running service started, the setup asks before it
+   restarts the service, also in a later run after a declined restart.
+
+Until `config.toml` exists, the App and installation IDs are kept in
+`/var/lib/aegis-runner/setup-state.toml` (`0600 root:root`). The file never
+contains a key or a token.
+
+Flags:
+
+- `--status`: prints each step as `[done]`, `[next]`, `[pending]`,
+  `[starting]`, `[restart]`, `[drift]` or `[corrupt]`. Changes nothing.
+- `--non-interactive`: never prompts, alone or with `--status`. `4.root.sh`
+  passes it when stdin is not a terminal or `AEGIS_RUNNER_SKIP_SETUP=1` is set.
+- `--reconfigure`: asks for every App value again, with the current values as
+  defaults. It writes the key and `config.toml` after one confirmation and
+  keeps the tuning values of `config.toml`. It needs an existing
+  `config.toml`.
+- `--step <name>`: runs one step, such as `--step image` to rebuild the base
+  image or `--step service` to restart the supervisor.
+- `--reset-draft`: deletes `setup-state.toml`.
+
+`--reconfigure` and `--step` need a terminal.
+
+Exit status:
+
+- `0`: complete or paused. A paused setup prints
+  `Resume any time with: sudo aegis-runner setup`.
+- `1`: error, such as a missing prerequisite or an invalid `config.toml` or
+  `setup-state.toml`.
+- `2`: usage error.
+
+### GitHub App
+
+Register the App once at <https://github.com/settings/apps/new>:
+
+- GitHub App name: `aegis-ci-runner`, as `app_slug` in
+  `resources/setup-defaults.toml`.
+- Homepage URL: any URL, such as the URL of this repository.
+- Webhook: clear **Active**.
+- Repository permissions: **Administration: Read and write** (runner
+  registration) and **Actions: Read-only** (workflow runs and jobs).
+- Where can this GitHub App be installed: **Only on this account**.
+
+Then:
+
+1. On the settings page of the App, under **About**, read the App ID. Under
+   **Private keys**, generate a key. Each host can get its own key. Give its
+   path to the `credential` step.
+2. Install the App with **Only select repositories** and select the private
+   repositories that this host serves. Add more repositories later on the
+   installation page. Then run `sudo aegis-runner setup --step config`.
+3. In each enrolled repository, set the Actions variable `USE_SELF_HOSTED` to
+   `true` under **Settings**, **Secrets and variables**, **Actions**,
+   **Variables**. See [design.md](design.md#workflow-variable-pattern).
+
+`resources/setup-defaults.toml` contains the App ID and the installation ID of
+the `aegis-ci-runner` App. It does not contain repository names, because the
+enrolled repositories are private. The setup lists them from the API.
+
+### Manual PAT Setup
+
+The setup configures only GitHub App authentication. For a fine-grained
+personal access token with the same two permissions and access to the enrolled
+private repositories, write the configuration by hand:
 
 1. Copy `/etc/aegis-runner/config.toml.example` to
-   `/etc/aegis-runner/config.toml`, restrict permissions to
-   `0640 root:aegis-runner-ctl` and fill in `hostname_tag`, `[auth]` and each
-   enrolled private `[[repos]]` entry.
-2. Encrypt the GitHub App private key PEM (or PAT) with `systemd-creds` so
-   `aegis-runner.service` loads it via `LoadCredentialEncrypted=`:
+   `/etc/aegis-runner/config.toml`, set `[auth]` to `kind = "pat"` and
+   `credential_name = "github-auth"` and fill in `hostname_tag` and each
+   private `[[repos]]` entry. Set its mode to `0640 root:aegis-runner-ctl`.
+2. Encrypt the token:
 
    ```sh
    sudo install -d -m 0700 /etc/credstore.encrypted
-   sudo systemd-creds encrypt --name=github-auth /path/to/github-app.pem \
+   sudo systemd-creds encrypt --name=github-auth /path/to/token \
      /etc/credstore.encrypted/aegis-runner-github
    sudo chmod 0400 /etc/credstore.encrypted/aegis-runner-github
    ```
 
-3. Build the base image if absent, then enable and start the supervisor:
+3. Run `sudo aegis-runner setup`. On a PAT host it counts the App steps as
+   done and runs `image` and `service`. `--reconfigure` and `--step` for an
+   App step refuse.
 
-   ```sh
-   sudo systemctl enable --now aegis-runner.service
-   aegis-runner status
-   ```
+Before the token expires, encrypt its replacement with step 2 and run
+`sudo aegis-runner setup --step service`.
+
+## Supervisor Control
 
 Send `SIGUSR1`
 (`sudo systemctl kill --kill-whom=main -s SIGUSR1 aegis-runner.service`) to
@@ -106,13 +213,17 @@ drain active slots without accepting new jobs. A second `SIGUSR1` or
 
 ## Base Image Build And Refresh
 
-Build the initial `/var/lib/aegis-runner/images/base.qcow2` image as root:
+The `image` step of the setup builds the first
+`/var/lib/aegis-runner/images/base.qcow2`. To build it by hand, as root:
 
 ```sh
 sudo /usr/local/libexec/aegis-runner/build-base-image.sh
 ```
 
-Pass `--force` to rebuild an image younger than 25 days.
+Pass `--force` to rebuild an image younger than 25 days. The build takes
+approximately 4 to 5 minutes. It prints stages `[1/7]` to `[7/7]` with the
+time, the milestones of the guest provisioning and a line every 30 s while the
+guest is quiet. On a terminal, `curl` and `qemu-img` also show their progress.
 
 - Acquires an exclusive non-blocking `flock` on
   `/var/lib/aegis-runner/.build.lock` and sweeps any orphaned `.build-stage.*`
@@ -128,6 +239,8 @@ Pass `--force` to rebuild an image younger than 25 days.
 - Stages temporary files under `/var/lib/aegis-runner/.build-stage.*` on disk
   (not `/tmp` tmpfs) and runs `passt --runas aegis-runner-vm` so staging-VM
   egress stays under `firewall.nft`.
+- Installs Git from `ppa:git-core/ppa` in the guest and fails the build when
+  its version is below 2.56.
 - Replaces `base.qcow2` atomically only after QEMU exits `0` and the guest
   serial console emits `AEGIS_PROVISION_OK`.
 
@@ -195,7 +308,9 @@ pont -rr github-runner
 
 `r0.root.systemctl.sh` stops supervisor, VM slots and image refresh units
 before stopping `aegis-runner-firewall.service`. `r1.root.sh` removes installed
-binaries, scripts, unit files, polkit rules and example templates while
-preserving `/etc/aegis-runner/config.toml`, `/etc/aegis-runner/vm.env` and
+binaries, scripts, unit files, polkit rules, example templates,
+`setup-defaults.toml` and the setup lock while preserving
+`/etc/aegis-runner/config.toml`, `/etc/aegis-runner/vm.env`,
+`/var/lib/aegis-runner/setup-state.toml`, the encrypted credential and
 `/var/lib/aegis-runner/images/`. `r2.user.sh` removes
 `$XDG_DATA_HOME/github-runner` and `$XDG_CACHE_HOME/github-runner`.

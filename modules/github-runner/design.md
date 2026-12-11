@@ -57,7 +57,7 @@ Directory ownership (`resources/tmpfiles.conf`):
 | --- | --- | --- | --- |
 | `/run/aegis-runner` | `0755` | `aegis-runner-ctl:aegis-runner-ctl` | Supervisor lock and status snapshot |
 | `/run/aegis-runner/slots` | `2750` | `aegis-runner-ctl:aegis-runner-vm` | Per-slot RAM-backed `seed.iso` files |
-| `/var/lib/aegis-runner` | `0755` | `root:root` | Base directory and build lock |
+| `/var/lib/aegis-runner` | `0755` | `root:root` | Base directory, build and setup locks, setup draft |
 | `/var/lib/aegis-runner/images` | `0755` | `root:root` | Verified read-only `base.qcow2` (`0644`) |
 | `/var/lib/aegis-runner/slots` | `2750` | `aegis-runner-ctl:aegis-runner-vm` | Per-slot `overlay.qcow2` files |
 
@@ -135,7 +135,7 @@ or flushing the table terminates active VMs and blocks new launches.
 `github-runner/` (Rust edition 2024, `unsafe_code = "forbid"`,
 `clippy::pedantic`) builds two binaries:
 
-- `aegis-runner` (`run`, `status`, `reconcile`):
+- `aegis-runner` (`run`, `status`, `reconcile`, `setup`):
   - Single-writer non-blocking kernel `flock` on
     `/run/aegis-runner/supervisor.lock` (`runtime_state.rs`). Diagnostic
     `status.json` is written atomically and read without touching the lock.
@@ -155,6 +155,7 @@ or flushing the table terminates active VMs and blocks new launches.
     anti-duplicate demand accounting and admission checks (`host_resources.rs`).
   - Systemd unit and `login1` sleep-inhibition control (`systemd_units.rs`) and
     setgid-preserving slot storage (`slot_files.rs`).
+  - Resumable host setup (`setup/`), as [Setup State](#setup-state) describes.
 - `aegis-runner-vm-launch` (`vm_launch.rs`):
   - Validates numeric slot `%i`, parses `VmSizing` from environment, copies
     `OVMF_VARS.4m.fd` into `PrivateTmp` `/tmp/ovmf_vars.fd` with mode `0600`
@@ -180,6 +181,72 @@ the root filesystem when `AEGIS_VM_DISK_GIB > 40`, mounts
 `/dev/disk/by-label/AEGISJIT` read-only, reads `jitconfig`, unmounts it and
 executes `./run.sh --jitconfig` as `runner` under a clean environment. Any exit
 triggers `poweroff-force`.
+
+## Setup State
+
+`aegis-runner setup` stores no step counter. Each run probes the host and
+derives the next step from these artifacts (`setup/state.rs`,
+`setup/system_host.rs`):
+
+| Artifact | Mode written | Valid when |
+| --- | --- | --- |
+| `/dev/kvm`, the supervisor binary, the two accounts, `aegis-runner-firewall.service` | - | present and active |
+| `/etc/aegis-runner/config.toml` | `0640 root:aegis-runner-ctl` | regular file, parses, `credential_name = "github-auth"` |
+| `/etc/credstore.encrypted` | `0700 root:root` | plain directory |
+| `/etc/credstore.encrypted/aegis-runner-github` | `0400 root:root` | decrypts with `systemd-creds` to an RSA key (App) or a token (PAT) |
+| `/var/lib/aegis-runner/setup-state.toml` | `0600 root:root` | `format_version = 1`, only `app_id` and `installation_id` |
+| `/var/lib/aegis-runner/images/base.qcow2` | `0644 root:root` | non-empty regular file |
+| `aegis-runner.service` | - | enabled, active, `status.json` from its `MainPID`, started after the last change of `config.toml` and the credential |
+
+Rules:
+
+- A missing prerequisite, an invalid `config.toml`, an invalid
+  `setup-state.toml` without `config.toml` and an unusable PAT credential stop
+  the setup with exit `1`. The setup never overwrites such a file.
+- A valid `config.toml` takes precedence over `setup-state.toml`. An
+  interactive run removes a leftover `setup-state.toml`. Such a file remains
+  when the process dies between the write of `config.toml` and the removal of
+  `setup-state.toml`.
+- The credential name is fixed to `github-auth`, because
+  `aegis-runner.service` loads `LoadCredentialEncrypted=github-auth:...`.
+- An interactive run repairs a wrong mode or owner of `config.toml`, the
+  credential and its directory through a file descriptor opened with
+  `O_NOFOLLOW`. `--status` reports it as `[drift]` on a completed step.
+  `--non-interactive` reports it only in the checklist that it prints for a
+  pending or failed setup. An interactive run also removes the temporary files
+  `.<name>.<pid>.tmp` that a killed run left next to the three files that the
+  setup writes.
+- Every write goes to a sibling temporary file that is created with
+  `O_EXCL`, gets its owner and mode through the open descriptor and is synced
+  before the rename. With an existing `config.toml`, `--reconfigure` and
+  `--step` keep the new key and the new values in memory. They write the
+  credential and `config.toml` only after a confirmation. A skip before that
+  changes nothing on disk. A rejected lookup that sends the person back to
+  an earlier question keeps the values entered so far.
+- Before `config.toml` exists, a new App ID needs the key of that App when a
+  key is stored. Without an App ID in `setup-state.toml`, Enter keeps a valid
+  stored key.
+- `aegis-runner.service` is `Type=simple`, so after `3.root.systemctl.sh`
+  restarts it, its `status.json` can lag. The setup polls for up to 15 s before
+  it treats the service as not ready. `Ctrl-C` during the poll pauses the
+  setup.
+- The service is outdated when the modification time of `config.toml` or of
+  the credential is later than its `ExecMainStartTimestamp`, because it reads
+  both only at start. A modification time later than the current time does not
+  count. The setup asks before it restarts an outdated service. When the
+  service runs but is disabled, the setup enables it without a restart.
+- An interactive run and `--reset-draft` take the non-blocking `flock`
+  `/var/lib/aegis-runner/.setup.lock`. `--status` and `--non-interactive` do
+  not.
+- The prompts read the file descriptor of stdin directly, with `poll(2)` in
+  100 ms ticks, so `Ctrl-C` pauses the setup at any prompt. Each line of a
+  pasted block answers one prompt. A line of 4096 bytes or more is dropped and
+  the prompt is asked again.
+- In the `installation-id` and `config` lookups, GitHub responses `401`,
+  `403` and `404`, apart from rate limits, mean a wrong App ID, key or
+  installation ID. The setup offers to enter that value again. Other failures,
+  such as a network error, offer a manual entry or a retry. The `service`
+  step checks each enrolled repository and offers a retry or a skip.
 
 ## Workflow Variable Pattern
 
