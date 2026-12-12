@@ -31,6 +31,22 @@ pub struct RepoKey {
     pub name: String,
 }
 
+impl RepoKey {
+    /// Parses `owner/name`, each part a valid repository slug.
+    pub fn parse(input: &str) -> Result<Self, String> {
+        let Some((owner, name)) = input.split_once('/') else {
+            return Err(format!("'{input}' is not owner/name"));
+        };
+        if !is_valid_slug(owner) || !is_valid_slug(name) {
+            return Err(format!("'{input}' is not a valid owner/name"));
+        }
+        Ok(Self {
+            owner: owner.to_owned(),
+            name: name.to_owned(),
+        })
+    }
+}
+
 impl fmt::Display for RepoKey {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{}/{}", self.owner, self.name)
@@ -310,8 +326,7 @@ fn validate_repos(repos: &[RepoKey]) -> Result<()> {
     Ok(())
 }
 
-#[must_use]
-pub fn is_valid_slug(segment: &str) -> bool {
+fn is_valid_slug(segment: &str) -> bool {
     !segment.is_empty()
         && segment != "."
         && segment != ".."

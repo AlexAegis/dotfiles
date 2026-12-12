@@ -113,6 +113,38 @@ test_vm_unit() {
 		"RuntimeMaxSec=22200"
 }
 
+test_tray_unit() {
+	unit="$mod/XDG_CONFIG_HOME.plasmashell.github-runner/systemd/user/aegis-runner-tray.service"
+	[ -f "$unit" ] || {
+		fail "aegis-runner-tray.service missing"
+		return
+	}
+	check_lines "$unit" "aegis-runner-tray.service" \
+		"ExecStart=%D/github-runner/bin/aegis-runner-tray" \
+		"PartOf=graphical-session.target" \
+		"After=graphical-session.target" \
+		"WantedBy=graphical-session.target" \
+		"RuntimeDirectory=aegis-runner-tray" \
+		"RuntimeDirectoryMode=0700" \
+		"Restart=on-failure" \
+		"RestartSec=5" \
+		"MemoryMax=32M" \
+		"MemorySwapMax=0" \
+		"TasksMax=20" \
+		"NoNewPrivileges=yes" \
+		"PrivateUsers=self" \
+		"ProtectSystem=strict" \
+		"PrivateTmp=yes" \
+		"PrivateNetwork=yes" \
+		"RestrictAddressFamilies=AF_UNIX" \
+		"LockPersonality=yes" \
+		"MemoryDenyWriteExecute=yes" \
+		"RestrictRealtime=yes" \
+		"RestrictSUIDSGID=yes" \
+		"SystemCallArchitectures=native" \
+		"CapabilityBoundingSet="
+}
+
 line_of() {
 	grep -Fxn -- "$2" "$1" | head -n 1 | cut -d: -f1
 }
@@ -198,7 +230,8 @@ test_polkit_rule_copy() {
 }
 
 test_module_scripts_wiring() {
-	for script in 1.user.sh 2.root.sh 3.root.systemctl.sh 4.root.sh r0.root.systemctl.sh r1.root.sh r2.user.sh; do
+	for script in 1.user.sh 2.root.sh 3.root.systemctl.sh 4.root.sh 5.user.systemctl.sh \
+		r0.root.systemctl.sh r0.user.systemctl.sh r1.root.sh r2.user.sh; do
 		if [ -x "$mod/$script" ]; then
 			pass "$script exists and is executable"
 		else
@@ -226,10 +259,27 @@ test_module_scripts_wiring() {
 	else
 		fail "module scripts missing binary or systemd unit wiring"
 	fi
+
+	if grep -Fq -- 'enable aegis-runner-tray.service' "$mod/5.user.systemctl.sh" &&
+		grep -Fxq -- 'command -v plasmashell >/dev/null || exit 1' "$mod/5.user.systemctl.sh.condition" &&
+		grep -Fxq -- 'ghostty ? command -v plasmashell >/dev/null' "$mod/.dependencies" &&
+		grep -Fxq -- 'systemctl --user disable --now aegis-runner-tray.service 2>/dev/null || true' \
+			"$mod/r0.user.systemctl.sh"; then
+		pass "the tray parts install only with Plasma and their removal cannot fail"
+	else
+		fail "the tray parts miss the Plasma guard or the safe removal"
+	fi
+
+	if ! grep -Fq -- 'aegis-runner-tray' "$mod/2.root.sh" "$mod/2.root.sh.condition" "$mod/r1.root.sh"; then
+		pass "the tray stays a user program"
+	else
+		fail "a root step installs or removes the tray"
+	fi
 }
 
 test_supervisor_unit
 test_vm_unit
+test_tray_unit
 test_aegis_slice_cpu_weight
 test_aegis_slice_install
 test_aegis_slice_removal

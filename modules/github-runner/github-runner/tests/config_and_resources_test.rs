@@ -218,3 +218,25 @@ fn host_resources_parses_meminfo_and_reads_statvfs() {
     );
     assert_eq!(disk_probe_dir(Path::new("/")), Path::new("/"));
 }
+
+#[test]
+fn repo_key_parses_owner_and_name_and_names_the_input_in_its_errors() {
+    assert_eq!(
+        RepoKey::parse("example-owner/example.repo_1"),
+        Ok(RepoKey {
+            owner: "example-owner".to_owned(),
+            name: "example.repo_1".to_owned(),
+        })
+    );
+    assert_eq!(
+        RepoKey::parse("noslash"),
+        Err("'noslash' is not owner/name".to_owned())
+    );
+    for bad in ["a/b/c", "../x", "/x", "x/", "./x", "a b/c"] {
+        assert_eq!(
+            RepoKey::parse(bad),
+            Err(format!("'{bad}' is not a valid owner/name")),
+            "{bad}"
+        );
+    }
+}

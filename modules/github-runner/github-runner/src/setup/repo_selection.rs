@@ -1,4 +1,4 @@
-use crate::config::{RepoKey, is_valid_slug};
+use crate::config::RepoKey;
 
 pub fn parse_repo_selection(input: &str, available: &[RepoKey]) -> Result<Vec<RepoKey>, String> {
     let trimmed = input.trim();
@@ -17,7 +17,7 @@ pub fn parse_repo_selection(input: &str, available: &[RepoKey]) -> Result<Vec<Re
                 .cloned()
                 .ok_or_else(|| format!("no repository with number {part}"))?
         } else {
-            parse_repo_slug(part)?
+            RepoKey::parse(part)?
         };
         if !selected.iter().any(|known| same_repo(known, &repo)) {
             selected.push(repo);
@@ -27,19 +27,6 @@ pub fn parse_repo_selection(input: &str, available: &[RepoKey]) -> Result<Vec<Re
         return Err("select at least one repository".to_owned());
     }
     Ok(selected)
-}
-
-pub fn parse_repo_slug(input: &str) -> Result<RepoKey, String> {
-    let Some((owner, name)) = input.split_once('/') else {
-        return Err(format!("'{input}' is not owner/name"));
-    };
-    if !is_valid_slug(owner) || !is_valid_slug(name) {
-        return Err(format!("'{input}' is not a valid owner/name"));
-    }
-    Ok(RepoKey {
-        owner: owner.to_owned(),
-        name: name.to_owned(),
-    })
 }
 
 fn same_repo(left: &RepoKey, right: &RepoKey) -> bool {

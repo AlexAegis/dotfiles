@@ -303,9 +303,13 @@ fn should_select_repositories_by_number_name_or_all() {
         parse_repo_selection("x/y,X/Y", &[]).unwrap(),
         [repo("x", "y")]
     );
-    for bad in ["4", "0", "noslash", "a/b/c", "../x", ","] {
+    for bad in ["4", "0", ","] {
         assert!(parse_repo_selection(bad, &found).is_err(), "{bad}");
     }
+    assert_eq!(
+        parse_repo_selection("noslash", &found),
+        Err("'noslash' is not owner/name".to_owned())
+    );
     assert!(parse_repo_selection("", &[]).is_err());
 }
 

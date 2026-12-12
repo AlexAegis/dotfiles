@@ -12,10 +12,15 @@ path = "src/bin/aegis-runner.rs"
 name = "aegis-runner-vm-launch"
 path = "src/bin/aegis-runner-vm-launch.rs"
 
+[[bin]]
+name = "aegis-runner-tray"
+path = "src/bin/aegis-runner-tray/main.rs"
+
 [dependencies]
 anyhow = "1.0.104"
 jsonwebtoken = { version = "=12.0.0", features = ["rust_crypto"] }
 jiff = { version = "1.1.1", default-features = false, features = ["std"] }
+ksni = { version = "0.3.7", default-features = false, features = ["async-io", "blocking"] }
 rustix = { version = "1.1.6", features = ["event", "fs", "net", "process", "time"] }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
@@ -33,4 +38,5 @@ pedantic = { level = "warn", priority = -1 }
 missing_errors_doc = "allow"
 
 [dev-dependencies]
+sha2 = "0.11.3"
 tempfile = "3.27.0"

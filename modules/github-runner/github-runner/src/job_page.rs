@@ -1,3 +1,5 @@
+use crate::{config::RepoKey, slot::state::RunningJob};
+
 const DISPLAY_NAME_MAX_CHARS: usize = 80;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -41,4 +43,37 @@ pub fn display_name(raw: &str) -> String {
         .take(DISPLAY_NAME_MAX_CHARS)
         .collect();
     cut.trim_end().to_owned()
+}
+
+/// A page on `https://github.com/`, made only by [`job_url`] and
+/// [`actions_url`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GitHubPageUrl(String);
+
+impl GitHubPageUrl {
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+/// The page of the job, or the Actions page of the repository for a job
+/// whose run is unknown.
+#[must_use]
+pub fn job_url(repo: &RepoKey, job: &RunningJob) -> GitHubPageUrl {
+    match job.run_id {
+        Some(run_id) => GitHubPageUrl(format!(
+            "https://github.com/{}/{}/actions/runs/{run_id}/job/{}",
+            repo.owner, repo.name, job.job_id
+        )),
+        None => actions_url(repo),
+    }
+}
+
+#[must_use]
+pub fn actions_url(repo: &RepoKey) -> GitHubPageUrl {
+    GitHubPageUrl(format!(
+        "https://github.com/{}/{}/actions",
+        repo.owner, repo.name
+    ))
 }

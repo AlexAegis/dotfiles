@@ -1,3 +1,4 @@
 xdg
 rust
 curl
+ghostty ? command -v plasmashell >/dev/null

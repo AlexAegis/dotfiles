@@ -197,7 +197,7 @@ checks of [Resource Caps](#resource-caps) apply to every start.
 ## Supervisor And Launcher Crate
 
 `github-runner/` (Rust edition 2024, `unsafe_code = "forbid"`,
-`clippy::pedantic`) builds two binaries:
+`clippy::pedantic`) builds three binaries:
 
 - `aegis-runner` (`run`, `status`, `reconcile`, `setup`):
   - Private repositories only (`github/visibility.rs`): the startup preflight
@@ -244,6 +244,45 @@ checks of [Resource Caps](#resource-caps) apply to every start.
     `-netdev stream,id=net0,server=off,addr.type=fd,addr.str=<fd>`, clears
     `FD_CLOEXEC` selectively per child, aborts on premature `passt` exit and
     reaps both children on exit or `SIGTERM`.
+- `aegis-runner-tray` (`src/bin/aegis-runner-tray/`, `tray/`): the tray icon
+  of the owner's Plasma session, as [Tray Icon](#tray-icon) describes. A user
+  program: `2.root.sh` does not install it.
+
+## Tray Icon
+
+One loop thread owns the system bus connection. It reads the unit and the
+status file, sends the unit calls and starts the children. ksni runs the
+StatusNotifierItem on its own threads. Its menu handlers only send a command
+to the channel of the loop.
+
+- Unit read (`SystemdUnitControl::service_reading`):
+  `Manager.ListUnitsByPatterns([], ["aegis-runner.service"])`. systemd
+  answers it from the loaded units and loads none. A unit that is disabled
+  and stopped is not loaded, so the call returns no row. A `LoadUnit` or a
+  property read of such a unit each second would load it and the garbage
+  collection of systemd would unload it again. The `Get` calls of `MainPID`,
+  `NRestarts` and `ExecMainStartTimestampMonotonic` go only to a unit that is
+  not `inactive` or `failed`, which systemd keeps loaded, on the object path
+  of its row. Each call has a time limit of 2 s.
+- Look (`tray/look.rs`): the first matching row of one table over the unit
+  state, the trusted status file and two clocks. The age of the status file
+  uses the wall clock (`updated_unix_secs`). The age of the main process uses
+  the monotonic clock, which systemd uses for
+  `ExecMainStartTimestampMonotonic`. A failure of the unit comes before every
+  look of a running supervisor. A running job comes before a failure of the
+  process or of a slot.
+- Menu (`tray/view.rs`, `menu.rs`): one fixed structure with 64 job entries,
+  the largest `max_concurrent_vms`. Only labels, `enabled` and `visible`
+  change, so ksni keeps the item IDs. A click is checked against the current
+  read (`tray/commands.rs`), because ksni runs the handler of a disabled item
+  too.
+- Children (`tray/children.rs`, `tray/launch.rs`): `systemd-run --user`
+  starts the terminal and the browser as user units of their own, outside the
+  `PrivateNetwork=yes` of the tray unit. `ExitType=cgroup` keeps the unit of a
+  browser that `xdg-open` starts. The loop does not wait for a child and kills
+  one after 10 s.
+- Notices (`tray/notice.rs`): `Notify` without a wait for the answer, with
+  the body escaped for servers with `body-markup`.
 
 ## Base Image Build And Ephemeral Boot
 

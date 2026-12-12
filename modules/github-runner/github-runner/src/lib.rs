@@ -14,4 +14,5 @@ pub mod slot;
 pub mod slot_files;
 pub mod supervisor;
 pub mod systemd_units;
+pub mod tray;
 pub mod vm_launch;

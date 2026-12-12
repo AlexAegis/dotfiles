@@ -31,7 +31,8 @@ rules, state machine and crate layout.
 - Linux `x86_64` host with `systemd` and `/dev/kvm`.
 - Arch packages installed by `0.root.pacman.sh`: `qemu-base`, `qemu-img`,
   `edk2-ovmf`, `passt`, `libisoburn`, `nftables` and `jq`.
-- Module dependencies: `xdg`, `rust` and `curl`.
+- Module dependencies: `xdg`, `rust`, `curl` and, on a host with
+  `plasmashell`, `ghostty`.
 
 ## Install
 
@@ -246,6 +247,88 @@ without a password while its local session is active, such as with
 [Privilege Separation](design.md#privilege-separation) describes the reach of
 this rule.
 
+## Tray Icon
+
+`aegis-runner-tray` shows the supervisor in the system tray of KDE Plasma. The
+module installs its user unit `aegis-runner-tray.service` and the `ghostty`
+module only on a host with `plasmashell`. `1.user.sh` builds the binary on
+every host. After Plasma comes to a host, run `pont -fx github-runner` again.
+
+The icon is the GitHub mark (Octicons, MIT,
+`github-runner/src/tray/icons/LICENSE-octicons`):
+
+| Look | Icon | When |
+| --- | --- | --- |
+| Stopped | grey, faded | unit not loaded, or `inactive` |
+| Idle | grey | supervisor active, no slot busy |
+| Holding | grey, clock badge | jobs wait for an idle host |
+| Busy | light blue | the unit or the supervisor starts; a slot starts, waits for its job, cleans or stops |
+| Working | blue, turning arc | a job runs |
+| Draining | blue, turning arc, pause badge | supervisor drains or stops |
+| Failed | red, exclamation badge | unit failed, automatic restart, slot quarantined or with failed tries |
+| Unknown | faded, question badge | no answer from systemd, unknown state, status file missing or older than 300 s |
+
+A running job keeps the arc beside a failure of the process or of a slot. The
+menu header and the tooltip then name the failure. A missing or masked unit
+file of a stopped unit normally shows `Stopped`: nothing keeps an `inactive`,
+disabled unit loaded. Such a unit shows `Unknown` with its load state only
+while a job, a failed state or another unit keeps it loaded. `Start` is then
+disabled.
+
+Menu:
+
+- header: the state, such as `running, 2 jobs`, with the automatic restarts
+  of the supervisor, such as `running (3 restarts), 2 jobs`
+- `Active jobs`: one entry for each slot with a job or waiting for one. An
+  entry opens the job page, or the Actions page of the repository before the
+  poller knows the job.
+- `Start`, `Restart now`, `Stop after the running jobs`, `Stop now`:
+  `Restart now` and `Stop now` name the running jobs that they cancel.
+- `Show the log`: opens `ghostty` with
+  `journalctl --follow --since=-1h` of the units of the runner.
+
+The log shows the lines of the system units only to a member of `wheel`, `adm`
+or `systemd-journal`. For other users, `journalctl` prints a hint that names
+these groups.
+
+The controls are D-Bus calls to systemd without a password dialog, under the
+owner rule of [Supervisor Control](#supervisor-control). Outside the active
+session, systemd refuses them and a notification shows the refusal.
+`Stop after the running jobs` sends `SIGUSR2` and is safe to click again. It
+is disabled for a supervisor that predates `SIGUSR2` support. A notification
+shows each refused or failed click and each sent drain.
+
+Limits:
+
+- L1: a slow or stalled systemd shows `Unknown`. Each read without an answer
+  takes 2 s. The next answered read restores the look.
+- L2: one thread reads, sends the calls and turns the arc. A click waits for
+  the read that runs and for the calls of earlier clicks, each up to 2 s.
+- L3: a read is up to four calls. A change of the unit between them, such as
+  a restart, can show a wrong look for one read.
+- L4: the age of the status file uses the wall clock. A resume after a
+  suspend of more than 300 s shows `Unknown` until the next status write,
+  normally within 1 s.
+- L5: two clicks are two calls. Two `Restart now` clicks can restart the
+  supervisor twice. Two `Show the log` clicks open two terminals.
+- L6: the connects at the start have no time limit. While the session bus
+  does not answer, no icon shows. While the notification or system bus
+  connect waits, the icon shows `Unknown` with `connecting`.
+- L7: a job shows in the menu after the poller sees it, up to
+  `poll_interval_secs` after its start. Until then its entry opens the Actions
+  page.
+- L8: the supervisor writes the status file at the end of each step. A step
+  of more than 300 s, such as during a network outage, shows `Unknown`. A sent
+  drain shows as `Draining` at the end of the current step.
+- L9: a job entry opens the page of the job that its slot has at the click.
+  When the slot took another job since the menu showed the entry, the click
+  opens the page of that job.
+- L10: the loop waits for each icon update until the tray service of ksni
+  has sent it. That service handles one event at a time. While a new
+  StatusNotifierWatcher, such as after a restart of Plasma, does not answer
+  the registration of the icon, or while the session bus does not take a
+  message, the loop waits too: no read, no animation and no click.
+
 ## Base Image Build And Refresh
 
 The `image` step of the setup builds the first
@@ -366,6 +449,7 @@ ssh localhost systemctl --no-ask-password start aegis-runner.service # expect re
 pont -rr github-runner
 ```
 
+`r0.user.systemctl.sh` disables and stops the tray unit.
 `r0.root.systemctl.sh` stops supervisor, VM slots and image refresh units
 before stopping `aegis-runner-firewall.service`. `r1.root.sh` removes installed
 binaries, scripts, unit files, polkit rules, example templates,
