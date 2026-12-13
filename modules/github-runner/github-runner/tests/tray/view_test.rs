@@ -1,6 +1,7 @@
 use std::time::Duration;
 
 use github_runner::{
+    idle::signal::HostState,
     runtime_state::StatusMode,
     slot::state::SlotState,
     tray::{
@@ -276,5 +277,94 @@ fn should_give_the_tooltip_as_rich_text_and_the_header_as_plain_text() {
         assert_eq!(shown.tooltip(), tooltip);
         assert_eq!(shown.summary(), format!("unknown, {error}"));
         assert_eq!(shown.header(), format!("Aegis runner: unknown, {error}"));
+    }
+}
+
+#[test]
+fn should_show_host_state_and_busy_percent_while_holding() {
+    let states = [
+        HostState::Measuring,
+        HostState::Unreadable,
+        HostState::Busy,
+        HostState::CpuPeak,
+        HostState::Idle,
+    ];
+    for state in states {
+        let (with_percent, without_percent) = match state {
+            HostState::Measuring => (
+                "holding, 1 job waits for an idle host (measuring, busy 15%)",
+                "holding, 1 job waits for an idle host (measuring)",
+            ),
+            HostState::Unreadable => (
+                "holding, 1 job waits for an idle host (unreadable, busy 15%)",
+                "holding, 1 job waits for an idle host (unreadable)",
+            ),
+            HostState::Busy => (
+                "holding, 1 job waits for an idle host (busy 15%)",
+                "holding, 1 job waits for an idle host (busy)",
+            ),
+            HostState::CpuPeak => (
+                "holding, 1 job waits for an idle host (CPU peak, busy 15%)",
+                "holding, 1 job waits for an idle host (CPU peak)",
+            ),
+            HostState::Idle => (
+                "holding, 1 job waits for an idle host (idle, busy 15%)",
+                "holding, 1 job waits for an idle host (idle)",
+            ),
+        };
+        for (busy_percent, expected) in [(Some(15), with_percent), (None, without_percent)] {
+            let shown = view(
+                Scene::active(StatusMode::Active, &[SlotState::Idle]).with_snapshot(|snapshot| {
+                    snapshot.idle.waiting_jobs = 1;
+                    snapshot.idle.host_state = state.as_str().to_owned();
+                    snapshot.idle.host_busy_percent = busy_percent;
+                }),
+            );
+            assert_eq!(shown.summary(), expected);
+            assert_eq!(shown.tooltip(), format!("<span>{expected}</span>"));
+            assert_eq!(shown.header(), format!("Aegis runner: {expected}"));
+        }
+    }
+
+    let extra_rows = [
+        (
+            "",
+            Some(63),
+            3,
+            "holding, 3 jobs wait for an idle host (busy 63%)",
+        ),
+        ("", None, 1, "holding, 1 job waits for an idle host"),
+        ("   ", None, 1, "holding, 1 job waits for an idle host"),
+        (
+            "___",
+            Some(15),
+            1,
+            "holding, 1 job waits for an idle host (busy 15%)",
+        ),
+        ("___", None, 1, "holding, 1 job waits for an idle host"),
+        (
+            "_busy_",
+            Some(15),
+            1,
+            "holding, 1 job waits for an idle host (busy 15%)",
+        ),
+        (
+            "thermal_limit",
+            Some(20),
+            2,
+            "holding, 2 jobs wait for an idle host (thermal limit, busy 20%)",
+        ),
+    ];
+    for (host_state, busy_percent, waiting_jobs, expected) in extra_rows {
+        let shown = view(
+            Scene::active(StatusMode::Active, &[SlotState::Idle]).with_snapshot(|snapshot| {
+                snapshot.idle.waiting_jobs = waiting_jobs;
+                snapshot.idle.host_state = host_state.to_owned();
+                snapshot.idle.host_busy_percent = busy_percent;
+            }),
+        );
+        assert_eq!(shown.summary(), expected);
+        assert_eq!(shown.tooltip(), format!("<span>{expected}</span>"));
+        assert_eq!(shown.header(), format!("Aegis runner: {expected}"));
     }
 }

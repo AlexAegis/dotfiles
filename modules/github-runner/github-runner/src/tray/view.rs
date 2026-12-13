@@ -1,5 +1,5 @@
 use crate::{
-    runtime_state::Untrusted,
+    runtime_state::{IdleStatus, Untrusted},
     systemd_units::UnitActiveState,
     tray::{
         commands::{TrayCommand, UnitCommand, command_enabled},
@@ -239,13 +239,11 @@ fn look_text(observation: &RunnerObservation, look: &RunnerLook) -> (&'static st
         RunnerLook::Holding => {
             let idle = observation.snapshot().map(|snapshot| &snapshot.idle);
             let waiting = idle.map_or(0, |idle| idle.waiting_jobs);
-            let busy = idle
-                .and_then(|idle| idle.host_busy_percent)
-                .map_or_else(String::new, |percent| format!(" (busy {percent}%)"));
+            let context = idle.map_or_else(String::new, holding_context);
             (
                 "holding",
                 Some(format!(
-                    "{} for an idle host{busy}",
+                    "{} for an idle host{context}",
                     counted(waiting, "job waits", "jobs wait")
                 )),
             )
@@ -260,6 +258,24 @@ fn look_text(observation: &RunnerObservation, look: &RunnerLook) -> (&'static st
         ),
         RunnerLook::Failed(reason) => ("failed", Some(reason_text(reason))),
         RunnerLook::Unknown(reason) => ("unknown", Some(unknown_text(observation, *reason))),
+    }
+}
+
+fn host_state_label(state: &str) -> Option<String> {
+    match state.trim_matches(|c: char| c.is_whitespace() || c == '_') {
+        "" => None,
+        "cpu_peak" => Some("CPU peak".to_owned()),
+        other => Some(other.replace('_', " ")),
+    }
+}
+
+fn holding_context(idle: &IdleStatus) -> String {
+    let state = host_state_label(&idle.host_state);
+    match (state.as_deref(), idle.host_busy_percent) {
+        (Some("busy") | None, Some(percent)) => format!(" (busy {percent}%)"),
+        (Some(label), Some(percent)) => format!(" ({label}, busy {percent}%)"),
+        (Some(label), None) => format!(" ({label})"),
+        (None, None) => String::new(),
     }
 }
 
