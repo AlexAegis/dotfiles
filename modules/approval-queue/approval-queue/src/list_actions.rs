@@ -1,4 +1,4 @@
-use std::time::SystemTime;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::{action::Action, list_state::ListState, queue_folder::QueueFolder};
 
@@ -15,6 +15,17 @@ pub fn carry_out(
         Action::Answer { id, answer } => {
             if let Err(error) = queue.answer(&id, &answer) {
                 state.report_refused_answer(&id, &error.to_string());
+            }
+        }
+        Action::DismissNotification {
+            key,
+            incident_sent_at,
+        } => {
+            let epoch = now
+                .duration_since(UNIX_EPOCH)
+                .map_or(0, |since| since.as_secs());
+            if let Err(error) = queue.dismiss_notification(&key, incident_sent_at, epoch) {
+                state.report_refused_dismissal(&key, &error.to_string());
             }
         }
         Action::MutePings(time) => {

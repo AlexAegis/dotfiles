@@ -37,7 +37,7 @@ impl ListState {
     pub fn frame_interval(&self) -> Option<Duration> {
         if self.animates() {
             Some(ANIMATION_FRAME)
-        } else if self.buttons_drawn && self.buttons.focused().is_some() {
+        } else if self.buttons_drawn && self.buttons.has_focus() {
             Some(MOVING_BORDER_FRAME)
         } else {
             None

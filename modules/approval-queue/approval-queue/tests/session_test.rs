@@ -190,15 +190,6 @@ fn should_refuse_a_report_of_another_form() {
 }
 
 #[test]
-fn should_take_only_a_line_that_names_its_kind_as_a_report() {
-    assert!(SessionReport::is_named_in(&report("idle").to_string()));
-    assert!(SessionReport::is_named_in("{\"kind\":1}"));
-    assert!(!SessionReport::is_named_in("{\"version\":1}"));
-    assert!(!SessionReport::is_named_in("[\"kind\"]"));
-    assert!(!SessionReport::is_named_in("kind"));
-}
-
-#[test]
 fn should_keep_the_time_of_an_activity_that_stays_and_start_a_new_one_at_the_report() {
     let waiting = with(report("waiting"), "waits_for", json!(["cargo\ntest"]));
     let first = state_of(&waiting, 1000);

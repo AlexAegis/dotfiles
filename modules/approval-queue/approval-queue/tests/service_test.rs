@@ -131,7 +131,7 @@ fn exchange(case: Case) -> Exchange {
                 )
                 .map(|served| match served {
                     Served::Prompt(entry, outcome) => (*entry, outcome),
-                    Served::Session(..) => panic!("served a report"),
+                    Served::Session(..) | Served::Notification(..) => panic!("served a report"),
                 });
             drop(server);
             result

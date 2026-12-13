@@ -6,22 +6,44 @@ use super::{
     contains,
 };
 use crate::{
-    action::Action, answer::Answer, button_press::ButtonPress, buttons::AnswerButton, key::Key,
+    action::Action,
+    answer::Answer,
+    button_press::ButtonPress,
+    buttons::{AnswerButton, PaneButton},
+    key::Key,
+    queue_item::ItemId,
 };
 
 pub const KEY_RELEASE_GRACE: Duration = Duration::from_millis(50);
-pub(super) const ANSWER_CANCELLED: &str = "Answer cancelled";
+const ANSWER_CANCELLED: &str = "Answer cancelled";
+const DISMISSAL_CANCELLED: &str = "Dismissal cancelled";
 const SAME_KEY_DOWN: &str = "Same key within 0.7 s: release it first";
 const ENTRY_LEFT: &str = "No answer: the prompt left the queue";
 const SELECTION_MOVED: &str = "No answer: another prompt has the selection";
 const ANSWERED_ELSEWHERE: &str = "No answer: the prompt has its answer";
+const NOTIFICATION_LEFT: &str = "No dismissal: the notification left the queue";
+const NOTIFICATION_SELECTION_MOVED: &str = "No dismissal: another item has the selection";
+const NOTIFICATION_CHANGED: &str = "No dismissal: a newer notification replaced it";
+const NOTIFICATION_DISMISSED_ELSEWHERE: &str =
+    "No dismissal: the notification is already dismissed";
 
-/// An answer that a key took and that fires at the release of the key.
+#[derive(Debug)]
+enum PendingAction {
+    Answer {
+        id: String,
+        answer: Answer,
+        button: Option<AnswerButton>,
+    },
+    DismissNotification {
+        key: String,
+        incident_sent_at: u64,
+    },
+}
+
+/// An answer or dismissal that a key took and that fires at the release of the key.
 #[derive(Debug)]
 pub(super) struct HeldAnswer {
-    id: String,
-    answer: Answer,
-    button: Option<AnswerButton>,
+    pending: PendingAction,
     key: Key,
     last_press: Instant,
     released_at: Option<Instant>,
@@ -40,6 +62,10 @@ enum FireRefusal {
     SelectionMoved,
     AnsweredElsewhere,
     Grey(AnswerButton),
+    NotificationLeft,
+    NotificationSelectionMoved,
+    NotificationChanged,
+    NotificationAlreadyDismissed,
 }
 
 impl HeldAnswer {
@@ -50,10 +76,17 @@ impl HeldAnswer {
             None => Some(self.last_press + SAME_KEY_WINDOW),
         }
     }
+
+    fn cancel_notice(&self) -> &'static str {
+        match self.pending {
+            PendingAction::Answer { .. } => ANSWER_CANCELLED,
+            PendingAction::DismissNotification { .. } => DISMISSAL_CANCELLED,
+        }
+    }
 }
 
 impl ListState {
-    /// The held answer when its due time came. Call it only after a wait for
+    /// The held action when its due time came. Call it only after a wait for
     /// input that ended without input, so that the keys that wait are taken
     /// first.
     pub fn due_answer(&mut self, now: Instant) -> Option<Action> {
@@ -64,14 +97,14 @@ impl ListState {
         self.fire_held_answer(now)
     }
 
-    /// The time until the held answer is due.
+    /// The time until the held action is due.
     #[must_use]
     pub fn until_due_answer(&self, now: Instant) -> Option<Duration> {
         self.held_answer_due_at()
             .map(|due| due.saturating_duration_since(now))
     }
 
-    /// The answer that a press fired before it acted. Carry it out before
+    /// The action that a press fired before it acted. Carry it out before
     /// the action of the press.
     pub fn take_fired_answer(&mut self) -> Option<Action> {
         self.fired_answer.take()
@@ -88,24 +121,52 @@ impl ListState {
         if let Some(button) = button
             && self.buttons_drawn
         {
-            self.buttons
-                .press(ButtonPress::taken(&id, button, now), now);
+            self.buttons.press(
+                ButtonPress::taken(ItemId::Prompt(id.clone()), button.into(), now),
+                now,
+            );
         }
         self.held_answer = Some(HeldAnswer {
-            id,
-            answer,
-            button,
+            pending: PendingAction::Answer { id, answer, button },
             key,
             last_press: now,
             released_at: None,
         });
     }
 
-    /// Applies the key-down record and the held answer to a press outside
+    pub(super) fn hold_dismiss(
+        &mut self,
+        key_id: String,
+        incident_sent_at: u64,
+        key: Key,
+        now: Instant,
+    ) {
+        if self.buttons_drawn {
+            self.buttons.press(
+                ButtonPress::taken(
+                    ItemId::Notification(key_id.clone()),
+                    PaneButton::Dismiss,
+                    now,
+                ),
+                now,
+            );
+        }
+        self.held_answer = Some(HeldAnswer {
+            pending: PendingAction::DismissNotification {
+                key: key_id,
+                incident_sent_at,
+            },
+            key,
+            last_press: now,
+            released_at: None,
+        });
+    }
+
+    /// Applies the key-down record and the held action to a press outside
     /// an open text. A repeat changes nothing, except the notice of a repeat
-    /// while no release is proven and no answer is held. A cancel by an
+    /// while no release is proven and no action is held. A cancel by an
     /// answer key or Esc takes the press. Another press fires a released or
-    /// unproven answer first.
+    /// unproven action first.
     pub(super) fn take_press_of_held_keys(&mut self, key: &Key, now: Instant) -> PressOfHeldKeys {
         let is_down_key = is_answer_key(key);
         let proven = self.releases_are_proven();
@@ -173,11 +234,15 @@ impl ListState {
     }
 
     pub(super) fn cancel_held_answer(&mut self, now: Instant) {
-        if self.held_answer.take().is_some() {
+        if let Some(held) = self.held_answer.take() {
             self.buttons.cancel_held_press();
             self.update_pressed_look(now);
-            self.notice = Some(ANSWER_CANCELLED.to_owned());
+            self.notice = Some(held.cancel_notice().to_owned());
         }
+    }
+
+    pub(super) fn held_cancel_notice(&self) -> Option<&'static str> {
+        self.held_answer.as_ref().map(HeldAnswer::cancel_notice)
     }
 
     pub(super) fn is_held_key_down(&self) -> bool {
@@ -200,7 +265,19 @@ impl ListState {
         let Some(refusal) = self.fire_refusal(&held) else {
             self.buttons.fire_held_press(now);
             self.update_pressed_look(now);
-            return Some(self.record(held.id, held.answer));
+            return Some(match held.pending {
+                PendingAction::Answer { id, answer, .. } => self.record(id, answer),
+                PendingAction::DismissNotification {
+                    key,
+                    incident_sent_at,
+                } => {
+                    self.dismissed_pending.insert(key.clone(), incident_sent_at);
+                    Action::DismissNotification {
+                        key,
+                        incident_sent_at,
+                    }
+                }
+            });
         };
         self.buttons.cancel_held_press();
         self.notice = Some(match refusal {
@@ -208,11 +285,21 @@ impl ListState {
             FireRefusal::SelectionMoved => SELECTION_MOVED.to_owned(),
             FireRefusal::AnsweredElsewhere => ANSWERED_ELSEWHERE.to_owned(),
             FireRefusal::Grey(button) => {
-                if self.buttons_drawn {
-                    self.buttons
-                        .press(ButtonPress::refused(&held.id, button, now), now);
+                if self.buttons_drawn
+                    && let PendingAction::Answer { id, .. } = &held.pending
+                {
+                    self.buttons.press(
+                        ButtonPress::refused(ItemId::Prompt(id.clone()), button.into(), now),
+                        now,
+                    );
                 }
                 grey_notice(button)
+            }
+            FireRefusal::NotificationLeft => NOTIFICATION_LEFT.to_owned(),
+            FireRefusal::NotificationSelectionMoved => NOTIFICATION_SELECTION_MOVED.to_owned(),
+            FireRefusal::NotificationChanged => NOTIFICATION_CHANGED.to_owned(),
+            FireRefusal::NotificationAlreadyDismissed => {
+                NOTIFICATION_DISMISSED_ELSEWHERE.to_owned()
             }
         });
         self.update_pressed_look(now);
@@ -220,18 +307,40 @@ impl ListState {
     }
 
     fn fire_refusal(&self, held: &HeldAnswer) -> Option<FireRefusal> {
-        if !contains(&self.entries, &held.id) {
-            return Some(FireRefusal::EntryLeft);
+        match &held.pending {
+            PendingAction::Answer { id, button, .. } => {
+                if !contains(&self.entries, id) {
+                    return Some(FireRefusal::EntryLeft);
+                }
+                if self.selected.as_ref() != Some(&ItemId::Prompt(id.clone())) {
+                    return Some(FireRefusal::SelectionMoved);
+                }
+                if self.answered.contains_key(id) {
+                    return Some(FireRefusal::AnsweredElsewhere);
+                }
+                button
+                    .filter(|button| !self.looks_of(id).of_button(*button).takes_press())
+                    .map(FireRefusal::Grey)
+            }
+            PendingAction::DismissNotification {
+                key,
+                incident_sent_at,
+            } => {
+                let Some(listed) = self.notification_of(key) else {
+                    return Some(FireRefusal::NotificationLeft);
+                };
+                if self.selected.as_ref() != Some(&ItemId::Notification(key.clone())) {
+                    return Some(FireRefusal::NotificationSelectionMoved);
+                }
+                if listed.notification.incident_sent_at != *incident_sent_at {
+                    return Some(FireRefusal::NotificationChanged);
+                }
+                if self.dismissed_pending.contains_key(key) {
+                    return Some(FireRefusal::NotificationAlreadyDismissed);
+                }
+                None
+            }
         }
-        if self.selected.as_deref() != Some(held.id.as_str()) {
-            return Some(FireRefusal::SelectionMoved);
-        }
-        if self.answered.contains_key(&held.id) {
-            return Some(FireRefusal::AnsweredElsewhere);
-        }
-        held.button
-            .filter(|button| !self.looks_of(&held.id).of_button(*button).takes_press())
-            .map(FireRefusal::Grey)
     }
 }
 

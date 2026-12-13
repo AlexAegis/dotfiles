@@ -31,6 +31,10 @@ fn should_have_an_icon_for_each_name_that_the_tray_shows() {
             ..TrayView::default()
         },
         TrayView {
+            notifications: 1,
+            ..TrayView::default()
+        },
+        TrayView {
             permissions: 1,
             ..TrayView::default()
         },

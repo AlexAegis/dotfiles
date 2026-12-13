@@ -10,7 +10,6 @@ use std::{
 
 use anyhow::{Context, Result, ensure};
 
-pub use crate::session_store::MAX_SESSIONS_OF_USER;
 use crate::{
     answer::Answer,
     entry::Entry,
@@ -21,6 +20,9 @@ use crate::{
     judge_store::{JudgeStore, KEPT_JUDGMENT_TIME},
     listed_entry::ListedEntry,
     locked_files::{locked, store_by_link, store_by_rename},
+    notification::{
+        ListedNotification, NotificationOutcome, NotificationReport, store::NotificationStore,
+    },
     open_list::OpenList,
     request::check_title,
     session_state::{ListedSession, SessionReport, SessionState},
@@ -28,11 +30,14 @@ use crate::{
     side_files::{SideFile, SideFiles},
     waiting_entry::WaitingEntry,
 };
+pub use crate::{
+    notification::store::{MAX_ACTIVE_NOTIFICATIONS, MAX_TOMBSTONES},
+    session_store::MAX_SESSIONS_OF_USER,
+};
 
 /// The folders through which the service processes and the lists share the
-/// waiting prompts: one file for each entry, one for each answer, one for
-/// each later title, one for each open list and one for each session that
-/// reports its state.
+/// waiting prompts, active notifications and reported sessions: one file for
+/// each entry, answer, later title, open list, notification and session.
 #[derive(Debug, Clone)]
 pub struct QueueFolder {
     entries: PathBuf,
@@ -43,6 +48,7 @@ pub struct QueueFolder {
     lists: PathBuf,
     session_store: SessionStore,
     judge_store: JudgeStore,
+    notification_store: NotificationStore,
     mute: PathBuf,
     sound_socket: PathBuf,
 }
@@ -74,6 +80,7 @@ impl QueueFolder {
             lists: root.join("lists"),
             session_store: SessionStore::in_folder(root.join("sessions")),
             judge_store: JudgeStore::in_queue_folder(&root),
+            notification_store: NotificationStore::in_queue_folder(&root),
             mute: root.join("pings-muted-until"),
             sound_socket: root.join("sounds.socket"),
         }
@@ -89,7 +96,8 @@ impl QueueFolder {
             &self.lists,
             self.session_store.folder(),
         ])?;
-        self.judge_store.create()
+        self.judge_store.create()?;
+        self.notification_store.create()
     }
 
     /// Stores the entry of the calling service process. The entry leaves the
@@ -286,6 +294,37 @@ impl QueueFolder {
     /// A report can store a new state after the read. That state stays.
     pub fn forget_session(&self, session: &str, read: Option<&SessionState>) {
         self.session_store.forget(session, read);
+    }
+
+    pub fn report_notification(
+        &self,
+        report: &NotificationReport,
+        now_millis: u64,
+        user_is_verified: bool,
+    ) -> Result<NotificationOutcome> {
+        self.notification_store
+            .report(report, now_millis, user_is_verified)
+    }
+
+    pub fn dismiss_notification(
+        &self,
+        key: &str,
+        expected_incident_sent_at: u64,
+        now: u64,
+    ) -> Result<bool> {
+        self.notification_store
+            .dismiss_local(key, expected_incident_sent_at, now)
+    }
+
+    /// The live active notifications, oldest first.
+    pub fn notifications(&self, now: u64) -> Result<Vec<ListedNotification>> {
+        self.notification_store.active(now)
+    }
+
+    /// Removes expired, corrupt and stale temporary files from the
+    /// notification store without blocking when a writer holds the lock.
+    pub fn prune_notifications(&self, now: u64) -> Result<()> {
+        self.notification_store.prune(now)
     }
 
     /// Stores the owner's answer for the service process of the entry.

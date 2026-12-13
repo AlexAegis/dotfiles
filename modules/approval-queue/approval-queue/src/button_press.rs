@@ -2,20 +2,21 @@ use std::time::{Duration, Instant};
 
 use crate::{
     button_effects::{BUTTON_FLASH_MILLIS, REFUSAL_SHAKE_MILLIS, shake_offset},
-    buttons::AnswerButton,
+    buttons::PaneButton,
+    queue_item::ItemId,
 };
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct PressLook {
-    pub sunk: Option<AnswerButton>,
-    pub flash: Option<(AnswerButton, u64)>,
-    pub shake: Option<(AnswerButton, i8)>,
+    pub sunk: Option<PaneButton>,
+    pub flash: Option<(PaneButton, u64)>,
+    pub shake: Option<(PaneButton, i8)>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ButtonPress {
-    pub(crate) id: String,
-    button: AnswerButton,
+    pub(crate) id: ItemId,
+    button: PaneButton,
     at: Instant,
     kind: PressKind,
 }
@@ -27,19 +28,19 @@ enum PressKind {
 }
 
 impl ButtonPress {
-    /// The press of a held answer: sunken until the answer fires.
-    pub(crate) fn taken(id: &str, button: AnswerButton, at: Instant) -> Self {
+    /// The press of a held action: sunken until the action fires.
+    pub(crate) fn taken(id: ItemId, button: PaneButton, at: Instant) -> Self {
         Self {
-            id: id.to_owned(),
+            id,
             button,
             at,
             kind: PressKind::Taken { fired_at: None },
         }
     }
 
-    pub(crate) fn refused(id: &str, button: AnswerButton, at: Instant) -> Self {
+    pub(crate) fn refused(id: ItemId, button: PaneButton, at: Instant) -> Self {
         Self {
-            id: id.to_owned(),
+            id,
             button,
             at,
             kind: PressKind::Refused,

@@ -15,6 +15,7 @@ use crate::{
     judge_review::{JudgeReview, LinkedAnswer},
     judge_state::{JudgeState, Judgment},
     log_text,
+    notification::{NotificationOutcome, NotificationReport},
     outcome::Outcome,
     process_tree::{is_at_or_above, process_folder},
     queue_folder::QueueFolder,
@@ -36,6 +37,14 @@ pub enum Served {
     /// A report on the state of a session, with its ID and the state that
     /// the queue now has for it. `None` for a session that ended.
     Session(String, Option<SessionState>),
+    /// A notification report, with its sender-chosen ID and outcome.
+    Notification(String, NotificationOutcome),
+}
+
+enum LineKind {
+    Prompt,
+    Session,
+    Notification,
 }
 
 /// The process that opened a connection.
@@ -76,9 +85,16 @@ impl Service<'_> {
         let sender_is_own_user = sender.uid == self.own_uid;
         let read = read_line(stream);
         let (line, mut later_bytes) = replied(stream, read)?;
-        if SessionReport::is_named_in(&line) {
-            let reported = self.take_report(&line, sender);
-            return replied(stream, reported);
+        match replied(stream, line_kind(&line))? {
+            LineKind::Session => {
+                let reported = self.take_report(&line, sender);
+                return replied(stream, reported);
+            }
+            LineKind::Notification => {
+                let reported = self.take_notification(&line, sender, clock().wall_millis);
+                return replied(stream, reported);
+            }
+            LineKind::Prompt => {}
         }
         let added = clock();
         let accepted = self
@@ -199,17 +215,35 @@ impl Service<'_> {
         let sender_is_own_user = sender.uid == self.own_uid;
         let report = SessionReport::parse(line)?;
         self.check_user(&report.user, sender_is_own_user)?;
-        ensure!(
-            is_at_or_above(report.pid, sender.pid)
-                && (sender_is_own_user
-                    || fs::metadata(process_folder(report.pid))
-                        .is_ok_and(|process| process.uid() != self.own_uid)),
-            "Report field pid names neither its sender nor a process above it"
-        );
+        self.check_sender_pid(report.pid, sender, sender_is_own_user)?;
         let state = self
             .queue
             .report_session(&report, now()?, sender_is_own_user)?;
         Ok(Served::Session(report.session, state))
+    }
+
+    fn take_notification(&self, line: &str, sender: Sender, now_millis: u64) -> Result<Served> {
+        let sender_is_own_user = sender.uid == self.own_uid;
+        let report = NotificationReport::parse(line)?;
+        self.check_user(&report.user, sender_is_own_user)?;
+        if let Some(pid) = report.pid() {
+            self.check_sender_pid(pid, sender, sender_is_own_user)?;
+        }
+        let outcome = self
+            .queue
+            .report_notification(&report, now_millis, sender_is_own_user)?;
+        Ok(Served::Notification(report.id, outcome))
+    }
+
+    fn check_sender_pid(&self, pid: u32, sender: Sender, sender_is_own_user: bool) -> Result<()> {
+        ensure!(
+            is_at_or_above(pid, sender.pid)
+                && (sender_is_own_user
+                    || fs::metadata(process_folder(pid))
+                        .is_ok_and(|process| process.uid() != self.own_uid)),
+            "Report field pid names neither its sender nor a process above it"
+        );
+        Ok(())
     }
 
     fn accept(&self, line: &str, sender_is_own_user: bool, now_millis: u64) -> Result<Entry> {
@@ -231,6 +265,20 @@ impl Service<'_> {
             "Line names a user other than its sender"
         );
         Ok(())
+    }
+}
+
+fn line_kind(line: &str) -> Result<LineKind> {
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(line) else {
+        return Ok(LineKind::Prompt);
+    };
+    let Some(kind) = value.as_object().and_then(|map| map.get("kind")) else {
+        return Ok(LineKind::Prompt);
+    };
+    match kind.as_str() {
+        Some("session") => Ok(LineKind::Session),
+        Some("notification") => Ok(LineKind::Notification),
+        _ => bail!("Report has another form"),
     }
 }
 

@@ -7,21 +7,24 @@ use crate::{
     action::Action,
     answer::Answer,
     button_looks::ButtonLooks,
-    buttons::{AnswerButton, AnswerButtons},
+    buttons::{AnswerButton, AnswerButtons, PaneButton},
     judge_state::JudgeState,
     key::Key,
     list_effects::ListEffects,
     listed_entry::ListedEntry,
     message_draft::MessageDraft,
+    notification::ListedNotification,
     pane_text::PaneTextCache,
     question::questions_of,
     question_draft::QuestionDraft,
+    queue_item::ItemId,
     session_state::ListedSession,
 };
 
 mod answer_keys;
 mod effects_view;
 mod held_answer;
+mod items;
 mod judge_view;
 mod key_down;
 mod key_routing;
@@ -42,6 +45,8 @@ const DRAFT_JUDGE_DECLINED: &str = "The judge declined the prompt. Esc closes th
 const QUESTION_ENTRY_LEFT: &str = "The prompt left the queue. Esc closes the text.";
 const PASTE_IGNORED: &str = "Pasted text is no answer. The m key opens a message.";
 const PASTE_IGNORED_BY_QUESTION: &str = "Pasted text is no answer. The t key opens a text.";
+const PASTE_IGNORED_BY_NOTIFICATION: &str =
+    "Pasted text is no answer. A notification takes no message.";
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct DrawnPane {
@@ -50,17 +55,20 @@ pub struct DrawnPane {
     pub at_millis: u64,
 }
 
-/// What the list shows: the waiting entries, the selected one and the text
-/// that the owner types.
+/// What the list shows: the waiting entries, active notifications, the
+/// selected item and the text that the owner types.
 #[derive(Debug, Default)]
 pub struct ListState {
     entries: Vec<ListedEntry>,
-    selected: Option<String>,
+    notifications: Vec<ListedNotification>,
+    order: Vec<ItemId>,
+    selected: Option<ItemId>,
     quiet_from: Option<Instant>,
     /// The end of the quiet time after the window got the focus. An open
     /// message takes no key before it.
     focus_quiet_from: Option<Instant>,
     answered: HashMap<String, Answer>,
+    dismissed_pending: HashMap<String, u64>,
     /// The message field while it is open.
     draft: Option<MessageDraft>,
     /// The message that the next answer to each entry gets, by its ID.
@@ -91,39 +99,9 @@ pub struct ListState {
 }
 
 impl ListState {
-    /// Takes the current entries of the queue. The selection stays on its
-    /// entry. When that entry left, the oldest entry gets the selection. A
-    /// message or the text of an own answer stays open when its entry left,
-    /// so the keys that the owner still types are text and no answers. When
-    /// the entries or their order changed, an answer or option key that can
-    /// have arrived before does nothing.
+    /// Takes the current prompt entries of the queue without notifications.
     pub fn refresh(&mut self, entries: Vec<ListedEntry>, now: Instant) {
-        let judge_before = self.selected_judge_state();
-        if !ids_of(&self.entries).eq(ids_of(&entries)) {
-            self.queue_changed_at = Some(now);
-        }
-        self.entries = entries;
-        self.note_draft_judgment();
-        self.answered.retain(|id, _| contains(&self.entries, id));
-        self.messages.retain(|id, _| contains(&self.entries, id));
-        self.questions
-            .retain(|id, draft| draft.text().is_some() || contains(&self.entries, id));
-        if self
-            .selected
-            .as_deref()
-            .is_some_and(|id| contains(&self.entries, id))
-        {
-            self.start_quiet_time_at_judge_change(judge_before, now);
-            return;
-        }
-        self.selected = self.entries.first().map(|listed| listed.id.clone());
-        self.scroll = 0;
-        if self.selected.is_some() {
-            self.buttons.focus_button(AnswerButton::Approve);
-            self.start_quiet_time(now);
-        } else {
-            self.buttons.focus_list();
-        }
+        self.refresh_queue(entries, Vec::new(), now);
     }
 
     /// The window of the list got the focus.
@@ -172,7 +150,9 @@ impl ListState {
             self.notice = None;
             pasted.for_each(|character| questions.push(character));
         } else {
-            let notice = if self.question_draft().is_some() {
+            let notice = if self.selected_notification().is_some() {
+                PASTE_IGNORED_BY_NOTIFICATION
+            } else if self.question_draft().is_some() {
                 PASTE_IGNORED_BY_QUESTION
             } else {
                 PASTE_IGNORED
@@ -221,7 +201,7 @@ impl ListState {
         self.queue_stopped
     }
 
-    /// Takes the count of the lines that the selected entry has below its
+    /// Takes the count of the lines that the selected item has below its
     /// pane, which is how far the pane scrolls.
     pub fn limit_scroll(&mut self, limit: u16) {
         self.scroll_limit = limit;
@@ -241,17 +221,6 @@ impl ListState {
     #[must_use]
     pub fn entries(&self) -> &[ListedEntry] {
         &self.entries
-    }
-
-    #[must_use]
-    pub fn selected_index(&self) -> Option<usize> {
-        let selected = self.selected.as_deref()?;
-        self.entries.iter().position(|listed| listed.id == selected)
-    }
-
-    #[must_use]
-    pub fn selected(&self) -> Option<&ListedEntry> {
-        self.selected_index().map(|index| &self.entries[index])
     }
 
     /// The answer that the owner gave to the entry and that its service
@@ -293,14 +262,15 @@ impl ListState {
     pub fn message_is_of_selected(&self) -> bool {
         self.draft
             .as_ref()
-            .is_some_and(|draft| self.selected.as_deref() == Some(draft.id.as_str()))
+            .zip(self.selected())
+            .is_some_and(|(draft, listed)| listed.id == draft.id)
     }
 
     /// The message that the next answer to the selected entry gets.
     #[must_use]
     pub fn kept_message(&self) -> Option<&str> {
-        let selected = self.selected.as_deref()?;
-        self.messages.get(selected).map(String::as_str)
+        let selected = self.selected()?;
+        self.messages.get(&selected.id).map(String::as_str)
     }
 
     #[must_use]
@@ -331,13 +301,23 @@ impl ListState {
     }
 
     #[must_use]
+    pub fn focused_pane_button(&self) -> Option<PaneButton> {
+        self.buttons.focused_pane()
+    }
+
+    #[must_use]
     pub fn pressed_button(&self) -> Option<AnswerButton> {
         self.buttons.pressed()
     }
 
+    #[must_use]
+    pub fn pressed_pane_button(&self) -> Option<PaneButton> {
+        self.buttons.pressed_pane()
+    }
+
     pub fn update_pressed_look(&mut self, now: Instant) {
         self.buttons
-            .update_pressed_look(self.selected.as_deref(), now);
+            .update_pressed_look(self.selected.as_ref(), now);
     }
 
     pub(crate) fn buttons(&self) -> &AnswerButtons {
@@ -397,8 +377,4 @@ impl ListState {
 
 fn contains(entries: &[ListedEntry], id: &str) -> bool {
     entries.iter().any(|listed| listed.id == id)
-}
-
-fn ids_of(entries: &[ListedEntry]) -> impl Iterator<Item = &str> {
-    entries.iter().map(|listed| listed.id.as_str())
 }

@@ -62,6 +62,7 @@ fn run() -> Result<()> {
         Served::Session(session, state) => {
             eprintln!("{}", log_text::reported(&session, state.as_ref()));
         }
+        Served::Notification(id, outcome) => eprintln!("{}", log_text::notified(&id, &outcome)),
     }
     Ok(())
 }

@@ -124,7 +124,7 @@ impl Queue {
             drop(server);
             result.map(|served| match served {
                 Served::Prompt(entry, outcome) => (*entry, outcome),
-                Served::Session(..) => panic!("served a report"),
+                Served::Session(..) | Served::Notification(..) => panic!("served a report"),
             })
         });
         client.set_read_timeout(Some(LINE_WAIT)).unwrap();

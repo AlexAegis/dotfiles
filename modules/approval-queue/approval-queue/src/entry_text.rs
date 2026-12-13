@@ -4,6 +4,7 @@ use ratatui::{
 };
 use serde_json::Value;
 
+pub(crate) use crate::display_text::{SESSION_START, age, folder_name};
 use crate::{
     display_text::{visible_line, visible_lines},
     entry::Entry,
@@ -16,7 +17,6 @@ use crate::{
     tray_view::EntryKind,
 };
 
-pub(crate) const SESSION_START: usize = 8;
 const LIST_ONLY: &str = "only in this list: its terminal shows the prompt when no list is open";
 const DIFF_NAME: &str = "change";
 
@@ -112,16 +112,6 @@ pub(crate) fn title(entry: &Entry) -> String {
     }
     let start: String = title.chars().take(MAX_TITLE_CHARACTERS - 3).collect();
     format!("{start}...")
-}
-
-pub(crate) fn folder_name(folder: &str) -> String {
-    let name = folder
-        .trim_end_matches('/')
-        .rsplit('/')
-        .next()
-        .filter(|name| !name.is_empty())
-        .unwrap_or(folder);
-    visible_line(name)
 }
 
 fn summary(entry: &Entry) -> String {
@@ -293,14 +283,5 @@ fn push_field(lines: &mut Vec<String>, name: &str, text: &str) {
     } else {
         lines.push(format!("{name}:"));
         lines.extend(text_lines.into_iter().map(|line| format!("  {line}")));
-    }
-}
-
-pub(crate) fn age(seconds: u64) -> String {
-    match seconds {
-        0..60 => format!("{seconds}s"),
-        60..3600 => format!("{}m", seconds / 60),
-        3600..86_400 => format!("{}h", seconds / 3600),
-        _ => format!("{}d", seconds / 86_400),
     }
 }

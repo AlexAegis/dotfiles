@@ -726,7 +726,39 @@ From PR 2:
   `held_answer_cancel_test.rs`, `held_answer_proof_test.rs`,
   `key_down_test.rs`, `list_input_test.rs`, `question_answer_test.rs` and
   `held_answer_end_to_end_test.rs`.
+- Notifications: `notification.rs` (types and pure state transitions),
+  `notification/parse.rs` (wire validation), `notification/store.rs` (locked
+  storage and caps), `notification/view.rs` (pure formatting using leaf helpers
+  in `display_text.rs`, adding no module cycles), `queue_item.rs` (typed
+  `ItemId`, `QueueItemRef` and stable two-sequence merge) and
+  `list_state/items.rs` (unified queue selection and pending local dismissals).
+  Tests: `notification_parse_test.rs`, `notification_test.rs`,
+  `notification_store_test.rs`, `service_notification_test.rs`,
+  `notification_list_keys_test.rs`, `notification_list_render_test.rs`,
+  `notification_alerts_test.rs` and `notification_end_to_end_test.rs`.
 - Each new module has its own test file.
+
+## Notifications
+
+Notifications reuse the queue socket without keeping open a per-item service
+process. Each key (`own.<id>` for verified owner or `other.<user>.<id>` for
+other users) stores one JSON record under `notifications/` serialized by
+`notifications.lock` outside the scanned directory (never unlinked by pruning).
+
+- Explicit lifecycle (`NotificationStatus`): `Active`, `DismissedLocally` and
+  `DismissedRemotely`, paired with `NotificationLifetime` (`Process { pid }` or
+  `Until { set_at, expires_at }`) so illegal lifetime combinations are
+  unrepresentable.
+- Separate per-bucket budgets: at most 64 `Active` records and 256 tombstones
+  (`DismissedRemotely` evicted oldest-first before `DismissedLocally`).
+- Local dismissal checks `expected_incident_sent_at` compare-and-swap so a
+  delayed UI action cannot dismiss a newer incident on a reused key.
+- Backward wall-clock jumps expire `Until` lifetimes and tombstones whose
+  stored `set_at` or `dismissed_at` is more than 5 s ahead of `now`, while
+  keeping live `Process`-bound `Active` notifications alive.
+- Both `list_pass` and `Alerts::refresh` call `QueueFolder::prune_notifications`
+  with their clock so expired files and stale temporary files clear even when
+  no command center is open.
 
 ## Command Center
 

@@ -248,7 +248,7 @@ fn run() -> Result<()> {
         match alerts.refresh(now, SystemTime::now(), has_tray) {
             Ok(refreshed) => {
                 if let Some(count) = refreshed.pinged {
-                    eprintln!("Ping for {count} new prompts and idle sessions");
+                    eprintln!("Ping for {count} new prompts, notifications and idle sessions");
                 }
                 shows_list |= refreshed.shows_list;
                 if shown != Some(refreshed.view)

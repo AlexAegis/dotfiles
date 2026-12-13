@@ -8,7 +8,11 @@ use ratatui::{
     widgets::{Paragraph, Wrap},
 };
 
-use crate::{entry_text::detail, listed_entry::ListedEntry};
+use crate::{
+    entry_text::detail,
+    listed_entry::ListedEntry,
+    notification::{ListedNotification, view as notification_view},
+};
 
 #[derive(Debug)]
 pub struct PaneLines {
@@ -24,9 +28,17 @@ pub struct PaneTextCache {
 }
 
 #[derive(Debug)]
+enum CachedKey {
+    Prompt {
+        listed: ListedEntry,
+        has_badge_column: bool,
+    },
+    Notification(ListedNotification),
+}
+
+#[derive(Debug)]
 struct CachedDetail {
-    listed: ListedEntry,
-    has_badge_column: bool,
+    key: CachedKey,
     width: u16,
     text: Arc<PaneLines>,
 }
@@ -96,17 +108,46 @@ impl PaneTextCache {
     ) -> Arc<PaneLines> {
         let mut last = self.last.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(cached) = &*last
-            && cached.has_badge_column == has_badge_column
             && cached.width == width
-            && cached.listed == *listed
+            && matches!(
+                &cached.key,
+                CachedKey::Prompt {
+                    listed: prev,
+                    has_badge_column: prev_badge,
+                } if *prev_badge == has_badge_column && *prev == *listed
+            )
         {
             return Arc::clone(&cached.text);
         }
         let (lines, title_index) = detail(&listed.entry, has_badge_column);
         let text = Arc::new(PaneLines::wrap(lines, title_index, width));
         *last = Some(CachedDetail {
-            listed: listed.clone(),
-            has_badge_column,
+            key: CachedKey::Prompt {
+                listed: listed.clone(),
+                has_badge_column,
+            },
+            width,
+            text: Arc::clone(&text),
+        });
+        text
+    }
+
+    pub fn notification_detail_of(
+        &self,
+        listed: &ListedNotification,
+        width: u16,
+    ) -> Arc<PaneLines> {
+        let mut last = self.last.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(cached) = &*last
+            && cached.width == width
+            && matches!(&cached.key, CachedKey::Notification(prev) if *prev == *listed)
+        {
+            return Arc::clone(&cached.text);
+        }
+        let (lines, title_index) = notification_view::detail(&listed.notification);
+        let text = Arc::new(PaneLines::wrap(lines, title_index, width));
+        *last = Some(CachedDetail {
+            key: CachedKey::Notification(listed.clone()),
             width,
             text: Arc::clone(&text),
         });

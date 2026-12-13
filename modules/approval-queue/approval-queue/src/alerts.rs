@@ -24,6 +24,7 @@ pub const FLASH_TIME: Duration = Duration::from_millis(400);
 /// and with nothing in flight. A session that its user answers sooner stays
 /// quiet.
 pub const IDLE_PING_AFTER: Duration = Duration::from_mins(1);
+const NOTIFICATION_PING_PREFIX: &str = "notification-";
 
 /// What the owner chose in the tray.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -42,7 +43,7 @@ pub enum TrayCommand {
 pub struct Refreshed {
     /// What the tray shows.
     pub view: TrayView,
-    /// The count of the prompts and idle sessions of a ping that came.
+    /// The count of prompts, notifications and idle sessions of a ping that came.
     pub pinged: Option<usize>,
     /// True when the ping also brings the list to view.
     pub shows_list: bool,
@@ -54,7 +55,7 @@ pub struct Alerts {
     settings: AlertSettings,
     settings_path: PathBuf,
     watch: PingWatch,
-    pings: Receiver<usize>,
+    pings: Receiver<(usize, bool)>,
     kinds: HashMap<String, EntryKind>,
     flash_until: Option<Instant>,
 }
@@ -70,7 +71,11 @@ impl Alerts {
             settings,
             settings_path,
             watch: PingWatch::new(settings.cadence.cadence(), move |ping| {
-                let _ = ping_sender.send(ping.keys.len());
+                let has_non_notification = ping
+                    .keys
+                    .iter()
+                    .any(|key| !key.starts_with(NOTIFICATION_PING_PREFIX));
+                let _ = ping_sender.send((ping.keys.len(), has_non_notification));
             }),
             pings,
             kinds: HashMap::new(),
@@ -110,11 +115,11 @@ impl Alerts {
         Ok(false)
     }
 
-    /// Reads the queue and pings when the cadence allows it, for each new
-    /// prompt and for each session that is idle for `IDLE_PING_AFTER`. A
-    /// session pings one time for each time that it goes idle. A ping brings
-    /// the list to view with high alert, and also while no tray icon shows
-    /// the ping.
+    /// Reads the queue, prunes expired notifications and pings when the cadence
+    /// allows it, for each new prompt, notification and session that is idle
+    /// for `IDLE_PING_AFTER`. A session pings one time for each time that it
+    /// goes idle. A ping brings the list to view while no tray icon shows it,
+    /// and under high alert when the batch includes a prompt or idle session.
     pub fn refresh(
         &mut self,
         now: Instant,
@@ -140,6 +145,8 @@ impl Alerts {
         let epoch = clock
             .duration_since(UNIX_EPOCH)
             .map_or(0, |since| since.as_secs());
+        self.queue.prune_notifications(epoch)?;
+        let notifications = self.queue.notifications(epoch)?;
         let idle: Vec<_> = self
             .queue
             .sessions()?
@@ -149,15 +156,30 @@ impl Alerts {
                     && epoch.saturating_sub(listed.state.since) >= IDLE_PING_AFTER.as_secs()
             })
             .collect();
-        let pinging = idle
+        let pinging_sessions = idle
             .iter()
             .map(|listed| format!("session-{}-{}", listed.session, listed.state.since));
+        let pinging_notifications = notifications.iter().map(|listed| {
+            format!(
+                "{NOTIFICATION_PING_PREFIX}{}-{}",
+                listed.key, listed.notification.incident_sent_at
+            )
+        });
         self.watch.refresh(
-            waiting.into_iter().chain(pinging).collect(),
+            waiting
+                .into_iter()
+                .chain(pinging_sessions)
+                .chain(pinging_notifications)
+                .collect(),
             now,
             muted_minutes.is_some(),
         );
-        let pinged = self.pings.try_iter().reduce(|sum, count| sum + count);
+        let ping_batch = self
+            .pings
+            .try_iter()
+            .reduce(|(sum, other), (count, has_other)| (sum + count, other || has_other));
+        let pinged = ping_batch.map(|(count, _)| count);
+        let has_non_notification = ping_batch.is_some_and(|(_, has_other)| has_other);
         if pinged.is_some() {
             self.flash_until = Some(now + FLASH_TIME);
         }
@@ -165,13 +187,15 @@ impl Alerts {
             view: TrayView {
                 permissions: self.count(EntryKind::Permission),
                 questions: self.count(EntryKind::Question),
+                notifications: notifications.len(),
                 idle_sessions: idle.len(),
                 is_flashing: self.flash_left(now).is_some(),
                 muted_minutes,
                 settings: self.settings,
             },
             pinged,
-            shows_list: pinged.is_some() && (self.settings.high_alert || !has_tray),
+            shows_list: pinged.is_some()
+                && (!has_tray || (self.settings.high_alert && has_non_notification)),
         })
     }
 

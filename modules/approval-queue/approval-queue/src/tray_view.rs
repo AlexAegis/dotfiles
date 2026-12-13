@@ -25,6 +25,7 @@ impl EntryKind {
 pub struct TrayView {
     pub permissions: usize,
     pub questions: usize,
+    pub notifications: usize,
     /// The sessions that are idle for the time after which they ping.
     pub idle_sessions: usize,
     /// True for the short time after a ping.
@@ -35,8 +36,8 @@ pub struct TrayView {
 }
 
 impl TrayView {
-    /// The name of the icon in the icon theme. A permission prompt shows
-    /// before a question, and a question before an idle session.
+    /// The name of the icon in the icon theme. Priority order is flash,
+    /// permission, question, notification, idle session and empty.
     #[must_use]
     pub fn icon_name(&self) -> &'static str {
         if self.is_flashing {
@@ -45,6 +46,8 @@ impl TrayView {
             "approval-queue-permission"
         } else if self.questions > 0 {
             "approval-queue-question"
+        } else if self.notifications > 0 {
+            "approval-queue-notification"
         } else if self.idle_sessions > 0 {
             "approval-queue-idle"
         } else {
@@ -52,13 +55,13 @@ impl TrayView {
         }
     }
 
-    /// True while a prompt waits or a ping shows. The desktop then shows the
-    /// icon also when it hides idle icons, and can animate it. An idle
-    /// session pings one time and then only shows in the icon: it can stay
-    /// idle for hours.
+    /// True while a prompt or notification waits or a ping shows. The desktop
+    /// then shows the icon also when it hides idle icons, and can animate it.
+    /// An idle session pings one time and then only shows in the icon: it can
+    /// stay idle for hours.
     #[must_use]
     pub fn needs_attention(&self) -> bool {
-        self.is_flashing || self.permissions > 0 || self.questions > 0
+        self.is_flashing || self.permissions > 0 || self.questions > 0 || self.notifications > 0
     }
 
     /// One line on what waits, for the tooltip.
@@ -70,6 +73,9 @@ impl TrayView {
         }
         if self.questions > 0 {
             parts.push(format!("questions: {}", self.questions));
+        }
+        if self.notifications > 0 {
+            parts.push(format!("notifications: {}", self.notifications));
         }
         if self.idle_sessions > 0 {
             parts.push(format!("idle sessions: {}", self.idle_sessions));

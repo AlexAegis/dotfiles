@@ -41,16 +41,19 @@ The `Queue` page shows the list. In a terminal of at least 100 columns, the
 list has two columns. In a narrower terminal, the left column is above the
 right one.
 
-- Left: one entry for each waiting prompt, the oldest first.
-  - Line 1: the kind, `PERMISSION` or `QUESTION`. At the right: how long the
-    prompt waits, or its answer, `approved` or `declined`. A list too narrow
-    for both leaves out the wait.
+- Left: one entry for each waiting prompt or active notification, the oldest
+  first.
+  - Line 1: the kind, `PERMISSION`, `QUESTION` or `NOTIFICATION`. At the right:
+    how long the item waits, or its outcome, `approved`, `declined` or
+    `dismissed`. A list too narrow for both leaves out the wait.
   - Line 2: the title of the request. For a request without one: the tool with
     the command or the file of the call, else with the whole input, at most
     144 characters. At the right: the state of the judge, see
     [Judge](#judge). The title moves while its hook writes a better one, see
     [Motion](#motion).
-  - Line 3: user, tool, name of the folder, start of the session ID.
+  - Line 3: for a prompt, user, tool, name of the folder and start of the
+    session ID; for a notification, user, host and optional folder name and
+    session start.
   - The border counts the entries above and below the shown ones. Its lower
     edge shows `queue stopped` while the socket is gone, see
     [Stop And Start](#stop-and-start), else how long the pings are muted.
@@ -94,6 +97,12 @@ right one.
     right for 300 ms. The line of keys shows the
     key of a grey button grey too. Before a decline of the judge, the face of
     `Decline` fills in light red from the left, up to the deadline.
+  - For a `NOTIFICATION`: user, harness, optional session and folder, title and
+    optional body, with a cyan `Dismiss` button in the lower-right corner (or
+    the key `d` in one line when the pane has fewer than 11 columns or 7 lines
+    inside). `d` or Enter on the focused `Dismiss` button dismisses it locally
+    with the same key-release and focus-loss rules as prompt answers. `a` and
+    `m` show a notice instead.
   - The command of a `Bash` call has the colors of a shell script.
   - The content of a `Write` call has the colors of the language that the
     extension of its file names, from the default syntaxes of `syntect`. A
@@ -116,20 +125,20 @@ right one.
   [Motion](#motion). While only the border of a focused button moves, it draws
   every 80 ms.
 
-| Key                | Effect                                          |
-| ------------------ | ----------------------------------------------- |
-| `a`                | presses `Approve`: approves the selected prompt |
-| `d`                | presses `Decline`: declines it                  |
-| Enter              | presses the focused button                      |
-| Left, Right        | focus `Approve`, `Decline`                      |
-| Tab, Shift-Tab     | move the focus between the list and the buttons |
-| `m`                | opens the message for the answer to the prompt  |
-| `j`, `k`, Up, Down | select                                          |
-| PgUp, PgDn         | scroll the selected prompt                      |
-| `s`                | mutes the pings for 10 minutes                  |
-| `S`                | mutes the pings for 1 hour                      |
-| `u`                | ends the mute                                   |
-| `q`, Ctrl-C        | quit                                            |
+| Key                | Effect                                                     |
+| ------------------ | ---------------------------------------------------------- |
+| `a`                | presses `Approve`: approves the selected prompt            |
+| `d`                | presses `Decline` on a prompt or `Dismiss` on notification |
+| Enter              | presses the focused button                                 |
+| Left, Right        | focus `Approve`, `Decline`                                 |
+| Tab, Shift-Tab     | move the focus between the list and the buttons            |
+| `m`                | opens the message for the answer to the prompt             |
+| `j`, `k`, Up, Down | select                                                     |
+| PgUp, PgDn         | scroll the selected prompt                                 |
+| `s`                | mutes the pings for 10 minutes                             |
+| `S`                | mutes the pings for 1 hour                                 |
+| `u`                | ends the mute                                              |
+| `q`, Ctrl-C        | quit                                                       |
 
 - An answer names its entry by ID. The selection stays on its entry while other
   entries come and go.
@@ -348,12 +357,17 @@ The icon is a StatusNotifierItem on the session bus, an inbox:
 | white with a yellow border    | a ping, for 400 ms         |
 | yellow with an attention mark | a permission prompt waits  |
 | blue with a question mark     | only question dialogs wait |
+| teal with a white bell        | only notifications wait    |
 | yellow with a white lamp      | only idle sessions wait    |
 
 A question dialog is a prompt of the `AskUserQuestion` tool.
 
-While a prompt waits or a ping shows, the icon has the status `NeedsAttention`,
-so a desktop that hides idle icons shows it and can animate it. A session that
+While a prompt or notification waits or a ping shows, the icon has the status
+`NeedsAttention`, so a desktop that hides idle icons shows it and can animate
+it. A notification joins the ping cadence and flashes the tray icon when it
+arrives. With high alert and a tray host, a ping containing only notifications
+flashes the tray without bringing the command center to view; without a tray
+host, every ping still opens the list. A session that
 is idle for 1 minute pings one time. After the ping it shows only in the icon
 and in the counts, without that status: a session can stay idle for hours. The
 tooltip has the counts. A click on the icon brings the list to view, as steps 1
@@ -629,6 +643,46 @@ Limit: `pid` and the sender must be process IDs in the PID namespace of the
 service. The service refuses the report of a hook in another PID namespace, or
 takes it for a wrong process.
 
+### Notification Reports
+
+A hook, harness or script can send keyed notifications that stay visible until
+remotely dismissed, locally dismissed, expired or (when bound to a `pid`) until
+their process exits. Each report is one JSON line naming
+`"kind":"notification"`.
+
+Active payload (`"state":"active"`):
+
+| Field      | Content                                                        | Limit          |
+| ---------- | -------------------------------------------------------------- | -------------- |
+| `version`  | `1`                                                            |                |
+| `kind`     | `notification`                                                 |                |
+| `state`    | `active`                                                       |                |
+| `id`       | notification ID: letters, digits, `-` and `_`                  | 128 bytes      |
+| `host`     | the producer, such as `antigravity` or a script name           | 32 bytes       |
+| `user`     | the sending user, an account name as in a request              | 64 bytes       |
+| `pid`      | optional process at or above the sender; binds lifetime        |                |
+| `ttl_secs` | optional lifetime when `pid` is omitted; default and max 86400 | 1..86400       |
+| `sent_at`  | milliseconds since 1970, at most 5 s ahead of the service      |                |
+| `title`    | one line without control characters                            | 144 characters |
+| `body`     | optional non-empty detail text                                 | 8192 bytes     |
+| `session`  | optional session ID: letters, digits, `-` and `_`              | 128 bytes      |
+| `folder`   | optional non-empty working folder path                         | 4096 bytes     |
+
+Dismissed payload (`"state":"dismissed"`): `version`, `kind`, `state`, `id`,
+`user`, optional `pid` and `sent_at`. Unknown fields are refused on both forms.
+
+- Verified owner notifications are keyed as `own.<id>` and other users as
+  `other.<user>.<id>`, so users cannot collide or dismiss each other's items.
+- Up to 64 active notifications and 256 tombstones are kept per bucket (owner
+  vs other users combined). Tombstones evict oldest-first so they never block
+  new active notifications.
+- Local dismissal in the command center hides the active incident until a
+  remote `dismissed` arrives, the bound `pid` exits, the TTL ends or 24 hours
+  (`86400` s) pass.
+- Fixed-ID producer contract: use a distinct `id` per incident, or wait for the
+  `dismissed` connection to close and send the next `active` with a strictly
+  greater `sent_at` (`active.sent_at > dismissed.sent_at`).
+
 ## Files
 
 `$XDG_RUNTIME_DIR/approval-queue`, for the owner only. An `<id>` is the time of
@@ -664,6 +718,10 @@ its process takes the lock right after it creates the file.
 - `sessions/<session>.json`: the state of one session that reported it, with
   the time since which it has it. The list, `approval-queue-notify` and the
   service remove the state of a session whose process is gone.
+- `notifications/<key>.json`: stored active notifications and short tombstones
+  (`own.<id>` or `other.<user>.<id>`). Both the list and `approval-queue-notify`
+  prune expired, dead-PID and stale temporary files.
+- `notifications.lock`: lock file coordinating notification writers and pruning.
 - `lists/<id>`: the mark of one open list. Its list keeps a lock on the file. A
   service process and `approval-queue-notify` remove a mark that no process
   locks.
@@ -781,26 +839,32 @@ printf '%s\n' '{"version":1,"host":"check","user":"'"$USER"'","session":"check",
 	socat -,ignoreeof UNIX-CONNECT:/run/approval-queue/request.sock
 printf '%s\n' '{"version":1,"kind":"session","host":"check","user":"'"$USER"'","session":"check","folder":"/","pid":'"$$"',"state":"idle","sent_at":'"$(date +%s)000"'}' |
 	socat -,ignoreeof UNIX-CONNECT:/run/approval-queue/request.sock
+printf '%s\n' '{"version":1,"kind":"notification","state":"active","id":"check-1","host":"check","user":"'"$USER"'","ttl_secs":300,"sent_at":'"$(date +%s%3N)"',"title":"Check notification"}' |
+	socat -,ignoreeof UNIX-CONNECT:/run/approval-queue/request.sock
+printf '%s\n' '{"version":1,"kind":"notification","state":"dismissed","id":"check-1","user":"'"$USER"'","sent_at":'"$(date +%s%3N)"'}' |
+	socat -,ignoreeof UNIX-CONNECT:/run/approval-queue/request.sock
 ```
 
 The second command waits. The command center shows its request. An answer there
 prints the reply and ends the command. The third command reports an idle session
-without a reply. Send `"state":"ended"` to clear it. `cargo test` in
-`approval-queue` tests the request form, the files of the queue, whole
-connections, the keys of the list and what the list draws. The tests give the
-list its terminal events directly. Nine tests run the list in a pseudo terminal
-through `setsid`, without a controlling terminal, so a change of the window size
-sends no SIGWINCH. They run a service process for each connection of a stand-in
-hook. Seven of them answer the query of the list for key releases. Six of these
-send keys in the form of the keyboard protocol of kitty. Three of the six send
-the key sequences of `ghostty`: a held Enter as repeated presses, and a release
-of Enter 20 ms before the focus loss. One ignores the push of the flags and
-holds `a`. An eighth holds `a` without the protocol. No test covers the
-bracketed paste and focus reporting modes of a real terminal. The tests of
-`approval-queue-notify` run it with stand-ins for `busctl` and `systemd-run`.
-The tests of the sounds start a stand-in for `canberra-gtk-play`, so no test
-plays a sound. The tests of the tray run it on a session bus of their own
-(`dbus-daemon`) and click its menu through D-Bus (`busctl`). They and the tests
+without a reply. Send `"state":"ended"` to clear it. The fourth and fifth
+commands send and remotely dismiss a notification using millisecond timestamps.
+`cargo test` in `approval-queue` tests the request form, the files of the
+queue, whole connections, the keys of the list and what the list draws. The
+tests give the list its terminal events directly. Ten tests run the list in a
+pseudo terminal through `setsid`, without a controlling terminal, so a change
+of the window size sends no SIGWINCH. They run a service process for each
+connection of a stand-in hook. Seven of them answer the query of the list for
+key releases. Six of these send keys in the form of the keyboard protocol of
+kitty. Three of the six send the key sequences of `ghostty`: a held Enter as
+repeated presses, and a release of Enter 20 ms before the focus loss. One
+ignores the push of the flags and holds `a`. An eighth holds `a` without the
+protocol. No test covers the bracketed paste and focus reporting modes of a real
+terminal. The tests of `approval-queue-notify` run it with stand-ins for
+`busctl` and `systemd-run`. The tests of the sounds start a stand-in for
+`canberra-gtk-play`, so no test plays a sound. The tests of the tray run it on a
+session bus of their own (`dbus-daemon`) and click its menu through D-Bus
+(`busctl`). They and the tests
 of the sound socket fail where a sandbox refuses unix sockets. No test runs
 KWin, `ghostty`, `focus_list.js`, `canberra-gtk-play` or a desktop that draws
 the icon.

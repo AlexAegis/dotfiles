@@ -16,10 +16,12 @@ use crate::{
     button_looks::{ButtonLook, ButtonLooks},
     button_press::{ButtonPress, PressLook},
     effects,
+    queue_item::ItemId,
 };
 
 pub(crate) const BUTTON_AREA_HEIGHT: u16 = 3;
 pub(crate) const BUTTON_AREA_WIDTH: u16 = 2 * BUTTON_WIDTH + BUTTON_GAP;
+pub(crate) const DISMISS_AREA_WIDTH: u16 = BUTTON_WIDTH;
 const BUTTON_WIDTH: u16 = 11;
 const BUTTON_GAP: u16 = 1;
 const LIGHT_EDGE: Color = Color::White;
@@ -42,11 +44,40 @@ impl AnswerButton {
             Self::Decline => "Decline",
         }
     }
+}
+
+/// Every interactive button shown in the command-center detail pane.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PaneButton {
+    Approve,
+    Decline,
+    Dismiss,
+}
+
+impl From<AnswerButton> for PaneButton {
+    fn from(button: AnswerButton) -> Self {
+        match button {
+            AnswerButton::Approve => Self::Approve,
+            AnswerButton::Decline => Self::Decline,
+        }
+    }
+}
+
+impl PaneButton {
+    #[must_use]
+    pub fn as_answer(self) -> Option<AnswerButton> {
+        match self {
+            Self::Approve => Some(AnswerButton::Approve),
+            Self::Decline => Some(AnswerButton::Decline),
+            Self::Dismiss => None,
+        }
+    }
 
     fn label(self) -> (&'static str, &'static str) {
         match self {
             Self::Approve => ("A", "pprove"),
             Self::Decline => ("D", "ecline"),
+            Self::Dismiss => ("D", "ismiss"),
         }
     }
 
@@ -55,10 +86,17 @@ impl AnswerButton {
             (_, ButtonLook::Grey) => (GREY_TEXT, GREY_FACE, GREY_FACE),
             (Self::Approve, _) => (Color::Black, Color::Green, Color::LightGreen),
             (Self::Decline, _) => (Color::White, Color::Red, Color::LightRed),
+            (Self::Dismiss, _) => (Color::Black, Color::Cyan, Color::LightCyan),
         };
         let base = Style::new().fg(foreground).bg(background);
         (base, base.bg(pressed))
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ButtonMode {
+    Prompt,
+    Notification,
 }
 
 #[derive(Debug)]
@@ -66,7 +104,9 @@ pub(crate) struct AnswerButtons {
     list: FocusFlag,
     approve: ButtonState,
     decline: ButtonState,
+    dismiss: ButtonState,
     chosen: AnswerButton,
+    mode: ButtonMode,
     press: Option<ButtonPress>,
     look: PressLook,
 }
@@ -77,7 +117,9 @@ impl Default for AnswerButtons {
             list: FocusFlag::new(),
             approve: ButtonState::new(),
             decline: ButtonState::new(),
+            dismiss: ButtonState::new(),
             chosen: AnswerButton::Approve,
+            mode: ButtonMode::Prompt,
             press: None,
             look: PressLook::default(),
         };
@@ -88,20 +130,42 @@ impl Default for AnswerButtons {
 
 impl AnswerButtons {
     pub(crate) fn focused(&self) -> Option<AnswerButton> {
-        [AnswerButton::Approve, AnswerButton::Decline]
-            .into_iter()
-            .find(|button| self.state(*button).focus.get())
+        self.focused_pane().and_then(PaneButton::as_answer)
+    }
+
+    pub(crate) fn focused_pane(&self) -> Option<PaneButton> {
+        [
+            PaneButton::Approve,
+            PaneButton::Decline,
+            PaneButton::Dismiss,
+        ]
+        .into_iter()
+        .find(|button| self.pane_state(*button).focus.get())
+    }
+
+    pub(crate) fn has_focus(&self) -> bool {
+        self.focused_pane().is_some()
     }
 
     pub(crate) fn focus_button(&mut self, button: AnswerButton) {
+        self.mode = ButtonMode::Prompt;
         self.chosen = button;
-        self.focus().focus(self.state(button));
+        self.dismiss.focus.set(false);
+        self.focus().focus(self.pane_state(button.into()));
+    }
+
+    pub(crate) fn focus_dismiss(&mut self) {
+        self.mode = ButtonMode::Notification;
+        self.approve.focus.set(false);
+        self.decline.focus.set(false);
+        self.focus().focus(&self.dismiss);
     }
 
     pub(crate) fn focus_list(&mut self) {
-        if !self.list.get() {
-            self.focus().focus(&self.list);
-        }
+        self.approve.focus.set(false);
+        self.decline.focus.set(false);
+        self.dismiss.focus.set(false);
+        self.list.set(true);
     }
 
     pub(crate) fn focus_next_area(&mut self) {
@@ -130,17 +194,18 @@ impl AnswerButtons {
         }
     }
 
-    pub(crate) fn update_pressed_look(&mut self, selected: Option<&str>, now: Instant) {
+    pub(crate) fn update_pressed_look(&mut self, selected: Option<&ItemId>, now: Instant) {
         if self.press.as_ref().is_some_and(|press| press.is_over(now)) {
             self.press = None;
         }
         self.look = self
             .press
             .as_ref()
-            .filter(|press| Some(press.id.as_str()) == selected)
+            .filter(|press| selected == Some(&press.id))
             .map_or_else(PressLook::default, |press| press.look_at(now));
-        self.approve.armed = self.look.sunk == Some(AnswerButton::Approve);
-        self.decline.armed = self.look.sunk == Some(AnswerButton::Decline);
+        self.approve.armed = self.look.sunk == Some(PaneButton::Approve);
+        self.decline.armed = self.look.sunk == Some(PaneButton::Decline);
+        self.dismiss.armed = self.look.sunk == Some(PaneButton::Dismiss);
     }
 
     pub(crate) fn animates(&self) -> bool {
@@ -148,9 +213,17 @@ impl AnswerButtons {
     }
 
     pub(crate) fn pressed(&self) -> Option<AnswerButton> {
-        [AnswerButton::Approve, AnswerButton::Decline]
-            .into_iter()
-            .find(|button| self.state(*button).armed)
+        self.pressed_pane().and_then(PaneButton::as_answer)
+    }
+
+    pub(crate) fn pressed_pane(&self) -> Option<PaneButton> {
+        [
+            PaneButton::Approve,
+            PaneButton::Decline,
+            PaneButton::Dismiss,
+        ]
+        .into_iter()
+        .find(|button| self.pane_state(*button).armed)
     }
 
     pub(crate) fn draw(&self, frame: &mut Frame, area: Rect, looks: ButtonLooks, now_millis: u64) {
@@ -163,51 +236,83 @@ impl AnswerButtons {
             (AnswerButton::Approve, approve_area),
             (AnswerButton::Decline, decline_area),
         ] {
-            let state = self.state(button);
-            let shake = self
-                .look
-                .shake
-                .filter(|(shaken, _)| *shaken == button)
-                .map_or(0, |(_, offset)| offset);
-            draw_button(
+            self.draw_pane_button(
                 frame,
                 button_area,
-                (button, looks.of_button(button)),
-                state,
-                shake,
+                button.into(),
+                looks.of_button(button),
+                now_millis,
             );
-            let buffer = frame.buffer_mut();
-            if state.focus.get() {
-                moving_border(buffer, button_area, now_millis);
-            }
-            if let Some((_, after)) = self.look.flash.filter(|(flashed, _)| *flashed == button) {
-                effects::flash(
-                    buffer,
-                    button_area.inner(Margin::new(1, 1)),
-                    after,
-                    BUTTON_FLASH_MILLIS,
-                );
-            }
         }
     }
 
-    fn state(&self, button: AnswerButton) -> &ButtonState {
+    pub(crate) fn draw_dismiss(&self, frame: &mut Frame, area: Rect, now_millis: u64) {
+        let [dismiss_area] = Layout::horizontal([Constraint::Length(BUTTON_WIDTH)])
+            .flex(Flex::End)
+            .areas(area);
+        self.draw_pane_button(
+            frame,
+            dismiss_area,
+            PaneButton::Dismiss,
+            ButtonLook::Active,
+            now_millis,
+        );
+    }
+
+    fn draw_pane_button(
+        &self,
+        frame: &mut Frame,
+        button_area: Rect,
+        button: PaneButton,
+        look: ButtonLook,
+        now_millis: u64,
+    ) {
+        let state = self.pane_state(button);
+        let shake = self
+            .look
+            .shake
+            .filter(|(shaken, _)| *shaken == button)
+            .map_or(0, |(_, offset)| offset);
+        draw_button(frame, button_area, (button, look), state, shake);
+        let buffer = frame.buffer_mut();
+        if state.focus.get() {
+            moving_border(buffer, button_area, now_millis);
+        }
+        if let Some((_, after)) = self.look.flash.filter(|(flashed, _)| *flashed == button) {
+            effects::flash(
+                buffer,
+                button_area.inner(Margin::new(1, 1)),
+                after,
+                BUTTON_FLASH_MILLIS,
+            );
+        }
+    }
+
+    fn pane_state(&self, button: PaneButton) -> &ButtonState {
         match button {
-            AnswerButton::Approve => &self.approve,
-            AnswerButton::Decline => &self.decline,
+            PaneButton::Approve => &self.approve,
+            PaneButton::Decline => &self.decline,
+            PaneButton::Dismiss => &self.dismiss,
         }
     }
 
     fn focus(&self) -> Focus {
         let mut builder = FocusBuilder::new(None);
         builder.widget(&self.list);
-        for button in [AnswerButton::Approve, AnswerButton::Decline] {
-            let navigation = if button == self.chosen {
-                Navigation::Regular
-            } else {
-                Navigation::Mouse
-            };
-            builder.widget_navigate(self.state(button), navigation);
+        match self.mode {
+            ButtonMode::Prompt => {
+                for button in [AnswerButton::Approve, AnswerButton::Decline] {
+                    let navigation = if button == self.chosen {
+                        Navigation::Regular
+                    } else {
+                        Navigation::Mouse
+                    };
+                    builder.widget_navigate(self.pane_state(button.into()), navigation);
+                }
+            }
+            ButtonMode::Notification => {
+                builder.widget_navigate(&self.dismiss, Navigation::Regular);
+            }
         }
         builder.build()
     }
@@ -216,7 +321,7 @@ impl AnswerButtons {
 fn draw_button(
     frame: &mut Frame,
     area: Rect,
-    (button, look): (AnswerButton, ButtonLook),
+    (button, look): (PaneButton, ButtonLook),
     state: &ButtonState,
     shake: i8,
 ) {

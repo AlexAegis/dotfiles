@@ -14,6 +14,7 @@ use crate::{
     list_clock::DrawClocks,
     list_state::ListState,
     listed_entry::ListedEntry,
+    notification::{ListedNotification, view as notification_view},
 };
 
 const KIND_WIDTH: u16 = 11;
@@ -29,11 +30,7 @@ pub(crate) fn draw_entry(
     let now_millis = clocks.wall_millis;
     let now = now_millis / 1000;
     let entry = &listed.entry;
-    let base = if is_selected {
-        Style::new().add_modifier(Modifier::REVERSED)
-    } else {
-        Style::new()
-    };
+    let base = row_style(is_selected);
     let waits = match state.answer_of(&listed.id) {
         Some(Answer::Allow { .. }) => "approved".to_owned(),
         Some(Answer::Deny { .. }) => "declined".to_owned(),
@@ -58,19 +55,7 @@ pub(crate) fn draw_entry(
             folder_name(&entry.folder),
         )),
     ];
-    frame.render_widget(Paragraph::new(lines).style(base), area);
-    let waits_width = u16::try_from(waits.chars().count()).unwrap_or(u16::MAX);
-    if area.height > 0 && area.width >= KIND_WIDTH.saturating_add(waits_width) {
-        frame.render_widget(
-            Paragraph::new(waits).style(base),
-            Rect {
-                x: area.x + area.width - waits_width,
-                width: waits_width,
-                height: 1,
-                ..area
-            },
-        );
-    }
+    render_row(frame, area, lines, &waits, KIND_WIDTH, base);
     if area.height < 2 {
         return;
     }
@@ -106,5 +91,57 @@ pub(crate) fn draw_entry(
                 now_millis,
             );
         }
+    }
+}
+
+pub(crate) fn draw_notification(
+    frame: &mut Frame,
+    area: Rect,
+    listed: &ListedNotification,
+    state: &ListState,
+    clocks: DrawClocks,
+    is_selected: bool,
+) {
+    let now = clocks.wall_millis / 1000;
+    let status =
+        notification_view::row_status(&listed.notification, now, state.is_dismissed(&listed.key));
+    render_row(
+        frame,
+        area,
+        notification_view::row_lines(listed),
+        &status,
+        notification_view::NOTIFICATION_KIND_WIDTH,
+        row_style(is_selected),
+    );
+}
+
+fn row_style(is_selected: bool) -> Style {
+    if is_selected {
+        Style::new().add_modifier(Modifier::REVERSED)
+    } else {
+        Style::new()
+    }
+}
+
+fn render_row(
+    frame: &mut Frame,
+    area: Rect,
+    lines: Vec<Line<'static>>,
+    status: &str,
+    kind_width: u16,
+    base: Style,
+) {
+    frame.render_widget(Paragraph::new(lines).style(base), area);
+    let status_width = u16::try_from(status.chars().count()).unwrap_or(u16::MAX);
+    if area.height > 0 && area.width >= kind_width.saturating_add(status_width) {
+        frame.render_widget(
+            Paragraph::new(status).style(base),
+            Rect {
+                x: area.x + area.width - status_width,
+                width: status_width,
+                height: 1,
+                ..area
+            },
+        );
     }
 }

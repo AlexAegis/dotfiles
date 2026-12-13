@@ -9,6 +9,10 @@ pub enum Action {
         id: String,
         answer: Answer,
     },
+    DismissNotification {
+        key: String,
+        incident_sent_at: u64,
+    },
     /// No ping comes for this long.
     MutePings(Duration),
     UnmutePings,

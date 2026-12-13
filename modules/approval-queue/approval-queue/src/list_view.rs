@@ -11,12 +11,13 @@ use ratatui::{
 use crate::{
     display_text::visible_line,
     entry_pane::draw_pane,
-    entry_row::draw_entry,
+    entry_row::{draw_entry, draw_notification},
     entry_text::{SESSION_START, age, folder_name},
     judge_deadlines::millis_of,
     list_clock::DrawClocks,
     list_state::{DrawnPane, ListState},
     queue_folder,
+    queue_item::QueueItemRef,
     session_state::{Activity, ListedSession},
 };
 
@@ -60,7 +61,7 @@ pub fn draw(
         [list_area, session_area, pane_area]
     } else {
         let list_height = (body_area.height / 2).min(
-            u16::try_from(state.entries().len())
+            u16::try_from(state.item_count())
                 .unwrap_or(u16::MAX)
                 .saturating_mul(ENTRY_HEIGHT)
                 .saturating_add(2)
@@ -111,7 +112,7 @@ fn draw_list(
     let mute = state
         .pings_muted_until()
         .and_then(|until| queue_folder::muted_minutes(until, now));
-    let count = state.entries().len();
+    let count = state.item_count();
     let mut block = Block::bordered().title(format!(" approval-queue: {count} waiting "));
     // A stopped queue sends no pings, so the border leaves out the mute
     if state.queue_stopped() {
@@ -136,17 +137,27 @@ fn draw_list(
         return;
     }
     let mut top = inner.y;
-    for (index, listed) in state.entries().iter().enumerate().skip(first).take(shown) {
+    for (index, item) in state.items().enumerate().skip(first).take(shown) {
         let height = (ENTRY_HEIGHT - 1).min(inner.bottom().saturating_sub(top));
         let entry_area = Rect::new(inner.x, top, inner.width, height);
-        draw_entry(
-            frame,
-            entry_area,
-            listed,
-            state,
-            clocks,
-            selected == Some(index),
-        );
+        match item {
+            QueueItemRef::Prompt(listed) => draw_entry(
+                frame,
+                entry_area,
+                listed,
+                state,
+                clocks,
+                selected == Some(index),
+            ),
+            QueueItemRef::Notification(listed) => draw_notification(
+                frame,
+                entry_area,
+                listed,
+                state,
+                clocks,
+                selected == Some(index),
+            ),
+        }
         top = top.saturating_add(ENTRY_HEIGHT);
     }
 }

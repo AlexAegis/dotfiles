@@ -10,16 +10,21 @@ use ratatui::{
 
 use crate::{
     button_looks::ButtonLooks,
-    buttons::{AnswerButton, BUTTON_AREA_HEIGHT, BUTTON_AREA_WIDTH, GREY_FACE, GREY_TEXT},
+    buttons::{
+        AnswerButton, BUTTON_AREA_HEIGHT, BUTTON_AREA_WIDTH, DISMISS_AREA_WIDTH, GREY_FACE,
+        GREY_TEXT,
+    },
     display_text::visible_line,
     entry::Entry,
     entry_text::{head, kind_span, mark_span, message_field, question_lines},
     list_clock::DrawClocks,
     list_state::{DrawnPane, ListState},
     listed_entry::ListedEntry,
+    notification::{ListedNotification, view as notification_view},
     pane_motion::{PaneParts, draw_pane_motion, split_badge_column},
     pane_text::PaneLines,
     question_draft::QuestionDraft,
+    queue_item::QueueItemRef,
     queue_units::START_COMMAND,
     verdict_badge::{Badge, fits_column},
 };
@@ -41,6 +46,7 @@ const LAST_QUESTION_ACTIONS: [(&str, &str); 5] = [
 ];
 const ACTIONS: [(&str, &str); 3] = [("a", "Approve"), ("d", "Decline"), ("m", "Message")];
 const BUTTON_ACTIONS: [(&str, &str); 1] = [("m", "Message")];
+const NOTIFICATION_ACTIONS: [(&str, &str); 1] = [("d", "Dismiss")];
 
 fn draw_empty_pane(frame: &mut Frame, area: Rect, state: &ListState) {
     let text = if state.queue_stopped() {
@@ -66,13 +72,29 @@ pub(crate) fn draw_pane(
     clocks: DrawClocks,
 ) -> DrawnPane {
     let now_millis = clocks.wall_millis;
-    let Some(listed) = state.selected() else {
-        draw_empty_pane(frame, area, state);
-        return DrawnPane {
-            at_millis: now_millis,
-            ..DrawnPane::default()
-        };
-    };
+    match state.selected_item() {
+        None => {
+            draw_empty_pane(frame, area, state);
+            DrawnPane {
+                at_millis: now_millis,
+                ..DrawnPane::default()
+            }
+        }
+        Some(QueueItemRef::Prompt(listed)) => draw_prompt_pane(frame, area, listed, state, clocks),
+        Some(QueueItemRef::Notification(listed)) => {
+            draw_notification_pane(frame, area, listed, state, clocks)
+        }
+    }
+}
+
+fn draw_prompt_pane(
+    frame: &mut Frame,
+    area: Rect,
+    listed: &ListedEntry,
+    state: &ListState,
+    clocks: DrawClocks,
+) -> DrawnPane {
+    let now_millis = clocks.wall_millis;
     let entry = &listed.entry;
     let (mut pane, mut mark_area) = pane_block(entry, area);
     let inner = pane.inner(area);
@@ -113,11 +135,8 @@ pub(crate) fn draw_pane(
     let scroll = state.scroll().min(scroll_limit);
     if scroll > 0 {
         mark_area = None;
-        pane = pane.title_top(Line::from(format!(" lines above: {scroll}, PgUp ")).right_aligned());
     }
-    if scroll < scroll_limit {
-        pane = pane.title_bottom(format!(" lines below: {}, PgDn ", scroll_limit - scroll));
-    }
+    pane = apply_scroll_titles(pane, scroll, scroll_limit);
     if message_lines_hidden > 0 {
         pane = pane.title_bottom(
             Line::from(format!(
@@ -160,6 +179,56 @@ pub(crate) fn draw_pane(
         shows_buttons: has_buttons,
         at_millis: now_millis,
     }
+}
+
+fn draw_notification_pane(
+    frame: &mut Frame,
+    area: Rect,
+    listed: &ListedNotification,
+    state: &ListState,
+    clocks: DrawClocks,
+) -> DrawnPane {
+    let now_millis = clocks.wall_millis;
+    let pane = Block::bordered().title(notification_view::pane_title(&listed.notification));
+    let inner = pane.inner(area);
+    let has_buttons =
+        inner.width >= DISMISS_AREA_WIDTH && inner.height >= BUTTON_AREA_HEIGHT + MIN_DETAIL_HEIGHT;
+    let action_height = if has_buttons { BUTTON_AREA_HEIGHT } else { 1 };
+    let [detail_area, action_area] =
+        Layout::vertical([Constraint::Fill(1), Constraint::Length(action_height)]).areas(inner);
+    let text = state
+        .pane_text()
+        .notification_detail_of(listed, detail_area.width);
+    let scroll_limit = u16::try_from(text.row_count())
+        .unwrap_or(u16::MAX)
+        .saturating_sub(detail_area.height);
+    let scroll = state.scroll().min(scroll_limit);
+    let pane = apply_scroll_titles(pane, scroll, scroll_limit);
+    frame.render_widget(pane, area);
+    draw_lines_in_view(frame, detail_area, &text, scroll);
+    if has_buttons {
+        state.buttons().draw_dismiss(frame, action_area, now_millis);
+    } else {
+        frame.render_widget(
+            Paragraph::new(legend(&NOTIFICATION_ACTIONS, ButtonLooks::default())),
+            action_area,
+        );
+    }
+    DrawnPane {
+        scroll_limit,
+        shows_buttons: has_buttons,
+        at_millis: now_millis,
+    }
+}
+
+fn apply_scroll_titles(mut pane: Block<'static>, scroll: u16, scroll_limit: u16) -> Block<'static> {
+    if scroll > 0 {
+        pane = pane.title_top(Line::from(format!(" lines above: {scroll}, PgUp ")).right_aligned());
+    }
+    if scroll < scroll_limit {
+        pane = pane.title_bottom(format!(" lines below: {}, PgDn ", scroll_limit - scroll));
+    }
+    pane
 }
 
 fn pane_lines(

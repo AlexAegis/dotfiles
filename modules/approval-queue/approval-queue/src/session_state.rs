@@ -2,7 +2,6 @@
 
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 
 use crate::{
     display_text::user_text,
@@ -20,7 +19,7 @@ pub const MAX_SECONDS_AGO: u64 = 86_400;
 
 /// A report can name a send time that is this long after the time of the
 /// service, which reads its clock in whole seconds.
-const MAX_SECONDS_AHEAD: u64 = 5;
+pub(crate) const MAX_SECONDS_AHEAD: u64 = 5;
 
 /// The latest `sent_at` of a report that comes at `now`, in seconds since
 /// the Unix epoch.
@@ -105,12 +104,6 @@ impl Activity {
 }
 
 impl SessionReport {
-    /// True for a line that names its kind, which no request does.
-    #[must_use]
-    pub fn is_named_in(line: &str) -> bool {
-        serde_json::from_str::<Value>(line).is_ok_and(|value| value.get("kind").is_some())
-    }
-
     /// Parses one report line without its newline.
     pub fn parse(line: &str) -> Result<Self> {
         let report: Self = serde_json::from_str(line).context("Report has another form")?;

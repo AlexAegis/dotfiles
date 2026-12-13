@@ -58,6 +58,8 @@ fn is_invisible(character: char) -> bool {
         )
 }
 
+pub(crate) const SESSION_START: usize = 8;
+
 /// The name of a user on one line, after `?` when the service could not
 /// compare it with the sender of its line. The mark is first, so a short
 /// column keeps it.
@@ -68,5 +70,24 @@ pub fn user_text(name: &str, is_verified: bool) -> String {
         name
     } else {
         format!("?{name}")
+    }
+}
+
+pub(crate) fn folder_name(folder: &str) -> String {
+    let name = folder
+        .trim_end_matches('/')
+        .rsplit('/')
+        .next()
+        .filter(|name| !name.is_empty())
+        .unwrap_or(folder);
+    visible_line(name)
+}
+
+pub(crate) fn age(seconds: u64) -> String {
+    match seconds {
+        0..60 => format!("{seconds}s"),
+        60..3600 => format!("{}m", seconds / 60),
+        3600..86_400 => format!("{}h", seconds / 3600),
+        _ => format!("{}d", seconds / 86_400),
     }
 }

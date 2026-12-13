@@ -57,6 +57,10 @@ fn should_need_attention_only_while_a_prompt_waits_or_a_ping_shows() {
             ..TrayView::default()
         },
         TrayView {
+            notifications: 1,
+            ..TrayView::default()
+        },
+        TrayView {
             is_flashing: true,
             ..TrayView::default()
         },
@@ -78,9 +82,14 @@ fn should_show_the_idle_icon_only_while_no_prompt_waits() {
     };
     assert_eq!(idle.icon_name(), "approval-queue-idle");
     assert_eq!(idle.summary(), "idle sessions: 1");
+    let with_notification = TrayView {
+        notifications: 1,
+        ..idle
+    };
+    assert_eq!(with_notification.icon_name(), "approval-queue-notification");
     let with_question = TrayView {
         questions: 1,
-        ..idle
+        ..with_notification
     };
     assert_eq!(with_question.icon_name(), "approval-queue-question");
 }
@@ -91,6 +100,7 @@ fn should_name_what_waits_the_mute_and_the_high_alert_in_the_summary() {
     let view = TrayView {
         permissions: 3,
         questions: 1,
+        notifications: 2,
         idle_sessions: 2,
         is_flashing: false,
         muted_minutes: Some(7),
@@ -101,6 +111,6 @@ fn should_name_what_waits_the_mute_and_the_high_alert_in_the_summary() {
     };
     assert_eq!(
         view.summary(),
-        "permission prompts: 3, questions: 1, idle sessions: 2, pings muted for 7 min, high alert"
+        "permission prompts: 3, questions: 1, notifications: 2, idle sessions: 2, pings muted for 7 min, high alert"
     );
 }

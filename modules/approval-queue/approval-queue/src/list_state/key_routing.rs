@@ -2,16 +2,17 @@ use std::time::{Duration, Instant};
 
 use super::{
     ListState, NOT_QUIET, contains,
-    held_answer::{ANSWER_CANCELLED, PressOfHeldKeys, grey_notice},
+    held_answer::{PressOfHeldKeys, grey_notice},
 };
 use crate::{
     action::Action,
     answer::Answer,
     button_press::ButtonPress,
-    buttons::AnswerButton,
+    buttons::{AnswerButton, PaneButton},
     key::Key,
     message_draft::MessageDraft,
     question_draft::{QuestionDraft, Step},
+    queue_item::ItemId,
 };
 
 const SCROLL_STEP: u16 = 10;
@@ -20,14 +21,23 @@ const LONG_MUTE: Duration = Duration::from_hours(1);
 const QUESTION_KEYS: &str =
     "A question takes an answer: a number marks an option, t opens a text, Enter goes on.";
 const NO_SUCH_OPTION: &str = "The question has no option with this number";
+const NOTIFICATION_NO_APPROVE: &str = "A notification cannot be approved. Press d to dismiss.";
+const NOTIFICATION_NO_MESSAGE: &str = "A notification takes no message";
+const NOTIFICATION_DISMISSED: &str = "The notification is already dismissed";
+const DISMISS_SAME_KEY_AGAIN: &str = "No dismissal: the same key came again within 0.7 seconds";
 
 impl ListState {
     pub fn press(&mut self, key: Key, now: Instant) -> Option<Action> {
-        let was_held_key_down = self.is_held_key_down();
+        let held_cancel_notice = self
+            .is_held_key_down()
+            .then(|| self.held_cancel_notice())
+            .flatten();
         let action = self.route_press(key, now);
         self.note_popped_key_release_flags();
-        if was_held_key_down && self.held_answer.is_none() {
-            self.notice = Some(ANSWER_CANCELLED.to_owned());
+        if let Some(notice) = held_cancel_notice
+            && self.held_answer.is_none()
+        {
+            self.notice = Some(notice.to_owned());
         }
         action
     }
@@ -67,6 +77,16 @@ impl ListState {
         if self.press_for_question(&key, is_again, now) == QuestionKey::Taken {
             return None;
         }
+        self.route_list_key(key, is_again, is_quiet, now)
+    }
+
+    fn route_list_key(
+        &mut self,
+        key: Key,
+        is_again: bool,
+        is_quiet: bool,
+        now: Instant,
+    ) -> Option<Action> {
         match key {
             Key::Up | Key::Character('k') => self.select_neighbor(false),
             Key::Down | Key::Character('j') => self.select_neighbor(true),
@@ -77,21 +97,49 @@ impl ListState {
                     .saturating_add(SCROLL_STEP)
                     .min(self.scroll_limit);
             }
-            Key::Character('a') => self.press_button(AnswerButton::Approve, key, is_again, now),
-            Key::Character('d') => self.press_button(AnswerButton::Decline, key, is_again, now),
-            Key::Enter => match self.buttons.focused() {
-                Some(button) if self.buttons_drawn => self.press_button(button, key, is_again, now),
+            Key::Character('a') => {
+                if self.selected_notification().is_some() {
+                    self.notice = Some(NOTIFICATION_NO_APPROVE.to_owned());
+                } else {
+                    self.press_button(AnswerButton::Approve, key, is_again, now);
+                }
+            }
+            Key::Character('d') => {
+                if self.selected_notification().is_some() {
+                    self.press_dismiss(key, is_again, now);
+                } else {
+                    self.press_button(AnswerButton::Decline, key, is_again, now);
+                }
+            }
+            Key::Enter => match self.buttons.focused_pane() {
+                Some(PaneButton::Approve) if self.buttons_drawn => {
+                    self.press_button(AnswerButton::Approve, key, is_again, now);
+                }
+                Some(PaneButton::Decline) if self.buttons_drawn => {
+                    self.press_button(AnswerButton::Decline, key, is_again, now);
+                }
+                Some(PaneButton::Dismiss) if self.buttons_drawn => {
+                    self.press_dismiss(key, is_again, now);
+                }
                 _ => self.name_unused_key("Enter"),
             },
-            Key::Left if self.buttons_drawn => self.buttons.focus_button(AnswerButton::Approve),
-            Key::Right if self.buttons_drawn => self.buttons.focus_button(AnswerButton::Decline),
+            Key::Left if self.buttons_drawn && self.selected().is_some() => {
+                self.buttons.focus_button(AnswerButton::Approve);
+            }
+            Key::Right if self.buttons_drawn && self.selected().is_some() => {
+                self.buttons.focus_button(AnswerButton::Decline);
+            }
             Key::Tab if self.buttons_drawn => self.buttons.focus_next_area(),
             Key::BackTab if self.buttons_drawn => self.buttons.focus_previous_area(),
             Key::Character('m') => {
-                self.draft = self.unanswered().map(|id| MessageDraft {
-                    text: self.messages.get(&id).cloned().unwrap_or_default(),
-                    id,
-                });
+                if self.selected_notification().is_some() {
+                    self.notice = Some(NOTIFICATION_NO_MESSAGE.to_owned());
+                } else {
+                    self.draft = self.unanswered().map(|id| MessageDraft {
+                        text: self.messages.get(&id).cloned().unwrap_or_default(),
+                        id,
+                    });
+                }
             }
             Key::Character('q') => {
                 if is_quiet {
@@ -129,8 +177,10 @@ impl ListState {
         if !self.looks_of(&id).of_button(button).takes_press() {
             self.notice = Some(grey_notice(button));
             if self.buttons_drawn {
-                self.buttons
-                    .press(ButtonPress::refused(&id, button, now), now);
+                self.buttons.press(
+                    ButtonPress::refused(ItemId::Prompt(id.clone()), button.into(), now),
+                    now,
+                );
             }
             return;
         }
@@ -143,6 +193,23 @@ impl ListState {
             AnswerButton::Decline => Answer::Deny { message },
         };
         self.hold(id, answer, Some(button), key, now);
+    }
+
+    fn press_dismiss(&mut self, key: Key, is_again: bool, now: Instant) {
+        let Some(listed) = self.selected_notification() else {
+            return;
+        };
+        let key_id = listed.key.clone();
+        let incident_sent_at = listed.notification.incident_sent_at;
+        if self.dismissed_pending.contains_key(&key_id) {
+            self.notice = Some(NOTIFICATION_DISMISSED.to_owned());
+            return;
+        }
+        if is_again {
+            self.notice = Some(DISMISS_SAME_KEY_AGAIN.to_owned());
+            return;
+        }
+        self.hold_dismiss(key_id, incident_sent_at, key, now);
     }
 
     fn name_unused_key(&mut self, name: &str) {
@@ -284,13 +351,13 @@ impl ListState {
             return;
         };
         let neighbor = if later {
-            (index + 1).min(self.entries.len() - 1)
+            (index + 1).min(self.order.len() - 1)
         } else {
             index.saturating_sub(1)
         };
         if neighbor != index {
-            self.selected = Some(self.entries[neighbor].id.clone());
-            self.buttons.focus_button(AnswerButton::Approve);
+            self.selected = Some(self.order[neighbor].clone());
+            self.focus_selected_item_without_quiet();
         }
         self.scroll = 0;
     }

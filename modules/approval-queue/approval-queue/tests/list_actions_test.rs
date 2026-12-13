@@ -102,6 +102,8 @@ fn should_show_a_mute_that_the_queue_cannot_store_as_a_notice() {
             "judge-slots",
             "judgments",
             "lists",
+            "notifications",
+            "notifications.lock",
             "pings-muted-until",
             "sessions",
             "title-calls",
