@@ -8,7 +8,7 @@ SHELL := /bin/sh
 
 all_tests := $(basename $(wildcard test/*.test.sh))
 
-.PHONY: lint format format-check test $(all_tests) clean
+.PHONY: lint format format-check test $(all_tests) rust-crates test-rust clean
 
 # Prints the shell files, one on each line: the tracked files with a shell
 # extension, and the ones whose first line runs sh, bash, dash or ksh. Symlinks
@@ -50,6 +50,44 @@ test: $(all_tests)
 
 $(all_tests): %.test: %.test.sh
 	@$(SHELL) $<
+
+# Prints the root folder of each tracked Cargo project under modules/, one on
+# each line. Nested manifests inside another tracked Cargo folder (such as
+# workspace members) and symlinks are skipped. Fails outside a Git work tree or
+# when no Cargo project is listed.
+rust_crates = tracked=$$(git -c core.quotePath=false ls-files -- 'modules/*/Cargo.toml') || exit 1; \
+	dirs=$$(printf '%s\n' "$$tracked" | while IFS= read -r f; do \
+		[ -n "$$f" ] && [ -f "$$f" ] && [ ! -L "$$f" ] || continue; \
+		printf '%s/\n' "$${f%/Cargo.toml}"; \
+	done | LC_ALL=C sort -u) || exit 1; \
+	[ -n "$$dirs" ] || { echo 'No Rust crates listed' >&2; exit 1; }; \
+	prev=''; \
+	printf '%s\n' "$$dirs" | while IFS= read -r d; do \
+		[ -n "$$d" ] || continue; \
+		if [ -n "$$prev" ]; then \
+			case $$d in \
+			"$$prev"*) continue ;; \
+			esac; \
+		fi; \
+		printf '%s\n' "$${d%/}"; \
+		prev=$$d; \
+	done
+
+rust-crates:
+	@$(rust_crates)
+
+test-rust:
+	@crates=$$($(rust_crates)) || exit 1; \
+	printf '%s\n' "$$crates" | { \
+		status=0; \
+		while IFS= read -r dir; do \
+			[ -n "$$dir" ] || continue; \
+			printf '==> cargo test: %s\n' "$$dir"; \
+			(CDPATH='' cd -- "$$dir" && cargo test --locked --workspace </dev/null) || status=1; \
+		done; \
+		[ "$$status" -eq 0 ] || exit "$$status"; \
+		echo "Success, all Rust tests passed."; \
+	}
 
 clean:
 	@echo "Clean"

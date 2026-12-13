@@ -41,3 +41,37 @@ jobs:
       - name: Test
         if: ${{ !cancelled() }}
         run: make test
+  cargo-test:
+    runs-on: ubuntu-latest
+    env:
+      CARGO_INCREMENTAL: 0
+      CARGO_NET_RETRY: 10
+      RUST_BACKTRACE: short
+      RUSTUP_MAX_RETRIES: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 1
+      - name: Discover Rust crates
+        id: crates
+        run: |
+          workspaces=$(make --no-print-directory -s rust-crates)
+          [ -n "$workspaces" ]
+          printf '%s\n' "$workspaces"
+          {
+            echo 'workspaces<<WORKSPACES_EOF'
+            printf '%s\n' "$workspaces"
+            echo 'WORKSPACES_EOF'
+          } >>"$GITHUB_OUTPUT"
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+      - name: Check the tool versions
+        run: |
+          rustc --version
+          cargo --version
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ${{ steps.crates.outputs.workspaces }}
+      - name: Test Rust crates
+        run: make test-rust
