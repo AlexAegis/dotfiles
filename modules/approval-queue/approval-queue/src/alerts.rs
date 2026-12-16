@@ -57,6 +57,7 @@ pub struct Alerts {
     watch: PingWatch,
     pings: Receiver<(usize, bool)>,
     kinds: HashMap<String, EntryKind>,
+    pinged_idle: HashMap<String, String>,
     flash_until: Option<Instant>,
 }
 
@@ -79,6 +80,7 @@ impl Alerts {
             }),
             pings,
             kinds: HashMap::new(),
+            pinged_idle: HashMap::new(),
             flash_until: None,
         }
     }
@@ -147,18 +149,35 @@ impl Alerts {
             .map_or(0, |since| since.as_secs());
         self.queue.prune_notifications(epoch)?;
         let notifications = self.queue.notifications(epoch)?;
-        let idle: Vec<_> = self
-            .queue
-            .sessions()?
+        let scan = self.queue.session_scan()?;
+        let idle: HashMap<_, _> = scan
+            .listed
             .into_iter()
-            .filter(|listed| {
-                listed.state.activity == Activity::Idle
-                    && epoch.saturating_sub(listed.state.since) >= IDLE_PING_AFTER.as_secs()
+            .filter(|listed| listed.state.activity == Activity::Idle)
+            .map(|listed| {
+                let period = listed
+                    .state
+                    .activity_id
+                    .unwrap_or_else(|| listed.state.since.to_string());
+                (listed.session, (period, listed.state.since))
             })
             .collect();
-        let pinging_sessions = idle
+        self.pinged_idle.retain(|session, period| {
+            scan.unreadable.contains(session)
+                || idle
+                    .get(session)
+                    .is_some_and(|(current, _)| current == period)
+        });
+        let eligible: Vec<_> = idle
+            .into_iter()
+            .filter(|(_, (_, since))| epoch.saturating_sub(*since) >= IDLE_PING_AFTER.as_secs())
+            .map(|(session, (period, _))| (session, period))
+            .collect();
+        let idle_sessions = eligible.len();
+        let pinging_sessions = eligible
             .iter()
-            .map(|listed| format!("session-{}-{}", listed.session, listed.state.since));
+            .filter(|(session, _)| !self.pinged_idle.contains_key(session))
+            .map(|(session, period)| format!("session-{session}-{period}"));
         let pinging_notifications = notifications.iter().map(|listed| {
             format!(
                 "{NOTIFICATION_PING_PREFIX}{}-{}",
@@ -181,6 +200,7 @@ impl Alerts {
         let pinged = ping_batch.map(|(count, _)| count);
         let has_non_notification = ping_batch.is_some_and(|(_, has_other)| has_other);
         if pinged.is_some() {
+            self.pinged_idle.extend(eligible);
             self.flash_until = Some(now + FLASH_TIME);
         }
         Ok(Refreshed {
@@ -188,7 +208,7 @@ impl Alerts {
                 permissions: self.count(EntryKind::Permission),
                 questions: self.count(EntryKind::Question),
                 notifications: notifications.len(),
-                idle_sessions: idle.len(),
+                idle_sessions,
                 is_flashing: self.flash_left(now).is_some(),
                 muted_minutes,
                 settings: self.settings,

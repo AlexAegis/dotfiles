@@ -107,6 +107,7 @@ fn entry() -> Entry {
         tool: "Bash".to_owned(),
         title: None,
         title_pending: false,
+        answer_format: approval_queue::request::AnswerFormat::Joined,
         input: Map::new(),
         reason: None,
         list_only: false,

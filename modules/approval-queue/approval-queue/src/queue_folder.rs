@@ -26,7 +26,7 @@ use crate::{
     open_list::OpenList,
     request::check_title,
     session_state::{ListedSession, SessionReport, SessionState},
-    session_store::SessionStore,
+    session_store::{SessionScan, SessionStore},
     side_files::{SideFile, SideFiles},
     waiting_entry::WaitingEntry,
 };
@@ -280,13 +280,25 @@ impl QueueFolder {
         now: u64,
         user_is_verified: bool,
     ) -> Result<Option<SessionState>> {
-        self.session_store.report(report, now, user_is_verified)
+        self.report_from_sender(report, user_is_verified, || Ok(now))
     }
 
-    /// The sessions that reported a state, in the order of their IDs.
-    /// Removes the state of a session whose process is gone, a file of
-    /// another form and each old temporary file.
+    pub(crate) fn report_from_sender(
+        &self,
+        report: &SessionReport,
+        user_is_verified: bool,
+        check_sender: impl FnOnce() -> Result<u64>,
+    ) -> Result<Option<SessionState>> {
+        self.session_store
+            .report(report, user_is_verified, check_sender)
+    }
+
+    /// Live, readable sessions by ID. Prunes stale files if the lock is free.
     pub fn sessions(&self) -> Result<Vec<ListedSession>> {
+        Ok(self.session_scan()?.listed)
+    }
+
+    pub(crate) fn session_scan(&self) -> Result<SessionScan> {
         self.session_store.sessions()
     }
 
@@ -331,7 +343,7 @@ impl QueueFolder {
     pub fn answer(&self, id: &str, answer: &Answer) -> Result<()> {
         ensure!(is_id(id), "Entry ID {id:?} has another form");
         answer.check()?;
-        ensure!(self.entry_path(id).exists(), "Prompt left the queue");
+        self.check_answer(id, answer)?;
         let path = self.answer_path(id);
         match store_by_link(&path, &serde_json::to_vec(answer)?) {
             Err(error)
@@ -343,6 +355,12 @@ impl QueueFolder {
             }
             stored => stored.with_context(|| format!("Answer {} not stored", path.display())),
         }
+    }
+
+    fn check_answer(&self, id: &str, answer: &Answer) -> Result<()> {
+        let file = File::open(self.entry_path(id))
+            .map_err(|_| anyhow::anyhow!("Prompt left the queue"))?;
+        answer.check_for(&serde_json::from_reader(BufReader::new(file))?)
     }
 
     /// The answer for the entry, when a list stored one. The file stays until
@@ -358,6 +376,7 @@ impl QueueFolder {
         };
         let answer: Answer = serde_json::from_str(&text).context("Answer has another form")?;
         answer.check()?;
+        self.check_answer(id, &answer)?;
         Ok(Some(answer))
     }
 

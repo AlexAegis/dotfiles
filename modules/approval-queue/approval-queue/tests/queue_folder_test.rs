@@ -1,3 +1,4 @@
+mod question_setup;
 mod queue_folder_setup;
 
 use std::{
@@ -5,7 +6,10 @@ use std::{
     time::{Duration, SystemTime},
 };
 
-use approval_queue::{answer::Answer, queue_folder};
+use approval_queue::{
+    answer::{Answer, Answers},
+    queue_folder,
+};
 use queue_folder_setup::{answers, entries, entry, lists, mode, names, queue};
 
 #[test]
@@ -291,20 +295,23 @@ fn should_count_a_part_of_a_minute_of_a_mute_as_a_whole_minute() {
 #[test]
 fn should_store_the_answers_to_the_questions_of_a_prompt() {
     let (_runtime_folder, queue) = queue();
-    let waiting = queue.add(&entry("AskUserQuestion")).unwrap();
+    let prompt = question_setup::asked(&[question_setup::question("Why?", &["a", "b"], true)]);
+    let waiting = queue.add(&prompt).unwrap();
     let answers = [("Why?".to_owned(), "a, b".to_owned())]
         .into_iter()
         .collect();
     let answer = Answer::Allow {
-        answers: Some(answers),
+        answers: Some(Answers::Joined(answers)),
         message: Some("b".to_owned()),
     };
     queue.answer(waiting.id(), &answer).unwrap();
     assert_eq!(queue.answer_for(waiting.id()).unwrap(), Some(answer));
     let (_runtime_folder, queue) = self::queue();
-    let waiting = queue.add(&entry("AskUserQuestion")).unwrap();
+    let waiting = queue.add(&prompt).unwrap();
     let empty = Answer::Allow {
-        answers: Some([("Why?".to_owned(), String::new())].into_iter().collect()),
+        answers: Some(Answers::Joined(
+            [("Why?".to_owned(), String::new())].into_iter().collect(),
+        )),
         message: None,
     };
     assert!(queue.answer(waiting.id(), &empty).is_err());

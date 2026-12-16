@@ -43,6 +43,7 @@ pub fn listed(
             tool: tool.to_owned(),
             title: None,
             title_pending: false,
+            answer_format: approval_queue::request::AnswerFormat::Joined,
             input: input.as_object().unwrap().clone(),
             reason: reason.map(str::to_owned),
             list_only: false,

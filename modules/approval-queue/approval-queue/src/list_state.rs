@@ -240,6 +240,7 @@ impl ListState {
             None => Some(QuestionDraft::new(
                 listed.id.clone(),
                 questions_of(&listed.entry)?,
+                listed.entry.answer_format,
             )),
         }
     }

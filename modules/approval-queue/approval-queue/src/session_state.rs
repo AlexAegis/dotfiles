@@ -1,7 +1,7 @@
 //! The state of one harness session, as the hook of the harness reports it.
 
 use anyhow::{Context, Result, ensure};
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::{
     display_text::user_text,
@@ -74,6 +74,8 @@ pub struct SessionReport {
     /// The process of the session. The state leaves with it.
     pub pid: u32,
     pub state: ReportedState,
+    #[serde(default, deserialize_with = "activity_id")]
+    pub activity_id: Option<String>,
     /// What a waiting session waits for, one line each.
     #[serde(default)]
     pub waits_for: Vec<String>,
@@ -89,6 +91,18 @@ pub struct SessionReport {
     /// Milliseconds since the Unix epoch at which the hook wrote the
     /// report. The reports of one session apply in this order.
     pub sent_at: u64,
+}
+
+fn activity_id<'de, D: Deserializer<'de>>(input: D) -> Result<Option<String>, D::Error> {
+    let id = String::deserialize(input)?;
+    if id.len() != 32
+        || !id
+            .bytes()
+            .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
+    {
+        return Err(serde::de::Error::custom("Invalid activity ID"));
+    }
+    Ok(Some(id))
 }
 
 impl Activity {
@@ -176,6 +190,12 @@ pub struct SessionState {
     pub folder: String,
     pub pid: u32,
     pub activity: Activity,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "activity_id"
+    )]
+    pub activity_id: Option<String>,
     /// Seconds since the Unix epoch at which the session got the activity.
     pub since: u64,
     pub waits_for: Vec<String>,
@@ -197,7 +217,7 @@ pub enum Change {
 
 impl SessionState {
     /// What the report that came at `now` does to the state before. A
-    /// session that keeps its activity keeps the time of it. A state before
+    /// session in the same activity period keeps its start time. A state before
     /// whose send time is after `now`, as after a step back of the clock,
     /// does not stay for that time.
     #[must_use]
@@ -220,7 +240,9 @@ impl SessionState {
             ReportedState::Ended => return Change::Remove,
         };
         let since = before
-            .filter(|before| before.activity == activity)
+            .filter(|before| {
+                before.activity == activity && before.activity_id == report.activity_id
+            })
             .map_or_else(
                 || now.saturating_sub(report.seconds_ago),
                 |before| before.since,
@@ -232,6 +254,7 @@ impl SessionState {
             folder: report.folder.clone(),
             pid: report.pid,
             activity,
+            activity_id: report.activity_id.clone(),
             since,
             waits_for: if activity == Activity::Waiting {
                 report.waits_for.clone()

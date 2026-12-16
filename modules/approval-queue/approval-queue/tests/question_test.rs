@@ -70,7 +70,11 @@ fn should_read_no_questions_that_the_list_cannot_answer() {
 const TOO_EARLY: &str = "Too early. Press the key after 1 second without a key.";
 
 fn draft_of(entry: &Entry) -> QuestionDraft {
-    QuestionDraft::new("1-0".to_owned(), questions_of(entry).unwrap())
+    QuestionDraft::new(
+        "1-0".to_owned(),
+        questions_of(entry).unwrap(),
+        entry.answer_format,
+    )
 }
 
 #[test]

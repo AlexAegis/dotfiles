@@ -1,8 +1,12 @@
 //! The answers to the questions of one prompt while the owner gives them.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
-use crate::{answer::MAX_MESSAGE_CHARS, question::Question};
+use crate::{
+    answer::{Answers, MAX_MESSAGE_CHARS},
+    question::Question,
+    request::AnswerFormat,
+};
 
 /// What the owner marked for one question: options, and an own answer.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -20,7 +24,7 @@ pub enum Step {
     /// The next question shows.
     Next,
     /// Each question has its answer, by the text of the question.
-    Finished(BTreeMap<String, String>),
+    Finished(Answers),
 }
 
 const NOTHING_MARKED: &str = "Mark an option with its number first, or give an own answer with t";
@@ -34,6 +38,7 @@ const ANSWER_TOO_LONG: &str =
 pub struct QuestionDraft {
     id: String,
     questions: Vec<Question>,
+    format: AnswerFormat,
     index: usize,
     marks: Vec<Marks>,
     text: Option<String>,
@@ -43,11 +48,12 @@ impl QuestionDraft {
     /// Starts at the first question. The entry has at least one, as
     /// `questions_of` reads them.
     #[must_use]
-    pub fn new(id: String, questions: Vec<Question>) -> Self {
+    pub fn new(id: String, questions: Vec<Question>, format: AnswerFormat) -> Self {
         let marks = vec![Marks::default(); questions.len()];
         Self {
             id,
             questions,
+            format,
             index: 0,
             marks,
             text: None,
@@ -93,7 +99,10 @@ impl QuestionDraft {
     /// order of the prompt.
     pub fn answered(&self) -> impl Iterator<Item = (&str, String)> {
         (0..self.index).filter_map(|index| {
-            Some((self.questions[index].question.as_str(), self.answer(index)?))
+            Some((
+                self.questions[index].question.as_str(),
+                self.answer(index)?.join(", "),
+            ))
         })
     }
 
@@ -131,7 +140,7 @@ impl QuestionDraft {
     pub fn go_on(&mut self) -> Step {
         match self.answer(self.index) {
             None => return Step::Refused(NOTHING_MARKED),
-            Some(answer) if answer.chars().count() > MAX_MESSAGE_CHARS => {
+            Some(answer) if answer.join(", ").chars().count() > MAX_MESSAGE_CHARS => {
                 return Step::Refused(ANSWER_TOO_LONG);
             }
             Some(_) => {}
@@ -144,9 +153,15 @@ impl QuestionDraft {
             .questions
             .iter()
             .enumerate()
-            .filter_map(|(index, question)| Some((question.question.clone(), self.answer(index)?)))
-            .collect();
-        Step::Finished(answers)
+            .filter_map(|(index, question)| Some((question.question.clone(), self.answer(index)?)));
+        Step::Finished(match self.format {
+            AnswerFormat::Joined => Answers::Joined(
+                answers
+                    .map(|(key, parts)| (key, parts.join(", ")))
+                    .collect(),
+            ),
+            AnswerFormat::Arrays => Answers::Arrays(answers.collect()),
+        })
     }
 
     /// Goes back to the question before. Returns false at the first one.
@@ -201,17 +216,16 @@ impl QuestionDraft {
     }
 
     /// The answer to the question from its marks: the labels of the marked
-    /// options in the order of the question, then the own answer, joined
-    /// with a comma and a blank. `None` without a mark.
-    fn answer(&self, index: usize) -> Option<String> {
+    /// options in the order of the question, then the own answer.
+    fn answer(&self, index: usize) -> Option<Vec<String>> {
         let marks = &self.marks[index];
-        let parts: Vec<&str> = marks
+        let parts: Vec<String> = marks
             .picked
             .iter()
             .filter_map(|option| self.questions[index].options.get(*option))
-            .map(|choice| choice.label.as_str())
-            .chain(marks.own.as_deref())
+            .map(|choice| choice.label.clone())
+            .chain(marks.own.clone())
             .collect();
-        (!parts.is_empty()).then(|| parts.join(", "))
+        (!parts.is_empty()).then_some(parts)
     }
 }

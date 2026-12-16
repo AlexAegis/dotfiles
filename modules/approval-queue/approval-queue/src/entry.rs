@@ -1,7 +1,11 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
-use crate::{display_text::user_text, judge_state::Judgment, request::Request};
+use crate::{
+    display_text::user_text,
+    judge_state::Judgment,
+    request::{AnswerFormat, Request},
+};
 
 /// One waiting prompt, as the service stores it for the list.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -23,6 +27,8 @@ pub struct Entry {
     #[serde(skip)]
     pub title_pending: bool,
     pub input: Map<String, Value>,
+    #[serde(default, skip_serializing_if = "AnswerFormat::is_joined")]
+    pub answer_format: AnswerFormat,
     pub reason: Option<String>,
     pub list_only: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -44,6 +50,7 @@ impl Entry {
             title: request.title,
             title_pending: false,
             input: request.input,
+            answer_format: request.answer_format,
             reason: request.reason,
             list_only: request.list_only,
             judge: None,

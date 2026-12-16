@@ -180,6 +180,7 @@ fn session(id: &str, activity: Activity, since: u64, waits_for: &[&str]) -> List
             folder: "/home/agent/git/pont".to_owned(),
             pid: 1,
             activity,
+            activity_id: None,
             since,
             waits_for: waits_for.iter().map(|wait| (*wait).to_owned()).collect(),
             sent_at: 0,

@@ -2,6 +2,9 @@ use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Deserializer};
 use serde_json::{Map, Value};
 
+pub use crate::question_input::AnswerFormat;
+use crate::question_input::array_questions;
+
 /// Longest request line, the newline included.
 pub const MAX_REQUEST_BYTES: usize = 65_536;
 pub const VERSION: u32 = 1;
@@ -29,6 +32,8 @@ pub struct Request {
     #[serde(default)]
     pub title: Option<String>,
     pub input: Map<String, Value>,
+    #[serde(default)]
+    pub answer_format: AnswerFormat,
     /// Why a guard hook asked, or `null`.
     #[serde(deserialize_with = "required_or_null")]
     pub reason: Option<String>,
@@ -48,6 +53,10 @@ fn required_or_null<'de, D: Deserializer<'de>>(
 impl Request {
     /// Parses one request line without its newline.
     pub fn parse(line: &str) -> Result<Self> {
+        ensure!(
+            line.trim_start().starts_with('{'),
+            "Request has another form"
+        );
         let request: Self = serde_json::from_str(line).context("Request has another form")?;
         ensure!(
             request.version == VERSION,
@@ -75,6 +84,12 @@ impl Request {
             is_account_name(&request.user),
             "Request field user is no account name"
         );
+        if request.answer_format == AnswerFormat::Arrays {
+            ensure!(
+                array_questions(line, &request.tool, &request.input).is_some(),
+                "Array answers require valid questions"
+            );
+        }
         Ok(request)
     }
 }

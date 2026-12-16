@@ -36,7 +36,7 @@ pedantic = { level = "warn", priority = -1 }
 missing_errors_doc = "allow"
 
 [dev-dependencies]
-rustix = { version = "1.1.6", features = ["pty", "termios"] }
+rustix = { version = "1.1.6", features = ["fs", "pty", "termios"] }
 tempfile = "3.27.0"
 # The stand-in for the desktop service that takes tray icons, in the tests
 zbus = { version = "5.19.0", default-features = false, features = ["async-io", "blocking-api"] }

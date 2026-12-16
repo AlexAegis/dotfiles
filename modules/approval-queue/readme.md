@@ -449,8 +449,8 @@ sounds of the freedesktop theme through `canberra-gtk-play`:
 
 ## Requests
 
-One JSON line, at most 65536 bytes with the newline. Each field but `title` is
-required. A text with a limit is not empty:
+One JSON line, at most 65536 bytes with the newline. Only `title` and
+`answer_format` are optional. A text with a limit is not empty:
 
 | Field       | Content                                                           | Limit          |
 | ----------- | ----------------------------------------------------------------- | -------------- |
@@ -465,6 +465,14 @@ required. A text with a limit is not empty:
 | `input`     | the input of the tool call, an object                             |                |
 | `reason`    | why a guard hook asked, or `null`                                 |                |
 | `list_only` | `true` or `false`: only the list can answer the prompt, see below |                |
+| `answer_format` | `arrays` for `AskUserQuestion` only                           |                |
+
+With `answer_format: "arrays"`, the service checks the questions before it
+adds the entry. Send 1 to 4 distinct question texts with at most 9 distinct
+labels each. Texts and labels must be nonempty and contain no control
+characters. Each possible selection must fit 500 characters when joined with
+`, `. Reopen existing lists after an upgrade. An older service refuses this
+field. An older list sends strings, which the service refuses in array mode.
 
 The hook keeps the connection open. After its request, it can send lines of the
 form `{"title":"<text>"}`: each gives the waiting prompt that title in place of
@@ -484,6 +492,9 @@ The hook ends its wait after 1 day. The reply is one JSON line:
   answer is the label of the marked option, the owner's own text or the
   labels of several marked options and the own text joined with `, `, at most
   500 characters. A `message` comes with it when the owner typed one.
+- With `answer_format: "arrays"`: each answer is a nonempty array of strings.
+  The list puts the marked labels in option order, then appends any typed
+  answer as one string. A single choice has one element.
 - `{"behavior":"deny"}`, with a `message` when the owner typed one
 - `{"error":"<reason>"}` for a refused request and for a `list_only` prompt
   while no list is open. The journal of `approval-queue@.service` has the whole
@@ -611,6 +622,18 @@ The line names its kind, which no request does:
 | `waits_for`      | optional: what a waiting session waits for                      | 16 items, 144 characters each |
 | `seconds_ago`    | optional: the seconds for which the session already has `state` | 86400 seconds                 |
 | `unless_waiting` | optional, `true` with `idle`: replaces no waiting state         |                               |
+| `activity_id`    | optional: identifier of the activity period                     | 32 lowercase hex digits       |
+
+With `activity_id`, keep both directions of the socket open. Send one line
+only. After storage or removal the service replies with
+`{"activity_id":"<id>"}`. A report that would leave an earlier state in place
+gets an error. Serialize reports per session. On a missing receipt, close the
+connection before retrying the current period with a fresh `sent_at`.
+Use the same ID for retries and a new ID at each change of activity, including
+`ended`. A new idle period resets the timer and can ping again even if the
+queue missed an intervening turn.
+
+Without `activity_id`:
 
 The hook keeps the connection open until the service closes it: the service
 checks the sender while it runs, and refuses the line of a sender that ended.
@@ -637,7 +660,8 @@ A refused report gets `{"error":"<reason>"}`:
 - `unless_waiting` with a `state` other than `idle`
 - a session whose stored state has another user
 - a new session beyond 64 sessions with a state for the owner, or 64 in total
-  across other users
+  across other users. An unreadable state counts against both limits until the
+  service can read it.
 
 Limit: `pid` and the sender must be process IDs in the PID namespace of the
 service. The service refuses the report of a hook in another PID namespace, or
@@ -715,9 +739,10 @@ its process takes the lock right after it creates the file.
   `{"behavior":"deny"}`, each with a `message` when the owner typed one. The
   message is one line of at most 500 characters. The file stays until its
   entry leaves, so the queue refuses a second answer.
-- `sessions/<session>.json`: the state of one session that reported it, with
-  the time since which it has it. The list, `approval-queue-notify` and the
-  service remove the state of a session whose process is gone.
+- `sessions/<session>.json`: session activity, start time and optional activity
+  ID. Writers lock the sessions directory. The list and `approval-queue-notify`
+  remove states of dead processes only when they can take the same lock
+  without waiting. An I/O error leaves the file in place.
 - `notifications/<key>.json`: stored active notifications and short tombstones
   (`own.<id>` or `other.<user>.<id>`). Both the list and `approval-queue-notify`
   prune expired, dead-PID and stale temporary files.

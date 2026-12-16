@@ -3,13 +3,14 @@
     reason = "each test file of the questions uses a part of the helpers"
 )]
 
-use std::{
-    collections::BTreeMap,
-    time::{Duration, Instant},
-};
+use std::time::{Duration, Instant};
 
 use approval_queue::{
-    action::Action, answer::Answer, entry::Entry, key::Key, list_state::ListState,
+    action::Action,
+    answer::{Answer, Answers},
+    entry::Entry,
+    key::Key,
+    list_state::ListState,
     listed_entry::ListedEntry,
 };
 use serde_json::{Value, json};
@@ -51,11 +52,13 @@ pub fn two_questions() -> Entry {
     ])
 }
 
-pub fn answers(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
-    pairs
-        .iter()
-        .map(|(question, answer)| ((*question).to_owned(), (*answer).to_owned()))
-        .collect()
+pub fn answers(pairs: &[(&str, &str)]) -> Answers {
+    Answers::Joined(
+        pairs
+            .iter()
+            .map(|(question, answer)| ((*question).to_owned(), (*answer).to_owned()))
+            .collect(),
+    )
 }
 
 pub fn state_with(entries: Vec<Entry>) -> (ListState, Instant) {

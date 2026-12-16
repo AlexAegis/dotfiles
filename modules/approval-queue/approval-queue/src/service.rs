@@ -87,7 +87,7 @@ impl Service<'_> {
         let (line, mut later_bytes) = replied(stream, read)?;
         match replied(stream, line_kind(&line))? {
             LineKind::Session => {
-                let reported = self.take_report(&line, sender);
+                let reported = self.take_report(&line, sender, stream, &later_bytes);
                 return replied(stream, reported);
             }
             LineKind::Notification => {
@@ -107,7 +107,8 @@ impl Service<'_> {
         self.take_later_lines(stream, &mut review, waiting.id(), &mut later_bytes, clock())?;
         stream.set_read_timeout(Some(self.poll_interval))?;
         loop {
-            if let Some(answer) = self.queue.answer_for(waiting.id())? {
+            if let Some(answer) = replied(stream, self.queue.answer_for(waiting.id()))? {
+                replied(stream, answer.check_for(&entry))?;
                 reply(stream, &serde_json::to_value(&answer)?);
                 return Ok(Served::Prompt(entry, Outcome::Answered(answer)));
             }
@@ -211,14 +212,35 @@ impl Service<'_> {
     /// tell that: the service sees one ID for every user but its own. So
     /// it only refuses a process of its own user from another sender. The
     /// sender must still run: the hook waits until the service closes.
-    fn take_report(&self, line: &str, sender: Sender) -> Result<Served> {
+    fn take_report(
+        &self,
+        line: &str,
+        sender: Sender,
+        stream: &mut UnixStream,
+        later_bytes: &[u8],
+    ) -> Result<Served> {
         let sender_is_own_user = sender.uid == self.own_uid;
         let report = SessionReport::parse(line)?;
         self.check_user(&report.user, sender_is_own_user)?;
-        self.check_sender_pid(report.pid, sender, sender_is_own_user)?;
         let state = self
             .queue
-            .report_session(&report, now()?, sender_is_own_user)?;
+            .report_from_sender(&report, sender_is_own_user, || {
+                self.check_sender_pid(report.pid, sender, sender_is_own_user)?;
+                if report.activity_id.is_some() {
+                    ensure!(later_bytes.is_empty(), "Extra bytes after session report");
+                    stream.set_nonblocking(true)?;
+                    let read = stream.read(&mut [0]);
+                    stream.set_nonblocking(false)?;
+                    ensure!(
+                        read.is_err_and(|error| error.kind() == ErrorKind::WouldBlock),
+                        "Expected a waiting session sender"
+                    );
+                }
+                now()
+            })?;
+        if let Some(id) = report.activity_id {
+            reply(stream, &json!({"activity_id": id}));
+        }
         Ok(Served::Session(report.session, state))
     }
 
