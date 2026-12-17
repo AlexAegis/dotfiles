@@ -23,7 +23,8 @@ const NO_LIST: &str = r#"{"error":"No list is open"}"#;
 fn judge(queue: &Queue, hook: &mut Hook, given: &str) {
     hook.send(STARTED);
     assert_eq!(hook.line(), ACCEPTED);
-    assert_eq!(hook.line(), GO);
+    let go: serde_json::Value = serde_json::from_str(&hook.line()).unwrap();
+    assert_eq!(go["judge"], "go");
     queue.advance_to(VERDICT_AFTER);
     hook.send(&verdict(given));
     queue.wait_until(|queue| {

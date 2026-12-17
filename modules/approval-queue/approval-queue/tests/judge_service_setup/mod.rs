@@ -95,14 +95,33 @@ impl Queue {
         no_list_grace: Duration,
         at_clock_read: impl Fn(&Self) + Send + 'scope,
     ) -> Hook<'scope> {
+        self.serve_with_limits(
+            scope,
+            request,
+            no_list_grace,
+            at_clock_read,
+            Duration::from_millis(5),
+            Duration::from_secs(60),
+        )
+    }
+
+    pub fn serve_with_limits<'scope>(
+        &'scope self,
+        scope: &'scope Scope<'scope, '_>,
+        request: &Value,
+        no_list_grace: Duration,
+        at_clock_read: impl Fn(&Self) + Send + 'scope,
+        poll_interval: Duration,
+        longest_wait: Duration,
+    ) -> Hook<'scope> {
         let (client, mut server) = UnixStream::pair().unwrap();
         let serving = scope.spawn(move || {
             let service = Service {
                 queue: &self.folder,
                 own_user: "alex",
                 own_uid: 1000,
-                poll_interval: Duration::from_millis(5),
-                longest_wait: Duration::from_secs(60),
+                poll_interval,
+                longest_wait,
                 no_list_grace,
             };
             let clock = || {
@@ -180,6 +199,10 @@ impl Hook<'_> {
         if let Some(line) = self.line_within(time) {
             panic!("line {line:?} came");
         }
+    }
+
+    pub fn stop_reading(&self) {
+        self.client.shutdown(std::net::Shutdown::Read).unwrap();
     }
 
     pub fn close(&mut self) {

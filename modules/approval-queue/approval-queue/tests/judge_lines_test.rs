@@ -42,9 +42,32 @@ fn should_parse_each_judge_line_of_the_hook() {
 }
 
 #[test]
-fn should_refuse_a_safe_verdict_because_the_hook_sends_each_safe_one_as_capped() {
+fn should_require_a_lowercase_hex_token_only_for_a_safe_verdict() {
     assert!(JudgeLine::parse(&verdict_line("safe", "Own folder", "")).is_err());
     assert!(JudgeLine::parse(&verdict_line("approve", "", "")).is_err());
+    let line = |word, token: &str| {
+        json!({
+            "judge": "verdict", "verdict": word, "reason": "", "summary": "",
+            "safe_approval": token
+        })
+        .to_string()
+    };
+    for token in [
+        "a".repeat(31),
+        "a".repeat(33),
+        "A".repeat(32),
+        "g".repeat(32),
+    ] {
+        assert!(JudgeLine::parse(&line("safe", &token)).is_err());
+    }
+    let valid = "a".repeat(32);
+    assert!(matches!(
+        JudgeLine::parse(&line("safe", &valid)),
+        Ok(JudgeLine::Safe { .. })
+    ));
+    for word in ["capped", "suspicious", "dangerous"] {
+        assert!(JudgeLine::parse(&line(word, &valid)).is_err());
+    }
 }
 
 #[test]

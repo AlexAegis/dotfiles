@@ -28,7 +28,7 @@ impl DeclineDeadline {
             Verdict::Suspicious if AUTO_MODES.contains(&mode) => {
                 (SUSPICIOUS_FILL_FROM_MILLIS, SUSPICIOUS_DECLINE_MILLIS)
             }
-            Verdict::Suspicious | Verdict::Capped => return None,
+            Verdict::Suspicious | Verdict::Capped | Verdict::Safe => return None,
         };
         Some(Self {
             fill_from: judgment.at.saturating_add(fill_from),

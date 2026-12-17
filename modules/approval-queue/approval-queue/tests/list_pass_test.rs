@@ -1,8 +1,12 @@
 mod list_screen;
 mod queue_folder_setup;
+#[path = "list_pass/refresh_errors.rs"]
+mod refresh_errors;
 
 use std::{
     cell::Cell,
+    collections::BTreeSet,
+    fs,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
@@ -11,7 +15,7 @@ use approval_queue::{
     buttons::AnswerButton,
     command_center_page::CommandCenterPage,
     float_in_sound::FloatInSound,
-    float_ins::{FLOAT_IN_LANDING_MILLIS, FLOAT_IN_SLIDE_MILLIS},
+    float_ins::{FLOAT_IN_LANDING_MILLIS, FLOAT_IN_SLIDE_MILLIS, MAX_FLOAT_INS},
     judge_deadlines::millis_of,
     judge_lines::{GivenVerdict, Verdict},
     judge_state::{JudgeState, Judgment},
@@ -283,6 +287,84 @@ fn should_float_in_the_decline_of_the_judge_that_a_pass_reads_for_a_prompt_that_
             .collect::<Vec<_>>(),
         [FloatInSound::Thud]
     );
+}
+
+fn approved_entry(queue: &QueueFolder) -> approval_queue::waiting_entry::WaitingEntry {
+    let mut waiting = queue.add(&entry("Bash")).unwrap();
+    let approved = Judgment {
+        state: JudgeState::ApprovedByJudge(GivenVerdict {
+            verdict: Verdict::Safe,
+            reason: String::new(),
+            summary: String::new(),
+        }),
+        at: 1_000,
+    };
+    queue.set_judgment(waiting.id(), &approved).unwrap();
+    waiting.keep_judgment();
+    waiting
+}
+
+#[test]
+fn should_show_every_approval_in_a_burst_larger_than_the_stack() {
+    let (_runtime, queue) = queue();
+    let mut list = ListLoop::new();
+    list.pass(&queue);
+    let expected: BTreeSet<_> = (0..=MAX_FLOAT_INS)
+        .map(|_| approved_entry(&queue).id().to_owned())
+        .collect();
+    let mut shown = BTreeSet::new();
+    for at in (1_000..=12_000).step_by(500) {
+        list.moving_clock.now.set(list.moving_clock.after(at));
+        list.pass(&queue);
+        let events: Vec<_> = list.state.effects().float_ins().shown(at).collect();
+        assert!(events.len() <= MAX_FLOAT_INS);
+        for item in events {
+            if at >= item.shown_at_millis + FLOAT_IN_SLIDE_MILLIS {
+                shown.insert(item.entry_id.clone());
+            }
+        }
+    }
+    assert_eq!(shown, expected);
+}
+
+#[test]
+fn should_show_an_approval_once_even_when_the_entry_leaves_between_reads() {
+    for seen_live in [true, false] {
+        let (runtime, queue) = queue();
+        let mut list = ListLoop::new();
+        list.pass(&queue);
+        let waiting = approved_entry(&queue);
+        if seen_live {
+            list.moving_clock.now.set(list.moving_clock.after(1_000));
+            list.pass(&queue);
+        }
+        let path = runtime
+            .path()
+            .join("approval-queue/judgments")
+            .join(waiting.id());
+        drop(waiting);
+        let content = fs::read(&path).unwrap();
+        if seen_live {
+            fs::write(&path, "unreadable").unwrap();
+        }
+        for at in [2_000, 3_000] {
+            if at == 3_000 {
+                fs::write(&path, &content).unwrap();
+            }
+            list.moving_clock.now.set(list.moving_clock.after(at));
+            list.pass(&queue);
+        }
+        let events: Vec<_> = list
+            .state
+            .effects()
+            .float_ins()
+            .shown(3_000)
+            .map(|item| (item.event, item.updated_at_millis))
+            .collect();
+        let expected_time = if seen_live { 1_000 } else { 2_000 };
+        assert_eq!(events, [(Badge::ApprovedByJudge, expected_time)]);
+        assert_shows(&list.lines(), "APPROVED by the judge");
+    }
 }
 
 #[test]

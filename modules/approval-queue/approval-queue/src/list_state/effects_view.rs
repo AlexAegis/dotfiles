@@ -1,4 +1,4 @@
-use std::time::Duration;
+use std::{collections::BTreeMap, time::Duration};
 
 use super::ListState;
 use crate::{
@@ -9,6 +9,10 @@ use crate::{
 };
 
 impl ListState {
+    pub(crate) fn note_approvals(&mut self, approvals: BTreeMap<String, bool>, now_millis: u64) {
+        self.effects.note_approvals(approvals, now_millis);
+    }
+
     pub fn note_effects(&mut self, now_millis: u64) {
         self.effects_at_millis = now_millis;
         self.effects.note(&self.entries, &self.answered, now_millis);

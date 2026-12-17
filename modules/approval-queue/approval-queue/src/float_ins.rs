@@ -1,3 +1,5 @@
+use std::collections::VecDeque;
+
 use ratatui::{
     buffer::Buffer,
     layout::Rect,
@@ -33,6 +35,7 @@ pub struct FloatIn {
 pub struct FloatIns {
     items: Vec<FloatIn>,
     landings: Vec<(String, u64)>,
+    pending: VecDeque<(String, Badge)>,
 }
 
 #[must_use]
@@ -45,6 +48,8 @@ pub fn text_of(event: Badge) -> String {
     let word = event.word();
     if is_large(event) {
         format!("<!> {word} <!>")
+    } else if event == Badge::ApprovedByJudge {
+        format!("{word} {}", event.note())
     } else {
         word.to_owned()
     }
@@ -56,7 +61,7 @@ pub fn color_of(event: Badge) -> Color {
         Badge::Safe => Color::Rgb(0, 135, 0),
         Badge::Suspicious => Color::Rgb(175, 115, 0),
         Badge::Dangerous | Badge::DeclinedByJudge | Badge::DeclinedByOwner => Color::Rgb(200, 0, 0),
-        Badge::Approved => Color::Rgb(0, 175, 95),
+        Badge::Approved | Badge::ApprovedByJudge => Color::Rgb(0, 175, 95),
     }
 }
 
@@ -65,17 +70,21 @@ impl FloatIns {
         if self.update(entry_id, event, now_millis) {
             return;
         }
+        self.pending.push_back((entry_id.to_owned(), event));
         self.discard_old(now_millis);
+    }
+
+    fn show(&mut self, entry_id: String, event: Badge, now_millis: u64) {
         if self.items.len() == MAX_FLOAT_INS {
             self.items.remove(0);
         }
         self.items.push(FloatIn {
-            entry_id: entry_id.to_owned(),
+            entry_id: entry_id.clone(),
             event,
             shown_at_millis: now_millis,
             updated_at_millis: now_millis,
         });
-        self.landings.push((entry_id.to_owned(), now_millis));
+        self.landings.push((entry_id, now_millis));
     }
 
     pub fn take_landing_sounds(&mut self, now_millis: u64) -> Vec<SoundRequest> {
@@ -105,6 +114,10 @@ impl FloatIns {
     }
 
     pub fn update(&mut self, entry_id: &str, event: Badge, now_millis: u64) -> bool {
+        if let Some((_, pending)) = self.pending.iter_mut().find(|(id, _)| id == entry_id) {
+            *pending = event;
+            return true;
+        }
         let Some(found) = self
             .items
             .iter_mut()
@@ -125,6 +138,20 @@ impl FloatIns {
                 .iter()
                 .any(|item| item.entry_id == *entry_id && item.shown_at_millis == *shown_at)
         });
+        while !self.would_hide_approval()
+            && let Some((id, event)) = self.pending.pop_front()
+        {
+            self.show(id, event, now_millis);
+        }
+    }
+
+    fn would_hide_approval(&self) -> bool {
+        self.items.len() == MAX_FLOAT_INS
+            && self.items[0].event == Badge::ApprovedByJudge
+            && self
+                .landings
+                .iter()
+                .any(|(id, _)| *id == self.items[0].entry_id)
     }
 
     pub fn shown(&self, now_millis: u64) -> impl Iterator<Item = &FloatIn> {

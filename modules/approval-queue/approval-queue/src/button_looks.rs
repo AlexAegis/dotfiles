@@ -42,7 +42,9 @@ impl ButtonLooks {
         };
         match &judgment.state {
             JudgeState::NoJudge | JudgeState::NotJudged => Self::default(),
-            JudgeState::Waiting | JudgeState::DeclinedByJudge(_) => Self::GREY,
+            JudgeState::Waiting
+            | JudgeState::DeclinedByJudge(_)
+            | JudgeState::ApprovedByJudge(_) => Self::GREY,
             JudgeState::InReview { .. } => Self {
                 decline: if entry.list_only {
                     ButtonLook::Active

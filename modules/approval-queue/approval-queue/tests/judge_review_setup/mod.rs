@@ -80,6 +80,11 @@ pub fn judging(judged: &Judged) -> JudgeReview<'_> {
         review.take_line(Some(JudgeLine::Started), at(100)),
         [ServiceLine::Accepted]
     );
-    assert_eq!(review.tick(at(200)), [ServiceLine::Go]);
+    let go = review.tick(at(200));
+    if judged.entry.mode == "auto" {
+        assert!(matches!(go.as_slice(), [ServiceLine::GoWithApproval(_)]));
+    } else {
+        assert_eq!(go, [ServiceLine::Go]);
+    }
     review
 }

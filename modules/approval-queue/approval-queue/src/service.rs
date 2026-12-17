@@ -14,7 +14,7 @@ use crate::{
     judge_lines::{HookLine, ServiceLine, TitleCall},
     judge_review::{JudgeReview, LinkedAnswer},
     judge_state::{JudgeState, Judgment},
-    log_text,
+    log_text::{self, log_failure},
     notification::{NotificationOutcome, NotificationReport},
     outcome::Outcome,
     process_tree::{is_at_or_above, process_folder},
@@ -101,12 +101,29 @@ impl Service<'_> {
             .accept(&line, sender_is_own_user, added.wall_millis)
             .and_then(|entry| Ok((self.queue.add(&entry)?, Box::new(entry))));
         let (mut waiting, entry) = replied(stream, accepted)?;
+        log_failure(self.queue.remove_leftovers());
         let mut review = JudgeReview::of(self.queue, waiting.id(), &entry, added.steady_millis);
         let deadline = Instant::now() + self.longest_wait;
         let mut list_seen = Instant::now();
-        self.take_later_lines(stream, &mut review, waiting.id(), &mut later_bytes, clock())?;
         stream.set_read_timeout(Some(self.poll_interval))?;
         loop {
+            if !later_bytes.is_empty() {
+                self.take_later_lines(
+                    stream,
+                    &mut review,
+                    waiting.id(),
+                    &mut later_bytes,
+                    clock,
+                    deadline,
+                )?;
+                if review.approved() {
+                    if review.is_judgment_stored_after_retry() {
+                        waiting.keep_judgment();
+                    }
+                    send(stream, [ServiceLine::Approved]);
+                    return Ok(Served::Prompt(entry, Outcome::ApprovedByJudge));
+                }
+            }
             if let Some(answer) = replied(stream, self.queue.answer_for(waiting.id()))? {
                 replied(stream, answer.check_for(&entry))?;
                 reply(stream, &serde_json::to_value(&answer)?);
@@ -147,13 +164,6 @@ impl Service<'_> {
                 Ok(0) => return Ok(Served::Prompt(entry, Outcome::ClientLeft)),
                 Ok(count) => {
                     later_bytes.extend_from_slice(&chunk[..count]);
-                    self.take_later_lines(
-                        stream,
-                        &mut review,
-                        waiting.id(),
-                        &mut later_bytes,
-                        clock(),
-                    )?;
                 }
                 Err(error)
                     if matches!(
@@ -174,17 +184,27 @@ impl Service<'_> {
         review: &mut JudgeReview,
         id: &str,
         later_bytes: &mut Vec<u8>,
-        reading: ClockReading,
+        clock: &dyn Fn() -> ClockReading,
+        deadline: Instant,
     ) -> Result<()> {
         while let Some(end) = later_bytes.iter().position(|byte| *byte == b'\n') {
             let line: Vec<u8> = later_bytes.drain(..=end).collect();
             ensure!(line.len() <= MAX_UPDATE_BYTES, line_too_long());
             let Ok(text) = std::str::from_utf8(&line[..end]) else {
-                send(stream, review.take_line(None, reading));
+                send(stream, review.take_line(None, clock()));
                 continue;
             };
             match HookLine::of(text) {
-                HookLine::Judge(parsed) => send(stream, review.take_line(parsed, reading)),
+                HookLine::Judge(parsed) => {
+                    let reading = clock();
+                    if Instant::now() >= deadline {
+                        return Ok(());
+                    }
+                    send(stream, review.take_line(parsed, reading));
+                    if review.approved() {
+                        return Ok(());
+                    }
+                }
                 HookLine::TitleCall(call) => {
                     log_failure(
                         self.queue
@@ -319,12 +339,6 @@ fn now() -> Result<u64> {
         .duration_since(UNIX_EPOCH)
         .context("Clock is before 1970")?
         .as_secs())
-}
-
-fn log_failure(result: Result<()>) {
-    if let Err(error) = result {
-        eprintln!("{}", log_text::failed(&error));
-    }
 }
 
 fn line_too_long() -> String {

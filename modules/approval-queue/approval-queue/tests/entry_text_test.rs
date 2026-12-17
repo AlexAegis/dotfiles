@@ -189,9 +189,9 @@ fn should_show_an_input_without_a_command_or_a_file_as_json() {
 }
 
 #[test]
-fn should_name_a_prompt_that_only_the_list_can_answer() {
+fn should_mark_a_prompt_that_the_terminal_has_not_shown_yet() {
     let mut prompt = push();
-    let line = "only in this list: its terminal shows the prompt when no list is open";
+    let line = "The terminal waits for the queue before showing this prompt.";
     assert!(
         !drawn_at_width(&state_with(vec![prompt.clone()]).0, 5, 80)
             .0

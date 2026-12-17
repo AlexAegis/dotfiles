@@ -17,7 +17,7 @@ use crate::{
     tray_view::EntryKind,
 };
 
-const LIST_ONLY: &str = "only in this list: its terminal shows the prompt when no list is open";
+const LIST_ONLY: &str = "The terminal waits for the queue before showing this prompt.";
 const DIFF_NAME: &str = "change";
 
 pub(crate) fn message_field(state: &ListState) -> (String, bool) {
@@ -40,11 +40,12 @@ fn judge_span<'a>(state: &JudgeState) -> Option<Span<'a>> {
         JudgeState::Waiting | JudgeState::NotJudged => (Color::Black, Color::Gray),
         JudgeState::InReview { .. } => (Color::White, Color::Blue),
         JudgeState::Judged(given) => match given.verdict {
-            Verdict::Capped => (Color::Black, Color::Green),
+            Verdict::Safe | Verdict::Capped => (Color::Black, Color::Green),
             Verdict::Suspicious => (Color::Black, Color::Yellow),
             Verdict::Dangerous => (Color::White, Color::Red),
         },
         JudgeState::DeclinedByJudge(_) => (Color::White, Color::Red),
+        JudgeState::ApprovedByJudge(_) => (Color::Black, Color::LightGreen),
     };
     Some(Span::styled(
         format!(" {} ", judge_label(state)?),
@@ -62,12 +63,13 @@ fn judge_label(state: &JudgeState) -> Option<&'static str> {
         JudgeState::InReview { judging: false, .. } => "waiting for a judge",
         JudgeState::InReview { judging: true, .. } => "in review",
         JudgeState::Judged(given) => match given.verdict {
-            Verdict::Capped => "safe",
+            Verdict::Safe | Verdict::Capped => "safe",
             Verdict::Suspicious => "suspicious",
             Verdict::Dangerous => "dangerous",
         },
         JudgeState::NotJudged => "not judged",
         JudgeState::DeclinedByJudge(_) => "declined by the judge",
+        JudgeState::ApprovedByJudge(_) => "approved by the judge",
     })
 }
 
@@ -76,7 +78,10 @@ fn push_judgment(lines: &mut Vec<String>, state: &JudgeState) {
         return;
     };
     lines.push(format!("judge: {label}"));
-    if let JudgeState::Judged(given) | JudgeState::DeclinedByJudge(given) = state {
+    if let JudgeState::Judged(given)
+    | JudgeState::DeclinedByJudge(given)
+    | JudgeState::ApprovedByJudge(given) = state
+    {
         for (name, text) in [
             ("judge reason", &given.reason),
             ("judge summary", &given.summary),

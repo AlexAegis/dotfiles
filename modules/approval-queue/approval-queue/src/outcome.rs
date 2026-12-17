@@ -11,10 +11,11 @@ pub enum Outcome {
     ClientLeft,
     /// Nobody answered within the longest wait.
     Expired,
-    /// No list was open for a prompt that only the list can answer, so the
-    /// prompt went back to the terminal of its session.
+    /// No list opened before the grace period ended. The unanswered prompt
+    /// went back to the terminal.
     NoList,
     DeclinedByJudge(Answer),
+    ApprovedByJudge,
 }
 
 impl Display for Outcome {
@@ -26,6 +27,7 @@ impl Display for Outcome {
             Self::Expired => "expired",
             Self::NoList => "went back to its terminal, no list is open",
             Self::DeclinedByJudge(_) => "declined by the judge",
+            Self::ApprovedByJudge => "approved by the judge",
         })
     }
 }

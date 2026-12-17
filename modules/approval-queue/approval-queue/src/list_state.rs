@@ -78,6 +78,7 @@ pub struct ListState {
     scroll: u16,
     scroll_limit: u16,
     notice: Option<String>,
+    refresh_error: Option<String>,
     pings_muted_until: Option<SystemTime>,
     sessions: Vec<ListedSession>,
     queue_stopped: bool,
@@ -113,6 +114,10 @@ impl ListState {
     /// Shows a failure that is no refused answer.
     pub fn report(&mut self, failure: &str) {
         self.notice = Some(failure.to_owned());
+    }
+
+    pub(crate) fn show_refresh_error(&mut self, error: Option<String>) {
+        self.refresh_error = error;
     }
 
     /// True while the quiet time after a new focus lasts. An open message
@@ -287,7 +292,7 @@ impl ListState {
         } else if self.draft.is_none() && self.question_text_entry_left() {
             Some(QUESTION_ENTRY_LEFT)
         } else {
-            self.notice.as_deref()
+            self.notice.as_deref().or(self.refresh_error.as_deref())
         }
     }
 

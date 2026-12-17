@@ -113,6 +113,22 @@ fn should_refuse_an_answer_for_an_entry_that_left() {
 }
 
 #[test]
+fn should_report_an_unreadable_entries_folder_when_answering() {
+    let (runtime_folder, queue) = queue();
+    let waiting = queue.add(&entry("Bash")).unwrap();
+    let folder = entries(&runtime_folder);
+    fs::rename(&folder, folder.with_file_name("saved")).unwrap();
+    File::create(&folder).unwrap();
+    let error = queue.answer(waiting.id(), &Answer::ALLOW).unwrap_err();
+    assert_eq!(error.to_string(), "Cannot open prompt");
+    assert_eq!(
+        error.downcast_ref::<std::io::Error>().unwrap().kind(),
+        std::io::ErrorKind::NotADirectory
+    );
+    assert_eq!(names(&answers(&runtime_folder)), [] as [&str; 0]);
+}
+
+#[test]
 fn should_refuse_an_answer_for_an_id_of_another_form() {
     let (runtime_folder, queue) = queue();
     fs::write(

@@ -37,8 +37,8 @@ pub struct Request {
     /// Why a guard hook asked, or `null`.
     #[serde(deserialize_with = "required_or_null")]
     pub reason: Option<String>,
-    /// True when the terminal of the session shows the prompt only after the
-    /// hook ends, so only the list can answer it while it waits here.
+    /// True when the terminal shows this prompt only after the hook ends
+    /// without an answer.
     pub list_only: bool,
 }
 

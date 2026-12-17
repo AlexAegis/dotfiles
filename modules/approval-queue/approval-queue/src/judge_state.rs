@@ -15,6 +15,7 @@ pub enum JudgeState {
     Judged(GivenVerdict),
     NotJudged,
     DeclinedByJudge(GivenVerdict),
+    ApprovedByJudge(GivenVerdict),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -33,6 +34,7 @@ pub enum JudgeEvent {
     SlotWaitPassed,
     ReviewLimitPassed,
     DeadlineLinkWon,
+    ApprovalLinkWon(GivenVerdict),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -46,7 +48,11 @@ impl JudgeState {
     pub fn is_final(&self) -> bool {
         matches!(
             self,
-            Self::NoJudge | Self::Judged(_) | Self::NotJudged | Self::DeclinedByJudge(_)
+            Self::NoJudge
+                | Self::Judged(_)
+                | Self::NotJudged
+                | Self::DeclinedByJudge(_)
+                | Self::ApprovedByJudge(_)
         )
     }
 
@@ -93,7 +99,14 @@ impl JudgeState {
                 },
                 None,
             ),
-            (Self::InReview { .. }, JudgeEvent::Line(JudgeLine::Verdict(given))) => {
+            (Self::InReview { judging: true, .. }, JudgeEvent::ApprovalLinkWon(given))
+                if given.verdict == Verdict::Safe =>
+            {
+                (Self::ApprovedByJudge(given.clone()), None)
+            }
+            (Self::InReview { .. }, JudgeEvent::Line(JudgeLine::Verdict(given)))
+                if given.verdict != Verdict::Safe =>
+            {
                 (Self::Judged(given.clone()), None)
             }
             (

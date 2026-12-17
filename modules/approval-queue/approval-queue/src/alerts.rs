@@ -11,6 +11,7 @@ use anyhow::Result;
 
 use crate::{
     alert_settings::{AlertSettings, CadencePreset},
+    log_text::log_failure,
     ping_watch::PingWatch,
     queue_folder::{self, QueueFolder},
     session_state::Activity,
@@ -132,6 +133,7 @@ impl Alerts {
             .queue
             .pings_muted_until()
             .and_then(|until| queue_folder::muted_minutes(until, clock));
+        log_failure(self.queue.remove_leftovers());
         let waiting = self.queue.waiting_ids()?;
         let waiting_set: HashSet<&str> = waiting.iter().map(String::as_str).collect();
         self.kinds.retain(|id, _| waiting_set.contains(id.as_str()));

@@ -11,12 +11,8 @@
 
 Scope:
 
-- No auto approval. The judge informs the owner. It declines by itself only
-  through the [deadlines of the judge](#deadlines-of-the-judge).
-- The hook sends each `safe` verdict as `capped`. Reason: the hook cannot yet
-  tell a prompt that exists for the owner's consent from one that only lacks an
-  allow rule.
-- Auto approval: a design of its own, after the hook can tell the two apart.
+- The judge can approve one `Bash` prompt in `auto` mode at a `safe` verdict.
+  The [deadlines](#deadlines-of-the-judge) apply only to declines.
 
 ## Place Of The Judge
 
@@ -41,7 +37,7 @@ Lines after the request line, see [Requests](readme.md#requests):
 | `{"title_call":"pending"}`                                              | the title call started                   |
 | `{"title_call":"failed"}`                                               | the title call failed                    |
 
-- `verdict`: `capped`, `suspicious` (the judge is unsure) or `dangerous`.
+- `verdict`: `safe`, `capped`, `suspicious` (the judge is unsure) or `dangerous`.
 - `reason`: at most 200 characters.
 - `summary`: the explanation of the session in short, shown to the owner, at
   most 400 characters.
@@ -62,7 +58,14 @@ Lines before the answer line:
 
 - The service sends these lines only to a hook that sent `started`. An old hook
   still reads its first line as the answer.
-- The answer line and the answer file keep their format.
+- For a nonblank `Bash` command from `claude-code` in `auto` mode, the service
+  adds a random 128-bit `safe_approval` token to `go`. Only `safe` echoes the
+  token. It binds the verdict to this connection after `go`. It does not
+  authenticate the sender. The service discards it before storage.
+- The service checks the review and request limits after reading the line.
+  It tries `QueueFolder::answer` once. The first link wins. On success the
+  answer file contains a plain allow. The service sends `{"judge":"approved"}`
+  alone so a partial reply cannot look like the owner's approval.
 
 ### Line Checks
 
@@ -117,9 +120,13 @@ Lines before the answer line:
 
 ### Versions
 
-Versions mix: an update restarts only the socket. Service processes of waiting
-prompts keep the old binary for up to 26 h. An open list keeps its binary until
-it closes.
+Without a token, including when the random read fails, the hook sends
+`capped` for `safe`. Earlier hooks ignore the token and send `capped`.
+
+An update restarts only the socket. Service processes of waiting prompts keep
+the old binary for up to 26 h. Reopen the list to see automatic approvals.
+
+Compatibility with versions from before the judge:
 
 - New hook, old service: no `accepted` within 3 s. The hook sends `failed` and
   starts the title call as today. The old service ignores `failed`. It also
@@ -150,7 +157,9 @@ it closes.
 | in review | a slot                            | in review, `go`              |
 | in review | 30 s without a slot               | not judged, `skip`           |
 | in review | `message`                         | in review, flash             |
-| in review | `verdict`                         | that verdict, final          |
+| in review | `safe` wins the link              | approved by the judge, final |
+| in review | `safe` cannot store the answer    | `capped`, final              |
+| in review | other valid verdict               | that verdict, final          |
 | in review | `failed`, or a refused judge line | not judged, final            |
 | in review | 125 s after `go`                  | not judged, final            |
 | a verdict | the link of a judge deadline wins | declined by the judge, final |
@@ -485,9 +494,9 @@ From PR 2:
 | not judged | active                     | active                                          |
 
 - A fill shows a deadline of the service. The list answers nothing by itself.
-- `capped`: a `safe` verdict that the cap lowered. The badge and the float-in
-  show `SAFE`. Only the badge adds `auto approval off`: a float-in has 1 or 2
-  words.
+- `capped`: `SAFE` with `needs approval`. An automatic approval shows
+  `APPROVED` with `by the judge`. Both buttons are grey after an automatic
+  answer.
 - A row with a judge state other than `none` shows that state as its mark, see
   [Marks](readme.md#marks). A verdict also shows as the badge of the pane,
   with the reason and the summary below it.
@@ -513,7 +522,7 @@ From PR 2:
   `dangerous` prompt is grey.
 - Marks of the row and the pane: `waiting`, `waiting for a judge`, `in review`,
   `safe` for `capped`, `suspicious`, `dangerous`, `not judged` and
-  `declined by the judge`.
+  `declined by the judge` or `approved by the judge`.
 - The fill: the face of `Decline` turns light red from the left, cell by cell,
   up to the deadline.
 - A question dialog has no judge state.
@@ -564,13 +573,16 @@ From PR 2:
 
 ### Float-Ins
 
-- A stack of events of 1 or 2 words: colored, with a light background and a
+- A stack of short messages: colored, with a light background and a
   white lower border, in the middle of the upper edge of the page area. The
   upper right holds the badge of the pane.
-- The list adds an event for a verdict that it sees come, not for the
-  verdicts of its first read. A swap changes the first event of the prompt:
-  an answer of the owner gives `LGTM!` or `DECLINED`, a decline of the judge
-  `DECLINED`. A prompt without an event gets no event for an answer.
+- After the first read, the list adds an event for each new verdict. An
+  answer from the owner changes an existing event to `LGTM!` or `DECLINED`.
+- Approval by the judge: read `judgments/` on every queue refresh. Show
+  `APPROVED by the judge` once for each new ID, even on the first read.
+  Forget IDs when the files leave the folder. A failed read of a file
+  does not remove its ID. If the stack fills while the approval at the top
+  slides in, queue later events until the list draws the end of the slide.
 - Decline of the judge: the service drops the entry within one reply of the
   decline, so a read of the list rarely finds that state in the entry. At each
   read, the list also reads `judgments/<id>` of each entry that left since its
@@ -649,8 +661,7 @@ From PR 2:
 
 - As today, at the add of an entry, with the mute and the settings of
   [Notify](readme.md#notify).
-- No hold until the judge state is final. Without auto approval, nearly every
-  judged prompt needs the owner. A hold would delay its ping by up to 157 s.
+- Waiting for a final verdict would delay the ping by up to 157 s.
 - A `list_only` prompt without an open list waits through the review, because
   its grace starts later.
 
@@ -856,14 +867,14 @@ For the change that adds the second page. PR 6 adds no page keys.
 5. The hook: a record of each verdict and answer, for a later change of the
    rules. No change in this module.
 6. This module: the pages of the command center and the new name.
+7. This module: automatic approval of safe commands.
 
-Later: auto approval, a design of its own. Telemetry.
+Later: telemetry.
 
 ## Limits And Risks
 
-- Prompt text: the judge reads text that the session wrote. That text can try
-  to mislead it. Limit: no auto approval, so the judge can only inform and
-  decline.
+- Prompt text can mislead the judge. An incorrect `safe` verdict can approve
+  the pending command. The service trusts the verdict for that prompt only.
 - Wrong declines: a `dangerous` verdict, or a `suspicious` one in the modes
   `auto` and `bypassPermissions`, declines without the owner. The session gets
   the reason and can ask again.
@@ -882,7 +893,7 @@ Later: auto approval, a design of its own. Telemetry.
   state again at each poll until a write works. Until then, the list keeps the
   state before, such as the grey buttons of `waiting`. The journal has the
   reason of the first failed write of each state. When the write of
-  `declined by the judge` still fails at the reply, the drop of the entry
+  an automatic judgment still fails at the reply, the drop of the entry
   removes the file where an unlink still works, such as on a full tmpfs: the
   list shows that the prompt left. A folder that cannot be written keeps the
   old file until the folder takes writes again. The leftover removal then

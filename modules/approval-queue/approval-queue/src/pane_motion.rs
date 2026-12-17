@@ -46,7 +46,9 @@ pub(crate) fn draw_pane_motion(
     let judgment = listed.entry.judge.as_ref();
     if let Some((column, badge)) = parts.column {
         let given = match Judgment::state_of(judgment) {
-            JudgeState::Judged(given) | JudgeState::DeclinedByJudge(given) => Some(given),
+            JudgeState::Judged(given)
+            | JudgeState::DeclinedByJudge(given)
+            | JudgeState::ApprovedByJudge(given) => Some(given),
             _ => None,
         };
         let frame = effects.badge_frame(&listed.id, badge, clocks.effects_millis);

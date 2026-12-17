@@ -15,6 +15,7 @@ static FORMAT_OR_CONTROL: LazyLock<Regex> = LazyLock::new(|| {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Verdict {
+    Safe,
     Capped,
     Suspicious,
     Dangerous,
@@ -32,6 +33,7 @@ pub enum JudgeLine {
     Started,
     Message,
     Verdict(GivenVerdict),
+    Safe { given: GivenVerdict, token: u128 },
     Failed,
 }
 
@@ -44,6 +46,8 @@ enum JudgeLineForm {
         verdict: Verdict,
         reason: String,
         summary: String,
+        #[serde(default)]
+        safe_approval: Option<String>,
     },
     Failed {},
 }
@@ -60,14 +64,32 @@ impl JudgeLine {
                 verdict,
                 reason,
                 summary,
+                safe_approval,
             } => {
                 check_text("reason", &reason, MAX_REASON_CHARS)?;
                 check_text("summary", &summary, MAX_SUMMARY_CHARS)?;
-                Self::Verdict(GivenVerdict {
+                let given = GivenVerdict {
                     verdict,
                     reason,
                     summary,
-                })
+                };
+                if verdict == Verdict::Safe {
+                    let text = safe_approval.context("Missing approval token")?;
+                    ensure!(
+                        text.len() == 32
+                            && text
+                                .bytes()
+                                .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()),
+                        "Invalid approval token"
+                    );
+                    Self::Safe {
+                        given,
+                        token: u128::from_str_radix(&text, 16)?,
+                    }
+                } else {
+                    ensure!(safe_approval.is_none(), "Unexpected approval token");
+                    Self::Verdict(given)
+                }
             }
         })
     }
@@ -117,6 +139,8 @@ impl HookLine {
 pub enum ServiceLine {
     Accepted,
     Go,
+    GoWithApproval(u128),
+    Approved,
     Skip,
     AutoAnswer,
     TitleCallWanted,
@@ -128,6 +152,10 @@ impl ServiceLine {
         match self {
             Self::Accepted => json!({ "judge": "accepted" }),
             Self::Go => json!({ "judge": "go" }),
+            Self::GoWithApproval(token) => {
+                json!({ "judge": "go", "safe_approval":format!("{token:032x}") })
+            }
+            Self::Approved => json!({ "judge":"approved" }),
             Self::Skip => json!({ "judge": "skip" }),
             Self::AutoAnswer => json!({ "judge": "auto_answer" }),
             Self::TitleCallWanted => json!({ "title_call": "wanted" }),

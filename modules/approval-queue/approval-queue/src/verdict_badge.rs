@@ -27,6 +27,7 @@ pub enum Badge {
     Suspicious,
     Dangerous,
     DeclinedByJudge,
+    ApprovedByJudge,
     Approved,
     DeclinedByOwner,
 }
@@ -65,11 +66,12 @@ impl Badge {
     pub fn of_judge_state(state: &JudgeState) -> Option<Self> {
         match state {
             JudgeState::Judged(given) => Some(match given.verdict {
-                Verdict::Capped => Self::Safe,
+                Verdict::Safe | Verdict::Capped => Self::Safe,
                 Verdict::Suspicious => Self::Suspicious,
                 Verdict::Dangerous => Self::Dangerous,
             }),
             JudgeState::DeclinedByJudge(_) => Some(Self::DeclinedByJudge),
+            JudgeState::ApprovedByJudge(_) => Some(Self::ApprovedByJudge),
             _ => None,
         }
     }
@@ -82,14 +84,15 @@ impl Badge {
             Self::Dangerous => "DANGEROUS",
             Self::DeclinedByJudge | Self::DeclinedByOwner => "DECLINED",
             Self::Approved => "LGTM!",
+            Self::ApprovedByJudge => "APPROVED",
         }
     }
 
     #[must_use]
     pub fn note(self) -> &'static str {
         match self {
-            Self::Safe => "auto approval off",
-            Self::DeclinedByJudge => "by the judge",
+            Self::Safe => "needs approval",
+            Self::DeclinedByJudge | Self::ApprovedByJudge => "by the judge",
             _ => "",
         }
     }
@@ -102,7 +105,7 @@ impl Badge {
             Self::Dangerous | Self::DeclinedByJudge | Self::DeclinedByOwner => {
                 (Color::White, Color::Red)
             }
-            Self::Approved => (Color::Black, Color::LightGreen),
+            Self::Approved | Self::ApprovedByJudge => (Color::Black, Color::LightGreen),
         }
     }
 }

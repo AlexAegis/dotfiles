@@ -35,8 +35,14 @@ fn should_draw_each_verdict_as_a_colored_badge_of_3_lines_one_line_below_the_fir
         (
             judged(Verdict::Capped),
             "        SAFE         ",
-            "  auto approval off  ",
+            "   needs approval    ",
             (Color::Black, Color::Green),
+        ),
+        (
+            JudgeState::ApprovedByJudge(given(Verdict::Safe)),
+            "      APPROVED       ",
+            "    by the judge     ",
+            (Color::Black, Color::LightGreen),
         ),
         (
             judged(Verdict::Suspicious),
@@ -149,7 +155,7 @@ fn should_slide_the_badge_in_from_the_right_when_the_verdict_comes() {
         halfway,
         [
             " ▍▋     SAFE         ",
-            " ▍▋uto approval off  ",
+            " ▍▋needs approval    ",
             " ▍▋▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀",
         ]
     );

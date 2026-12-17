@@ -57,7 +57,7 @@ pub(crate) fn remove_leftovers(folders: &[(&Path, Duration)], entries: &Path) ->
         let is_leftover = if name.starts_with('.') {
             File::open(&path).is_ok_and(|file| is_older_than(&file, LEFTOVER_AGE))
         } else {
-            !entries.join(file_name_of(id)).exists()
+            !entries.join(file_name_of(id)).try_exists()?
                 && (kept_for.is_zero()
                     || File::open(&path).is_ok_and(|file| is_older_than(&file, kept_for)))
         };

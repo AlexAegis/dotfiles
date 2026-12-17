@@ -1,4 +1,7 @@
-use std::{collections::HashMap, mem};
+use std::{
+    collections::{BTreeMap, BTreeSet, HashMap},
+    mem,
+};
 
 use crate::{
     answer::Answer,
@@ -13,6 +16,7 @@ use crate::{
 #[derive(Debug, Default)]
 pub struct ListEffects {
     noted: Option<HashMap<String, Noted>>,
+    noted_approvals: BTreeSet<String>,
     float_ins: FloatIns,
     badge_changes: HashMap<String, BadgeChange>,
     title_pops: HashMap<String, u64>,
@@ -29,6 +33,15 @@ struct Noted {
 }
 
 impl ListEffects {
+    pub(crate) fn note_approvals(&mut self, judgments: BTreeMap<String, bool>, now_millis: u64) {
+        self.noted_approvals.retain(|id| judgments.contains_key(id));
+        for (id, approved) in judgments {
+            if approved && self.noted_approvals.insert(id.clone()) {
+                self.float_ins.add(&id, Badge::ApprovedByJudge, now_millis);
+            }
+        }
+    }
+
     pub fn note(
         &mut self,
         entries: &[ListedEntry],
@@ -134,6 +147,7 @@ impl ListEffects {
         let event_before = before.and_then(|noted| noted.event);
         if let Some(event) = now.event
             && event_before != Some(event)
+            && event != Badge::ApprovedByJudge
         {
             if matches!(event, Badge::Approved | Badge::DeclinedByOwner) {
                 self.float_ins.update(id, event, now_millis);

@@ -1,10 +1,10 @@
 # Approval Queue
 
 One list for the permission prompts of coding agent sessions. A hook of the
-harness sends each prompt to the queue. The owner answers it in the list or in
-the terminal of its session. The first answer applies. A prompt that its
-terminal shows only after the hook ends is different: see `list_only` in
-[Requests](#requests).
+harness sends each prompt to the queue. The owner can answer it in the list or
+in the terminal. The [judge](#judge) can answer eligible prompts automatically.
+The first answer applies. For prompts that the terminal shows only after the
+hook ends without an answer, see `list_only` in [Requests](#requests).
 
 ```text
 hook of a session -> /run/approval-queue/request.sock -> approval-queue@.service -> $XDG_RUNTIME_DIR/approval-queue <- aegis_command_center
@@ -273,7 +273,8 @@ something moves. The list answers nothing by itself.
 
   | Verdict                 | Badge                                 |
   | ----------------------- | ------------------------------------- |
-  | `capped`                | `SAFE` and `auto approval off`, green |
+  | `capped`                | `SAFE` and `needs approval`, green    |
+  | `approved by the judge` | `APPROVED` and `by the judge`, green  |
   | `suspicious`            | `SUSPICIOUS`, yellow                  |
   | `dangerous`             | `DANGEROUS`, red                      |
   | `declined by the judge` | `DECLINED` and `by the judge`, red    |
@@ -284,12 +285,15 @@ something moves. The list answers nothing by itself.
   its first read show at once. An answer of the owner does not change the
   badge: the float-in of the prompt shows the answer.
 
-- Float-ins: an event of 1 or 2 words in the middle of the upper edge of the
+- Float-ins: a short message in the middle of the upper edge of the
   page, on a light background with a white lower edge. A verdict that comes
   while the list is open adds one: `SAFE`, `SUSPICIOUS` or the large
   `DANGEROUS` of 3 lines. The decline of the judge adds the large `DECLINED`,
   also when the prompt left the queue before the list read that state. Each
-  new one goes below the others, at most 5.
+  new one goes below the others, at most 5. Each list shows `APPROVED by the
+  judge` once per automatic approval, even for a prompt that came and left
+  between reads. When the stack fills, new events wait until the oldest
+  automatic approval at the top finishes sliding in.
   - It slides in from the right in 400 ms with sparkles. A small one then
     flashes for 150 ms. A large one then drops half a line: a shadow line
     shows between its text and its white edge.
@@ -452,20 +456,20 @@ sounds of the freedesktop theme through `canberra-gtk-play`:
 One JSON line, at most 65536 bytes with the newline. Only `title` and
 `answer_format` are optional. A text with a limit is not empty:
 
-| Field       | Content                                                           | Limit          |
-| ----------- | ----------------------------------------------------------------- | -------------- |
-| `version`   | `1`                                                               |                |
-| `host`      | the harness, such as `claude-code`                                | 32 bytes       |
-| `user`      | the user that the hook runs as                                    | 64 bytes       |
-| `session`   | the ID of the session                                             | 128 bytes      |
-| `folder`    | the working folder of the session                                 | 4096 bytes     |
-| `mode`      | the permission mode of the session                                | 32 bytes       |
-| `tool`      | the name of the tool                                              | 256 bytes      |
-| `title`     | what the call is for, on one line, written by the sender          | 144 characters |
-| `input`     | the input of the tool call, an object                             |                |
-| `reason`    | why a guard hook asked, or `null`                                 |                |
-| `list_only` | `true` or `false`: only the list can answer the prompt, see below |                |
-| `answer_format` | `arrays` for `AskUserQuestion` only                           |                |
+| Field           | Content                                                           | Limit          |
+| --------------- | ----------------------------------------------------------------- | -------------- |
+| `version`       | `1`                                                               |                |
+| `host`          | the harness, such as `claude-code`                                | 32 bytes       |
+| `user`          | the user that the hook runs as                                    | 64 bytes       |
+| `session`       | the ID of the session                                             | 128 bytes      |
+| `folder`        | the working folder of the session                                 | 4096 bytes     |
+| `mode`          | the permission mode of the session                                | 32 bytes       |
+| `tool`          | the name of the tool                                              | 256 bytes      |
+| `title`         | what the call is for, on one line, written by the sender          | 144 characters |
+| `input`         | the input of the tool call, an object                             |                |
+| `reason`        | why a guard hook asked, or `null`                                 |                |
+| `list_only`     | `true` if the terminal shows this prompt only after the hook ends |                |
+| `answer_format` | `arrays` for `AskUserQuestion` only                               |                |
 
 With `answer_format: "arrays"`, the service checks the questions before it
 adds the entry. Send 1 to 4 distinct question texts with at most 9 distinct
@@ -496,6 +500,7 @@ The hook ends its wait after 1 day. The reply is one JSON line:
   The list puts the marked labels in option order, then appends any typed
   answer as one string. A single choice has one element.
 - `{"behavior":"deny"}`, with a `message` when the owner typed one
+- `{"judge":"approved"}` for an automatic approval, see [Judge](#judge)
 - `{"error":"<reason>"}` for a refused request and for a `list_only` prompt
   while no list is open. The journal of `approval-queue@.service` has the whole
   reason:
@@ -507,14 +512,13 @@ The hook ends its wait after 1 day. The reply is one JSON line:
 The service sends no reply when the hook closes first or when nobody answers in
 25 hours.
 
-`list_only` is `true` for a prompt that its session shows in the terminal only
-after the hook ends. While such a prompt waits in the queue, only the list can
-answer it. The service keeps it only while a list is open. After 3 seconds
-without an open list, the service replies `{"error":"No list is open"}`, so the
-hook ends and the terminal shows the prompt. For a permission prompt, the 3
-seconds start only when the judge state is final and no deadline of the judge
-runs, see [Judge](#judge): a prompt without a judge gets the reply after 5
-seconds.
+For `list_only: true`, the owner can answer in the list while the hook waits.
+The judge can answer eligible prompts even without an open list. After 3
+seconds without a list, the service returns `{"error":"No list is open"}` for
+an unanswered prompt. The hook ends and the terminal shows the prompt.
+For a permission prompt, the 3 seconds start only when the judge state is
+final and no decline deadline runs. A permission prompt without a judge gets
+the reply after 5 seconds, including the 2-second wait for `started`.
 
 `user` has the form of an account name: lowercase letters, digits, `_` and `-`.
 The service compares it with the sender of the connection. It refuses the name
@@ -543,10 +547,15 @@ Lines of the hook after the request, each at most 2048 bytes with the newline:
 
 - `reason`: at most 200 characters. `summary`: at most 400 characters.
   Neither has a character of the Unicode categories Cc and Cf.
-- A judge line of another form, such as the verdict `safe`, ends the review as
-  `not judged`, as does a line that is not UTF-8 during the review. A judge
-  line before `started`, after 2 seconds or after a final state changes
-  nothing.
+- For a nonblank `Bash` command from `claude-code` in `auto` mode, `go` can
+  include `safe_approval`: 32 random lowercase hexadecimal digits. Only a
+  `safe` verdict echoes that field:
+  `{"judge":"verdict","verdict":"safe","reason":"","summary":"","safe_approval":"<token>"}`.
+  Without a token, send `capped` for `safe`.
+- A judge line of another form, such as `safe` with the wrong token, ends the
+  review as `not judged`, as does a line that is not UTF-8 during the review.
+  A late `started` cannot start a review. A judge line before `started` or
+  after a final state changes nothing.
 
 Lines of the service, only to a hook that sent `started` in time, before the
 reply:
@@ -558,6 +567,11 @@ reply:
 | `{"judge":"skip"}`        | no slot within 30 seconds: the prompt is `not judged`      |
 | `{"title_call":"wanted"}` | once, after `capped`, `suspicious` or `not judged`         |
 | `{"judge":"auto_answer"}` | right before a reply that is a decline of the judge        |
+
+For `safe` with the token of this review, the service tries to store an
+approval once. If it wins, `{"judge":"approved"}` is the entire reply. An
+earlier answer wins even if the judge disagrees. A storage error returns the
+prompt to the owner as `capped`. No approval changes a permission rule.
 
 States, as the list shows them:
 
@@ -571,10 +585,9 @@ States, as the list shows them:
 | `dangerous`             | the answer                                  | grey for 10 seconds | active; fills for 12.5 seconds        |
 | `not judged`            | the answer                                  | active              | active                                |
 | `declined by the judge` | the prompt leaves the list                  | grey                | grey                                  |
+| `approved by the judge` | the prompt leaves the list                  | grey                | grey                                  |
 
-- `safe`: the mark of the verdict `capped`. The service refuses a verdict
-  `safe`: the hook sends each `safe` verdict as `capped`, so the owner answers
-  each prompt.
+- `safe`: the mark of `capped`. The owner decides.
 - Auto modes: `auto` and `bypassPermissions`.
 - A prompt without a judge, such as one of a hook before the judge, has the
   state `none` after the 2 seconds, with active buttons.
@@ -589,7 +602,6 @@ open:
   The first answer applies: an answer of the owner before the deadline wins.
   The list shows `declined by the judge` for a prompt that the judge declined.
   An open message field on that prompt keeps its text.
-- The service approves nothing by itself.
 
 ### Marks
 
@@ -730,15 +742,16 @@ its process takes the lock right after it creates the file.
 - `judgments/<id>`: the state of the judge for that entry, with its time in
   milliseconds since 1970, after the first state. The first state, `waiting`,
   is the field `judge` of the entry file. The service process removes the file
-  with the entry, except after a decline of the judge: then the file stays for
-  10 seconds, so that a list sees the decline.
+  with the entry, except after an automatic answer. The next list read, tray
+  refresh or new prompt after 10 seconds removes the retained file.
 - `judge-slots/0`, `judge-slots/1`: the slots of the judge. A service process
   keeps a lock on one while its judge runs. The files stay.
-- `answers/<id>.json`: the answer for that entry, in the form of the reply
-  line: `{"behavior":"allow"}`, with `answers` for a prompt with questions, or
-  `{"behavior":"deny"}`, each with a `message` when the owner typed one. The
-  message is one line of at most 500 characters. The file stays until its
-  entry leaves, so the queue refuses a second answer.
+- `answers/<id>.json`: `{"behavior":"allow"}` or `{"behavior":"deny"}`.
+  An automatic approval stores the same allow as a manual approval. Only
+  the reply to the hook uses `{"judge":"approved"}`. An allow for a prompt
+  with questions includes `answers`. A `message` from the owner can accompany
+  either answer: one line of at most 500 characters. The file stays until
+  its entry leaves, so the queue refuses a second answer.
 - `sessions/<session>.json`: session activity, start time and optional activity
   ID. Writers lock the sessions directory. The list and `approval-queue-notify`
   remove states of dead processes only when they can take the same lock

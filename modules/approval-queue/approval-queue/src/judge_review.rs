@@ -1,3 +1,5 @@
+use std::{fs::File, io::Read};
+
 use anyhow::{Context, Result};
 
 use crate::{
@@ -5,7 +7,7 @@ use crate::{
     clock_reading::ClockReading,
     entry::Entry,
     judge_deadlines::{DeclineDeadline, judge_decline},
-    judge_lines::{JudgeLine, ServiceLine},
+    judge_lines::{GivenVerdict, JudgeLine, ServiceLine, Verdict},
     judge_slots::JudgeSlot,
     judge_state::{JudgeEvent, JudgeState, Judgment},
     log_text,
@@ -33,6 +35,7 @@ pub struct JudgeReview<'a> {
     accepted_at: u64,
     go_at: u64,
     slot: Option<JudgeSlot>,
+    safe_approval: Option<u128>,
     is_title_call_wanted: bool,
 }
 
@@ -49,6 +52,7 @@ impl<'a> JudgeReview<'a> {
             accepted_at: added_steady_millis,
             go_at: added_steady_millis,
             slot: None,
+            safe_approval: approval_token(entry),
             is_title_call_wanted: false,
         }
     }
@@ -59,10 +63,48 @@ impl<'a> JudgeReview<'a> {
     }
 
     pub fn take_line(&mut self, line: Option<JudgeLine>, now: ClockReading) -> Vec<ServiceLine> {
+        let was_judging = self.holds_slot();
         let mut lines = self.tick(now);
-        let event = line.map_or(JudgeEvent::RefusedLine, JudgeEvent::Line);
+        let event = match line {
+            Some(JudgeLine::Safe { given, token }) => {
+                if was_judging
+                    && self.holds_slot()
+                    && self.safe_approval == Some(token)
+                    && given.verdict == Verdict::Safe
+                {
+                    let Some(event) = self.try_approval(given) else {
+                        return lines;
+                    };
+                    event
+                } else {
+                    JudgeEvent::RefusedLine
+                }
+            }
+            Some(line) => JudgeEvent::Line(line),
+            None => JudgeEvent::RefusedLine,
+        };
         self.apply(&event, now, &mut lines);
         lines
+    }
+
+    fn try_approval(&self, mut given: GivenVerdict) -> Option<JudgeEvent> {
+        match self.queue.answer(&self.id, &Answer::ALLOW) {
+            Ok(()) => Some(JudgeEvent::ApprovalLinkWon(given)),
+            Err(error) if error.is::<AnswerExists>() => None,
+            Err(error) => {
+                eprintln!("{}", log_text::failed(&error));
+                given.verdict = Verdict::Capped;
+                Some(JudgeEvent::Line(JudgeLine::Verdict(given)))
+            }
+        }
+    }
+
+    #[must_use]
+    pub fn approved(&self) -> bool {
+        matches!(
+            Judgment::state_of(self.judgment.as_ref()),
+            JudgeState::ApprovedByJudge(_)
+        )
     }
 
     pub fn tick(&mut self, now: ClockReading) -> Vec<ServiceLine> {
@@ -152,15 +194,22 @@ impl<'a> JudgeReview<'a> {
         else {
             return;
         };
-        match step.line {
+        let mut line = step.line;
+        match line {
             Some(ServiceLine::Accepted) => self.accepted_at = now.steady_millis,
-            Some(ServiceLine::Go) => self.go_at = now.steady_millis,
+            Some(ServiceLine::Go) => {
+                self.go_at = now.steady_millis;
+                if let Some(token) = self.safe_approval {
+                    line = Some(ServiceLine::GoWithApproval(token));
+                }
+            }
             _ => {}
         }
         if step.state.is_final() {
             self.slot = None;
+            self.safe_approval = None;
         }
-        lines.extend(step.line);
+        lines.extend(line);
         if !self.is_title_call_wanted && step.state.wants_title_call() {
             self.is_title_call_wanted = true;
             lines.push(ServiceLine::TitleCallWanted);
@@ -174,6 +223,22 @@ impl<'a> JudgeReview<'a> {
             eprintln!("{}", log_text::failed(&error));
         }
     }
+}
+
+fn approval_token(entry: &Entry) -> Option<u128> {
+    if entry.host != "claude-code"
+        || entry.tool != "Bash"
+        || entry.mode != "auto"
+        || entry.input.get("command")?.as_str()?.trim().is_empty()
+    {
+        return None;
+    }
+    let mut bytes = [0; 16];
+    File::open("/dev/urandom")
+        .ok()?
+        .read_exact(&mut bytes)
+        .ok()?;
+    Some(u128::from_be_bytes(bytes))
 }
 
 pub fn link_decline(queue: &QueueFolder, id: &str, reason: &str) -> Result<LinkedAnswer> {

@@ -1,4 +1,5 @@
 use std::{
+    collections::BTreeMap,
     fs::{self, OpenOptions},
     io::ErrorKind,
     os::unix::fs::OpenOptionsExt,
@@ -6,10 +7,11 @@ use std::{
     time::Duration,
 };
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, ensure};
 
 use crate::{
-    folder_files::create_private_folders,
+    entry_id::is_id,
+    folder_files::{create_private_folders, files_of},
     judge_slots::{JudgeSlot, take_free_slot},
     judge_state::{JudgeState, Judgment},
     side_files::{SideFile, SideFiles},
@@ -51,6 +53,7 @@ impl JudgeStore {
     }
 
     pub(crate) fn store(&self, id: &str, judgment: &Judgment) -> Result<()> {
+        ensure!(is_id(id), "Entry ID {id:?} has another form");
         self.judgments
             .store(id, &serde_json::to_vec(judgment)?)
             .with_context(|| {
@@ -62,6 +65,9 @@ impl JudgeStore {
     }
 
     pub(crate) fn judgment_of(&self, id: &str) -> Option<Judgment> {
+        if !is_id(id) {
+            return None;
+        }
         match fs::read(self.judgments.path_of(id)) {
             Err(error) if error.kind() == ErrorKind::NotFound => None,
             read => Some(
@@ -73,6 +79,21 @@ impl JudgeStore {
                     }),
             ),
         }
+    }
+
+    pub(crate) fn approvals(&self) -> Result<BTreeMap<String, bool>> {
+        Ok(files_of(self.judgments_folder())?
+            .iter()
+            .filter_map(|path| path.file_name()?.to_str())
+            .filter(|id| is_id(id))
+            .map(|id| {
+                let approved = matches!(
+                    self.judgment_of(id).map(|j| j.state),
+                    Some(JudgeState::ApprovedByJudge(_))
+                );
+                (id.to_owned(), approved)
+            })
+            .collect())
     }
 
     pub(crate) fn judgment_file(&self, id: &str) -> SideFile {

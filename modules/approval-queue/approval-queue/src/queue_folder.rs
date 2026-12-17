@@ -1,4 +1,5 @@
 use std::{
+    collections::BTreeMap,
     error::Error,
     ffi::OsStr,
     fmt::{self, Display, Formatter},
@@ -137,8 +138,7 @@ impl QueueFolder {
             > 0)
     }
 
-    /// The waiting entries, oldest first. Removes each entry whose service
-    /// process ended without removing it.
+    /// Waiting entries, oldest first. Removes entries of stopped services.
     pub fn waiting(&self) -> Result<Vec<ListedEntry>> {
         let mut listed = Vec::new();
         for path in files_of(&self.entries)? {
@@ -166,9 +166,7 @@ impl QueueFolder {
         Ok(listed)
     }
 
-    /// The IDs of the waiting entries, oldest first, without a read of their
-    /// content. Removes each entry whose service process ended without
-    /// removing it.
+    /// Waiting IDs, oldest first. Skips entry content and removes entries of stopped services.
     pub fn waiting_ids(&self) -> Result<Vec<String>> {
         let mut ids: Vec<String> = files_of(&self.entries)?
             .iter()
@@ -249,16 +247,16 @@ impl QueueFolder {
     }
 
     pub fn set_judgment(&self, id: &str, judgment: &Judgment) -> Result<()> {
-        ensure!(is_id(id), "Entry ID {id:?} has another form");
         self.judge_store.store(id, judgment)
     }
 
     #[must_use]
     pub fn judgment_of(&self, id: &str) -> Option<Judgment> {
-        if !is_id(id) {
-            return None;
-        }
         self.judge_store.judgment_of(id)
+    }
+
+    pub(crate) fn judge_approvals(&self) -> Result<BTreeMap<String, bool>> {
+        self.judge_store.approvals()
     }
 
     #[must_use]
@@ -339,7 +337,7 @@ impl QueueFolder {
         self.notification_store.prune(now)
     }
 
-    /// Stores the owner's answer for the service process of the entry.
+    /// Stores the first answer for the service process of the entry.
     pub fn answer(&self, id: &str, answer: &Answer) -> Result<()> {
         ensure!(is_id(id), "Entry ID {id:?} has another form");
         answer.check()?;
@@ -358,13 +356,15 @@ impl QueueFolder {
     }
 
     fn check_answer(&self, id: &str, answer: &Answer) -> Result<()> {
-        let file = File::open(self.entry_path(id))
-            .map_err(|_| anyhow::anyhow!("Prompt left the queue"))?;
+        let file = match File::open(self.entry_path(id)) {
+            Ok(file) => file,
+            Err(e) if e.kind() == ErrorKind::NotFound => anyhow::bail!("Prompt left the queue"),
+            Err(e) => return Err(e).context("Cannot open prompt"),
+        };
         answer.check_for(&serde_json::from_reader(BufReader::new(file))?)
     }
 
-    /// The answer for the entry, when a list stored one. The file stays until
-    /// the entry leaves the queue, so it refuses a second answer.
+    /// The answer file prevents a second answer until the entry leaves the queue.
     pub fn answer_for(&self, id: &str) -> Result<Option<Answer>> {
         let path = self.answer_path(id);
         let text = match fs::read_to_string(&path) {

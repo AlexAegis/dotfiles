@@ -28,9 +28,19 @@ where
         let wall_epoch = wall_now
             .duration_since(UNIX_EPOCH)
             .map_or(0, |since| since.as_secs());
-        queue.remove_leftovers()?;
+        let cleanup = queue.remove_leftovers();
         queue.prune_notifications(wall_epoch)?;
         state.refresh_queue(queue.waiting()?, queue.notifications(wall_epoch)?, start);
+        let refresh_error = match queue.judge_approvals() {
+            Ok(approvals) => {
+                state.note_approvals(approvals, effects_millis);
+                cleanup
+                    .err()
+                    .map(|error| format!("Queue cleanup failed: {error:#}"))
+            }
+            Err(error) => Some(format!("Cannot read judge approvals: {error:#}")),
+        };
+        state.show_refresh_error(refresh_error);
         for id in state.entries_that_left() {
             if let Some(judgment) = queue.judgment_of(&id) {
                 state.note_judgment_of_left_entry(&id, &judgment, effects_millis);

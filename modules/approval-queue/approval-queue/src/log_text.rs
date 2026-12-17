@@ -67,3 +67,9 @@ pub fn notified(id: &str, outcome: &NotificationOutcome) -> String {
 pub fn failed(error: &Error) -> String {
     visible_line(&format!("{error:#}"))
 }
+
+pub(crate) fn log_failure(result: anyhow::Result<()>) {
+    if let Err(error) = result {
+        eprintln!("{}", failed(&error));
+    }
+}
