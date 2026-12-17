@@ -3,7 +3,7 @@ xdg
 home
 curl
 fzf
-neofetch
+:fetchinfo
 nerdfonts
 powerline
 systemd ? [ $systemd ]

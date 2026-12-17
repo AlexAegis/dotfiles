@@ -1,0 +1,4 @@
+#!/bin/sh
+
+policy=$(LC_ALL=C apt-cache policy fastfetch) || exit 2
+printf '%s\n' "$policy" | grep -Eq '^[[:space:]]*Candidate: [0-9]'

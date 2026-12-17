@@ -11,7 +11,6 @@ if [ "$TERM" = "linux" ]; then
 	clear                  # Clear artifacts
 fi
 
-# Welcome
-if command -v neofetch > /dev/null; then
-	neofetch
+if command -v fetchinfo > /dev/null; then
+	fetchinfo
 fi

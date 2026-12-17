@@ -30,11 +30,11 @@ jobs:
       - name: Check the shell formatting
         if: ${{ !cancelled() }}
         run: make format-check
-      - name: Install inotify-tools for the tests
+      - name: Install test dependencies
         if: ${{ !cancelled() }}
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends inotify-tools
+          sudo apt-get install -y --no-install-recommends inotify-tools zsh
       - name: Check out pont for the tests
         if: ${{ !cancelled() }}
         run: git submodule update --init --depth 1 modules/pont

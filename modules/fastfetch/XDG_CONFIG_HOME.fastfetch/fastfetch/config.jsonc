@@ -1,0 +1,25 @@
+{
+	"$schema": "https://github.com/fastfetch-cli/fastfetch/raw/master/doc/json_schema.json",
+	"logo": { "type": "small" },
+	"modules": [
+		"title",
+		"separator",
+		"os",
+		"host",
+		"kernel",
+		"uptime",
+		"packages",
+		"shell",
+		{ "type": "display", "compactType": "original-with-refresh-rate" },
+		"de",
+		"wm",
+		"terminal",
+		"terminalfont",
+		"cpu",
+		{ "type": "gpu", "hideType": "integrated" },
+		"memory",
+		"swap",
+		"battery",
+		"poweradapter"
+	]
+}
