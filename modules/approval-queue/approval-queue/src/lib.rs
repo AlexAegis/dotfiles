@@ -56,6 +56,7 @@ pub mod queue_item;
 pub mod queue_units;
 pub mod request;
 pub mod service;
+mod session_groups;
 pub mod session_state;
 mod session_store;
 mod side_files;

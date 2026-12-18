@@ -39,6 +39,8 @@ pub enum Activity {
     Waiting,
     /// The turn ended with nothing in flight: the session needs its user.
     Idle,
+    /// The session is open but its activity is unknown.
+    Open,
 }
 
 /// The state that a report names.
@@ -48,6 +50,7 @@ pub enum ReportedState {
     Active,
     Waiting,
     Idle,
+    Open,
     /// The session closed.
     Ended,
 }
@@ -95,14 +98,17 @@ pub struct SessionReport {
 
 fn activity_id<'de, D: Deserializer<'de>>(input: D) -> Result<Option<String>, D::Error> {
     let id = String::deserialize(input)?;
-    if id.len() != 32
-        || !id
-            .bytes()
-            .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
-    {
+    if !is_hex_id(&id) {
         return Err(serde::de::Error::custom("Invalid activity ID"));
     }
     Ok(Some(id))
+}
+
+pub(crate) fn is_hex_id(id: &str) -> bool {
+    id.len() == 32
+        && id
+            .bytes()
+            .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
 }
 
 impl Activity {
@@ -113,6 +119,7 @@ impl Activity {
             Self::Active => "active",
             Self::Waiting => "waiting",
             Self::Idle => "idle",
+            Self::Open => "open",
         }
     }
 }
@@ -237,6 +244,7 @@ impl SessionState {
             ReportedState::Active => Activity::Active,
             ReportedState::Waiting => Activity::Waiting,
             ReportedState::Idle => Activity::Idle,
+            ReportedState::Open => Activity::Open,
             ReportedState::Ended => return Change::Remove,
         };
         let since = before

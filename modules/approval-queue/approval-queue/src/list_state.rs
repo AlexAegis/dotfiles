@@ -17,7 +17,9 @@ use crate::{
     pane_text::PaneTextCache,
     question::questions_of,
     question_draft::QuestionDraft,
+    queue_folder::QueueFolder,
     queue_item::ItemId,
+    session_groups::SessionGroups,
     session_state::ListedSession,
 };
 
@@ -81,6 +83,7 @@ pub struct ListState {
     refresh_error: Option<String>,
     pings_muted_until: Option<SystemTime>,
     sessions: Vec<ListedSession>,
+    session_groups: SessionGroups,
     queue_stopped: bool,
     buttons: AnswerButtons,
     buttons_drawn: bool,
@@ -172,6 +175,11 @@ impl ListState {
     pub fn report_refused_answer(&mut self, id: &str, reason: &str) {
         self.answered.remove(id);
         self.notice = Some(reason.to_owned());
+    }
+
+    pub(crate) fn refresh_sessions(&mut self, queue: &QueueFolder) -> anyhow::Result<()> {
+        self.sessions = queue.session_rows(&mut self.session_groups)?;
+        Ok(())
     }
 
     /// Takes the sessions that reported a state, for the part below the

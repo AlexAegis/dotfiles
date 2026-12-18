@@ -26,8 +26,9 @@ use crate::{
     },
     open_list::OpenList,
     request::check_title,
+    session_groups::SessionGroups,
     session_state::{ListedSession, SessionReport, SessionState},
-    session_store::{SessionScan, SessionStore},
+    session_store::SessionStore,
     side_files::{SideFile, SideFiles},
     waiting_entry::WaitingEntry,
 };
@@ -291,17 +292,16 @@ impl QueueFolder {
             .report(report, user_is_verified, check_sender)
     }
 
-    /// Live, readable sessions by ID. Prunes stale files if the lock is free.
+    /// One row per live session, with `OpenCode` reports grouped by root and user.
     pub fn sessions(&self) -> Result<Vec<ListedSession>> {
-        Ok(self.session_scan()?.listed)
+        self.session_rows(&mut SessionGroups::default())
     }
 
-    pub(crate) fn session_scan(&self) -> Result<SessionScan> {
-        self.session_store.sessions()
+    pub(crate) fn session_rows(&self, groups: &mut SessionGroups) -> Result<Vec<ListedSession>> {
+        Ok(groups.refresh(self.session_store.sessions()?))
     }
 
-    /// Removes the state file of the session when it still reads as `read`.
-    /// A report can store a new state after the read. That state stays.
+    /// Removes the state file only if no report changed it after the read.
     pub fn forget_session(&self, session: &str, read: Option<&SessionState>) {
         self.session_store.forget(session, read);
     }

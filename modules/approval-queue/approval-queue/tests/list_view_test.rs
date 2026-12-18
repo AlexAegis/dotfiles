@@ -3,13 +3,17 @@ mod list_screen;
 use std::time::{Duration, Instant, UNIX_EPOCH};
 
 use approval_queue::{
+    command_center_page::CommandCenterPage,
+    command_center_view,
     key::Key,
     list_state::ListState,
     list_view,
     listed_entry::ListedEntry,
     session_state::{Activity, ListedSession, SessionState},
 };
-use list_screen::{RECEIVED, assert_shows, drawn_at_width, listed, push, screen, state_with};
+use list_screen::{
+    RECEIVED, assert_shows, drawn_at_width, lines_of, listed, push, screen, state_with,
+};
 use ratatui::{Terminal, backend::TestBackend};
 use serde_json::json;
 
@@ -254,12 +258,34 @@ fn should_keep_the_prompt_and_show_the_sessions_in_a_narrow_terminal() {
 }
 
 #[test]
-fn should_count_the_sessions_below_the_part() {
+fn should_show_as_many_sessions_as_fit_and_count_the_rest() {
     let (mut state, _) = state_with(vec![push()]);
     state.show_sessions(
-        (0..12)
+        (0..10)
             .map(|number| session(&format!("{number:02}"), Activity::Active, RECEIVED, &[]))
             .collect(),
     );
-    assert_shows(&screen(&state, 0), " below: 4 ");
+    for (width, height, shown) in [(120, 19, 6), (120, 30, 10), (80, 33, 10)] {
+        let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+        terminal
+            .draw(|frame| {
+                command_center_view::draw(frame, CommandCenterPage::Queue, &state, UNIX_EPOCH, 0);
+            })
+            .unwrap();
+        let lines = lines_of(terminal.backend().buffer());
+        let header = lines
+            .iter()
+            .position(|line| line.contains(" sessions: 10 "))
+            .unwrap();
+        assert_shows(&lines, "PERMISSION");
+        for line in &lines[header + 1..=header + shown] {
+            assert!(line.contains("[##]"), "{line}");
+        }
+        let (border, _) = lines[header + shown + 1].split_once('┘').unwrap();
+        if shown == 6 {
+            assert!(border.contains(" below: 4 "), "{border}");
+        } else {
+            assert!(!border.contains(" below: "), "{border}");
+        }
+    }
 }

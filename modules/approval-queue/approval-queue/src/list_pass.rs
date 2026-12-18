@@ -47,7 +47,7 @@ where
             }
         }
         state.show_mute(queue.pings_muted_until());
-        state.show_sessions(queue.sessions()?);
+        state.refresh_sessions(queue)?;
         state.show_queue_stopped(queue_units::is_stopped());
         if let Some(id) = state.draft_entry_that_left().map(str::to_owned) {
             state.show_judgment_of_left_draft(queue.judgment_of(&id));

@@ -29,8 +29,6 @@ const OWN_ANSWER_KEYS: &str = "Enter keeps the own answer   Esc closes the text"
 const ENTRY_HEIGHT: u16 = 4;
 /// From this width on, the list and the selected prompt are side by side.
 const TWO_COLUMN_WIDTH: u16 = 100;
-/// The most sessions that the part below the prompts shows.
-const SHOWN_SESSIONS: u16 = 8;
 
 pub fn draw(
     frame: &mut Frame,
@@ -49,7 +47,7 @@ pub fn draw(
     let wanted_session_height = if session_count == 0 {
         0
     } else {
-        session_count.min(SHOWN_SESSIONS) + 2
+        session_count.saturating_add(2)
     };
     let [list_area, session_area, pane_area] = if body_area.width >= TWO_COLUMN_WIDTH {
         let [left_area, pane_area] =
@@ -176,6 +174,7 @@ fn draw_sessions(frame: &mut Frame, area: Rect, sessions: &[ListedSession], now:
             Activity::Idle => 0,
             Activity::Waiting => 1,
             Activity::Active => 2,
+            Activity::Open => 3,
         };
         (rank, listed.state.since)
     });
@@ -194,12 +193,13 @@ fn draw_sessions(frame: &mut Frame, area: Rect, sessions: &[ListedSession], now:
 }
 
 /// The lamp of a session: full green while a turn runs, half green while
-/// the session waits for something that it started, yellow when it is idle.
+/// the session waits, yellow when idle and empty when activity is unknown.
 fn lamp(activity: Activity) -> Span<'static> {
     let (text, color) = match activity {
         Activity::Active => ("[##]", Color::Green),
         Activity::Waiting => ("[# ]", Color::Green),
         Activity::Idle => ("[##]", Color::Yellow),
+        Activity::Open => ("[  ]", Color::Reset),
     };
     Span::styled(text, Style::new().fg(color).add_modifier(Modifier::BOLD))
 }
@@ -210,6 +210,7 @@ fn session_line(listed: &ListedSession, now: u64) -> Line<'static> {
     let does = match (state.activity, state.waits_for.as_slice()) {
         (Activity::Active, _) => format!("active {time}"),
         (Activity::Idle, _) => format!("idle {time}"),
+        (Activity::Open, _) => state.activity.name().to_owned(),
         (Activity::Waiting, []) => format!("waits {time}"),
         (Activity::Waiting, [only]) => format!("waits {time}: {}", visible_line(only)),
         (Activity::Waiting, [first, more @ ..]) => {
