@@ -54,10 +54,12 @@ Lines before the answer line:
 | `{"judge":"go"}`          | a judge slot is free: the judge starts its 90 s         |
 | `{"judge":"skip"}`        | no slot within 30 s: the prompt is not judged           |
 | `{"judge":"auto_answer"}` | the next answer line comes from a deadline of the judge |
-| `{"title_call":"wanted"}` | no deadline can end the prompt: start the title call    |
+| `{"title_call":"wanted"}` | request a [title](#title) after the review              |
 
 - The service sends these lines only to a hook that sent `started`. An old hook
   still reads its first line as the answer.
+- For OpenCode, `go` includes `manual_decline: true`. See
+  [Deadlines Of The Judge](#deadlines-of-the-judge).
 - For a nonblank `Bash` command from `claude-code` in `auto` mode, the service
   adds a random 128-bit `safe_approval` token to `go`. Only `safe` echoes the
   token. It binds the verdict to this connection after `go`. It does not
@@ -95,6 +97,8 @@ Lines before the answer line:
   show.
 
 ### What The Service Expects From The Hook
+
+Title calls are optional. The OpenCode client does not make them.
 
 - `started` right after the request line, before any slow work. Only for a
   permission prompt: a question dialog gets no judge.
@@ -198,9 +202,9 @@ Compatibility with versions from before the judge:
 
 ## Deadlines Of The Judge
 
-`judge_deadlines.rs`, in the service. The deadlines count from the verdict
-time, also while no list is open. Reasons: a decline is the safe direction.
-Autonomous modes need it without the owner.
+OpenCode reviews are advisory. The service sends `manual_decline: true` with
+`go` and sets no decline deadline. For other hosts, the deadlines in
+`judge_deadlines.rs` count from the verdict time, even while no list is open.
 
 - `dangerous`: decline 12.5 s after the verdict.
 - `suspicious` in the modes `auto` and `bypassPermissions`: decline 65 s after
@@ -232,15 +236,9 @@ The grace of a `list_only` prompt, see [Requests](readme.md#requests):
 
 ## Title
 
-The service decides when the title call runs. It sends
-`{"title_call":"wanted"}` when the judge state is final and no deadline of the
-judge can end the prompt:
-
-- after `capped`, `not judged` and `suspicious`: the wait of 60 s of
-  `suspicious` does not count as a deadline here
-- for an entry without a judge, as today
-- not after `dangerous`: its deadline ends the prompt in 12.5 s, unless the
-  owner answers first
+The service sends `{"title_call":"wanted"}` only for `capped`, `not judged`
+and `suspicious`. It does not wait for a decline deadline. Without `started`
+the service sends only the answer.
 
 ## Timers
 
@@ -481,7 +479,9 @@ Built in PR 1. The keys and the looks are in [List](readme.md#list).
 
 ### Judge States And Buttons
 
-From PR 2:
+For OpenCode, both buttons stay active without a countdown until the owner
+answers. The list greys both buttons after an answer and restores them if the
+queue refuses the answer. For other hosts:
 
 | State      | Approve                    | Decline                                         |
 | ---------- | -------------------------- | ----------------------------------------------- |
@@ -875,17 +875,18 @@ Later: telemetry.
 
 - Prompt text can mislead the judge. An incorrect `safe` verdict can approve
   the pending command. The service trusts the verdict for that prompt only.
-- Wrong declines: a `dangerous` verdict, or a `suspicious` one in the modes
-  `auto` and `bypassPermissions`, declines without the owner. The session gets
-  the reason and can ask again.
-- Lockout: grey buttons for up to 2 s while waiting, up to 30 s for a slot and
-  up to 125 s in review. The terminal dialog stays active, except for a
-  `list_only` prompt, whose Decline stays active instead.
-- Update: an old list that stays open after PR 2 shows active buttons during a
-  review.
+- For hosts other than OpenCode:
+  - Wrong declines: a `dangerous` verdict, or a `suspicious` one in the modes
+    `auto` and `bypassPermissions`, declines without the owner. The session
+    gets the reason and can ask again.
+  - Lockout: grey buttons for up to 2 s while waiting, up to 30 s for a slot
+    and up to 125 s in review. The terminal dialog stays active, except for a
+    `list_only` prompt, whose Decline stays active during review instead.
+  - Pings: a `dangerous` prompt pings despite its 12.5 s decline deadline.
+- Update: reopen older lists before enabling `open` reports. See
+  [OpenCode Sessions](readme.md#opencode-sessions).
 - Slots: the next service start makes a removed slot file again. While the old
   lock lives, the bound of 2 does not hold.
-- Pings: a `dangerous` prompt pings, although its deadline ends it in 12.5 s.
 - Clock: a step of the wall clock forward can end a deadline of the judge
   early. That ends in a decline, never in an approval. A step back delays the
   decline by the step. The other timers run on the monotonic clock.

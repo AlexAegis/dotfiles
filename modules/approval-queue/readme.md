@@ -57,19 +57,20 @@ right one.
   - The border counts the entries above and below the shown ones. Its lower
     edge shows `queue stopped` while the socket is gone, see
     [Stop And Start](#stop-and-start), else how long the pings are muted.
-- Below the entries, while a session reports its state: one line for each
-  session, at most 8, with a count of the others in the border. Idle sessions
-  come first, then waiting ones, then active ones. In each group, the oldest
-  state comes first. A narrow part cuts the end of a line. In a narrow
-  terminal, the lines take their rows from the selected prompt.
+- Below the entries: one line per [reported session](#session-reports).
+  The border shows the total and `below: N` when N lines do not fit. Sessions
+  use up to half the left column. In a narrow terminal they use up to half the
+  space below the prompt list. Idle sessions come first, then waiting, active
+  and open sessions. Within each state, the oldest comes first.
   - Lamp:
     - green `[##]`: active, a turn runs
     - green `[# ]`: waiting, no turn runs and something that the session
       started still runs, such as a build or a wait for a CI run
     - yellow `[##]`: idle, the turn ended with nothing in flight
-  - Then: name of the folder, `active`, `waits` or `idle` with the time since
-    then, for `waits` the first thing that the session waits for and the count
-    of the others, user, start of the session ID.
+    - empty `[  ]`: open, activity unknown
+  - Then: folder name, state, user and start of the session ID. All states
+    except `open` show elapsed time. `waits` also shows the first thing that
+    the session waits for and the count of the others.
 - Right: the selected prompt in full: user, harness, permission mode, session,
   folder, the reason of a guard hook that asked, the state of the judge, the
   title and the input of the tool. A `description` of the input that equals
@@ -332,7 +333,8 @@ for at most one ping. Until then it waits for its ping:
 A session that is idle for 1 minute counts as one more prompt for the cadence,
 one time for each time that it goes idle (owner, 2026-11-22). The icon counts
 it from then on too. A session that gets its next turn sooner pings for nothing
-and shows only in the list.
+and shows only in the list. An `open` session does not start an idle timer.
+For sessions in several windows, see [OpenCode Sessions](#opencode-sessions).
 
 The cadence comes from the
 [`ping_throttle`](https://github.com/AlexAegis/ping_throttle) crate. The values
@@ -573,7 +575,11 @@ approval once. If it wins, `{"judge":"approved"}` is the entire reply. An
 earlier answer wins even if the judge disagrees. A storage error returns the
 prompt to the owner as `capped`. No approval changes a permission rule.
 
-States, as the list shows them:
+For `host: "opencode"`, the service sends `{"judge":"go","manual_decline":true}`
+when a slot is free. The verdict is advisory. Both buttons stay active until
+the owner answers. No verdict starts a countdown or answers the prompt.
+
+States in the list and button behavior for other hosts:
 
 | State                   | Until                                       | Approve             | Decline                               |
 | ----------------------- | ------------------------------------------- | ------------------- | ------------------------------------- |
@@ -592,7 +598,7 @@ States, as the list shows them:
 - A prompt without a judge, such as one of a hook before the judge, has the
   state `none` after the 2 seconds, with active buttons.
 
-Deadlines of the judge, from the time of the verdict, also while no list is
+Deadlines for other hosts, from the time of the verdict, even when no list is
 open:
 
 - `dangerous`: the service declines the prompt after 12.5 seconds.
@@ -629,7 +635,7 @@ The line names its kind, which no request does:
 | `session`        | the session ID: letters, digits, `-` and `_`                    | 128 bytes                     |
 | `folder`         | the working folder of the session                               | 4096 bytes                    |
 | `pid`            | the process of the session: the sender or a process above it    |                               |
-| `state`          | `active`, `waiting`, `idle` or `ended`                          |                               |
+| `state`          | `active`, `waiting`, `idle`, `open` or `ended`                  |                               |
 | `sent_at`        | milliseconds since 1970 at which the hook wrote the line        |                               |
 | `waits_for`      | optional: what a waiting session waits for                      | 16 items, 144 characters each |
 | `seconds_ago`    | optional: the seconds for which the session already has `state` | 86400 seconds                 |
@@ -678,6 +684,30 @@ A refused report gets `{"error":"<reason>"}`:
 Limit: `pid` and the sender must be process IDs in the PID namespace of the
 service. The service refuses the report of a hook in another PID namespace, or
 takes it for a wrong process.
+
+#### OpenCode Sessions
+
+For `host: "opencode"` with `activity_id` and a `session` of the form
+`<root>-<server>`, the list and tray count one session per root, user name and
+verification status. The server ID is exactly 32 lowercase hex digits. The
+service verifies only the owner's name. Each server still has its own file,
+PID check, receipt and place in the limit of 64. `ended` removes only that
+server's report.
+
+- A running turn takes precedence over a wait. Both take precedence over
+  `open` and `idle`. The newest report of the winning state supplies the folder
+  and wait details. At equal send times the greater session ID wins.
+- Without known work, different folders give `open` with the newest folder.
+  Even when the folders agree, `open` takes precedence over `idle`.
+- The first idle period starts at the latest idle start among the reports.
+  Adding or removing a server keeps the timer and any past ping while an
+  unchanged idle report remains. A changed idle period on a remaining server
+  or a complete replacement starts a new timer at the latest start among
+  new and changed idle reports.
+- A turn or wait ends the idle period. An `open` state or an unreadable
+  report suspends the tray count and ping. The notifier still checks changes
+  to readable idle reports. It remembers an unreadable report's period until
+  the file becomes readable or leaves.
 
 ### Notification Reports
 
@@ -787,9 +817,8 @@ exists.
   absolute path. The install step puts the bin folder on `PATH` only so that
   cargo prints no warning about it.
 
-After an update, close and open the list again. An open list keeps its program
-until it quits. A list of an earlier version shows active buttons during a
-review.
+Update the service, list and notifier together. Reopen all lists before sending
+`open` reports. An older reader can remove a state file it cannot parse.
 
 A session needs the hook of its harness to send its prompts. For Claude Code,
 that is `approval-queue.ts` of the `ai-prompts` module.
