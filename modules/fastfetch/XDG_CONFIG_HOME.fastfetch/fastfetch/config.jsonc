@@ -1,6 +1,18 @@
 {
 	"$schema": "https://github.com/fastfetch-cli/fastfetch/raw/master/doc/json_schema.json",
-	"logo": { "type": "small" },
+	"logo": {
+		"color": {
+			"1": "38;2;122;167;255",
+			"2": "38;2;72;125;230"
+		}
+	},
+	"display": {
+		"color": {
+			"keys": "38;2;122;167;255",
+			"title": "38;2;194;213;247",
+			"separator": "38;2;72;125;230"
+		}
+	},
 	"modules": [
 		"title",
 		"separator",
