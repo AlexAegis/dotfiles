@@ -15,9 +15,9 @@ impl ListState {
             || self.held_answer.is_some()
             || self.effects_animate()
             || (self.buttons_drawn
-                && self.selected().is_some_and(|listed| {
-                    ButtonLooks::of(&listed.entry, self.drawn_at_millis).fills()
-                }))
+                && self
+                    .selected()
+                    .is_some_and(|listed| self.button_looks(listed, self.drawn_at_millis).fills()))
     }
 
     #[must_use]
@@ -57,7 +57,7 @@ impl ListState {
         let drawn = self.selected().map(|listed| {
             (
                 listed.id.clone(),
-                ButtonLooks::of(&listed.entry, self.drawn_at_millis),
+                self.button_looks(listed, self.drawn_at_millis),
             )
         });
         if let (Some((id_before, before)), Some((id, after))) = (&self.drawn_looks, &drawn)
@@ -86,12 +86,20 @@ impl ListState {
             })
     }
 
+    pub(crate) fn button_looks(&self, listed: &ListedEntry, at: u64) -> ButtonLooks {
+        if listed.entry.review_is_advisory() && self.answered.contains_key(&listed.id) {
+            ButtonLooks::GREY
+        } else {
+            ButtonLooks::of(&listed.entry, at)
+        }
+    }
+
     pub(super) fn looks_of(&self, id: &str) -> ButtonLooks {
         self.entries
             .iter()
             .find(|listed| listed.id == id)
             .map_or_else(ButtonLooks::default, |listed| {
-                ButtonLooks::of(&listed.entry, self.drawn_at_millis)
+                self.button_looks(listed, self.drawn_at_millis)
             })
     }
 }

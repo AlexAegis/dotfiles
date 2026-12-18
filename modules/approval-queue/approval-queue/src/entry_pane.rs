@@ -162,7 +162,7 @@ fn draw_prompt_pane(
         None if has_buttons => &BUTTON_ACTIONS[..],
         None => &ACTIONS[..],
     };
-    let looks = ButtonLooks::of(entry, now_millis);
+    let looks = state.button_looks(listed, now_millis);
     draw_actions(
         frame,
         action_area,

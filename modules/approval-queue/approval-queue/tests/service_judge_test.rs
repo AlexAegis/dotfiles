@@ -24,6 +24,35 @@ fn judge_state_of_first(queue: &Queue) -> Option<JudgeState> {
 }
 
 #[test]
+fn should_leave_an_opencode_permission_to_the_owner_even_after_a_dangerous_verdict() {
+    let queue = Queue::new();
+    thread::scope(|scope| {
+        let mut read = request("OpenCode: read", "default", false);
+        read["host"] = "opencode".into();
+        read["input"] = serde_json::json!({"action":"read","resources":["/project/file"]});
+        let mut hook = queue.serve(scope, &read, LINE_WAIT);
+        hook.send(STARTED);
+        assert_eq!(hook.line(), ACCEPTED);
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&hook.line()).unwrap(),
+            serde_json::json!({"judge":"go", "manual_decline":true})
+        );
+        hook.send(&verdict("dangerous"));
+        queue.wait_until(|q| matches!(judge_state_of_first(q), Some(JudgeState::Judged(_))));
+        queue.advance_to(70_000);
+        hook.no_line_for(SILENCE);
+        let listed = queue.waiting();
+        assert_eq!(
+            ButtonLooks::of(&listed[0].entry, START + 70_000),
+            ButtonLooks::default()
+        );
+        queue.folder.answer(&listed[0].id, &Answer::ALLOW).unwrap();
+        assert_eq!(hook.line(), r#"{"behavior":"allow"}"#);
+        assert_eq!(hook.outcome(), Outcome::Answered(Answer::ALLOW));
+    });
+}
+
+#[test]
 fn should_accept_a_judge_give_it_a_slot_and_want_a_title_after_a_capped_verdict() {
     let queue = Queue::new();
     thread::scope(|scope| {

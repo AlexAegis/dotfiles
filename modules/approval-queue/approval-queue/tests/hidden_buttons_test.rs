@@ -1,3 +1,4 @@
+mod key_taps;
 mod list_screen;
 
 use std::time::{Duration, UNIX_EPOCH};
@@ -153,6 +154,22 @@ fn should_show_the_keys_of_grey_buttons_grey_in_the_line_of_keys_and_name_them_a
     );
     assert_eq!(state.notice(), Some("Decline is grey and takes no press"));
     assert_eq!(state.answer_of("1-1"), None);
+}
+
+#[test]
+fn should_grey_both_opencode_key_hints_after_the_owner_answers() {
+    let mut listed = push();
+    listed.entry.host = "opencode".into();
+    let (mut state, later) = state_with(vec![listed]);
+    shown_at_size(&mut state, 80, 16);
+    assert!(key_taps::answer_without_release(&mut state, Key::Character('d'), later).is_some());
+    let (buffer, _) = buffer_of(&state, 80, 16, UNIX_EPOCH);
+    for key in ["a", "d"] {
+        let (_, background, modifier) =
+            cell_of_legend_key(&buffer, " a  Approve    d  Decline    m  Message", key);
+        assert_eq!(background, Color::Gray);
+        assert!(!modifier.contains(Modifier::REVERSED));
+    }
 }
 
 #[test]

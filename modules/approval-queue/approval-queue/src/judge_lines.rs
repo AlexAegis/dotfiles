@@ -139,6 +139,7 @@ impl HookLine {
 pub enum ServiceLine {
     Accepted,
     Go,
+    GoAdvisory,
     GoWithApproval(u128),
     Approved,
     Skip,
@@ -152,6 +153,7 @@ impl ServiceLine {
         match self {
             Self::Accepted => json!({ "judge": "accepted" }),
             Self::Go => json!({ "judge": "go" }),
+            Self::GoAdvisory => json!({ "judge": "go", "manual_decline": true }),
             Self::GoWithApproval(token) => {
                 json!({ "judge": "go", "safe_approval":format!("{token:032x}") })
             }

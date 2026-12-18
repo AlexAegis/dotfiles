@@ -1,3 +1,4 @@
+mod key_taps;
 mod list_screen;
 
 use std::time::{Duration, UNIX_EPOCH};
@@ -5,6 +6,7 @@ use std::time::{Duration, UNIX_EPOCH};
 use approval_queue::{
     judge_lines::{GivenVerdict, Verdict},
     judge_state::{JudgeState, Judgment},
+    key::Key,
     list_state::ListState,
     listed_entry::ListedEntry,
 };
@@ -154,6 +156,34 @@ fn should_draw_the_pane_of_a_prompt_in_review_with_grey_buttons() {
     );
     assert_eq!(backgrounds_of_row(&buffer, "Approve"), [Color::Gray; 9]);
     assert_eq!(backgrounds_of_row(&buffer, "Decline"), [Color::Gray; 9]);
+}
+
+#[test]
+fn should_grey_answered_opencode_buttons_and_restore_them_if_storage_fails() {
+    for key in ['a', 'd'] {
+        let mut listed = with_state(JudgeState::InReview {
+            judging: true,
+            messages: 1,
+        });
+        listed.entry.host = "opencode".into();
+        let (mut state, now) = list_screen::shown_state_with(vec![listed.clone()]);
+        let answer = key_taps::answer_without_release(&mut state, Key::Character(key), now);
+        assert!(answer.is_some());
+        state.update_pressed_look(now + Duration::from_secs(2));
+        let answered = buffer_after(&state, 6_000);
+        for name in ["Approve", "Decline"] {
+            assert_eq!(backgrounds_of_row(&answered, name), [Color::Gray; 9]);
+        }
+        state.report_refused_answer(&listed.id, "Storage failed");
+        let pending = buffer_after(&state, 7_000);
+        assert_eq!(backgrounds_of_row(&pending, "Approve"), [Color::Green; 9]);
+        assert_eq!(backgrounds_of_row(&pending, "Decline"), [Color::Red; 9]);
+        let retry = now + Duration::from_secs(5);
+        assert_eq!(
+            key_taps::answer_without_release(&mut state, Key::Character(key), retry),
+            answer
+        );
+    }
 }
 
 #[test]

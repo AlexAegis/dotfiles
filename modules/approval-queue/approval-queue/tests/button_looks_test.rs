@@ -65,6 +65,17 @@ fn should_keep_both_buttons_active_without_a_judge_and_after_a_verdict_without_a
 }
 
 #[test]
+fn should_show_no_decline_countdown_for_an_advisory_verdict() {
+    for mode in ["default", "auto", "bypassPermissions"] {
+        for (word, after) in [(Verdict::Dangerous, 6_000), (Verdict::Suspicious, 62_500)] {
+            let mut entry = judged(verdict(word), mode, false);
+            entry.host = "opencode".into();
+            assert_eq!(ButtonLooks::of(&entry, AT + after), ButtonLooks::default());
+        }
+    }
+}
+
+#[test]
 fn should_grey_both_buttons_while_waiting_and_in_review() {
     for state in [
         JudgeState::Waiting,

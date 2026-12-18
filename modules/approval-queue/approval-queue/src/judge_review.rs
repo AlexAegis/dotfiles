@@ -28,7 +28,7 @@ pub enum LinkedAnswer {
 pub struct JudgeReview<'a> {
     queue: &'a QueueFolder,
     id: String,
-    mode: String,
+    decline_mode: Option<String>,
     judgment: Option<Judgment>,
     is_judgment_stored: bool,
     added_at: u64,
@@ -45,7 +45,7 @@ impl<'a> JudgeReview<'a> {
         Self {
             queue,
             id: id.to_owned(),
-            mode: entry.mode.clone(),
+            decline_mode: (!entry.review_is_advisory()).then(|| entry.mode.clone()),
             judgment: entry.judge.clone(),
             is_judgment_stored: true,
             added_at: added_steady_millis,
@@ -142,7 +142,7 @@ impl<'a> JudgeReview<'a> {
 
     #[must_use]
     pub fn deadline(&self) -> Option<DeclineDeadline> {
-        DeclineDeadline::of(self.judgment.as_ref()?, &self.mode)
+        DeclineDeadline::of(self.judgment.as_ref()?, self.decline_mode.as_deref()?)
     }
 
     #[must_use]
@@ -199,7 +199,9 @@ impl<'a> JudgeReview<'a> {
             Some(ServiceLine::Accepted) => self.accepted_at = now.steady_millis,
             Some(ServiceLine::Go) => {
                 self.go_at = now.steady_millis;
-                if let Some(token) = self.safe_approval {
+                if self.decline_mode.is_none() {
+                    line = Some(ServiceLine::GoAdvisory);
+                } else if let Some(token) = self.safe_approval {
                     line = Some(ServiceLine::GoWithApproval(token));
                 }
             }

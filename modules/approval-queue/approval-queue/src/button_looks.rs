@@ -30,7 +30,7 @@ pub struct ButtonLooks {
 }
 
 impl ButtonLooks {
-    const GREY: Self = Self {
+    pub(crate) const GREY: Self = Self {
         approve: ButtonLook::Grey,
         decline: ButtonLook::Grey,
     };
@@ -42,9 +42,9 @@ impl ButtonLooks {
         };
         match &judgment.state {
             JudgeState::NoJudge | JudgeState::NotJudged => Self::default(),
-            JudgeState::Waiting
-            | JudgeState::DeclinedByJudge(_)
-            | JudgeState::ApprovedByJudge(_) => Self::GREY,
+            JudgeState::DeclinedByJudge(_) | JudgeState::ApprovedByJudge(_) => Self::GREY,
+            _ if entry.review_is_advisory() => Self::default(),
+            JudgeState::Waiting => Self::GREY,
             JudgeState::InReview { .. } => Self {
                 decline: if entry.list_only {
                     ButtonLook::Active

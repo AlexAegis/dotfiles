@@ -79,6 +79,25 @@ fn quiet_keys() -> [(char, Action); 4] {
 }
 
 #[test]
+fn should_take_both_answer_keys_throughout_an_opencode_review() {
+    for state in [JudgeState::Waiting, in_review(0), dangerous()] {
+        for (key, answer) in [('a', Answer::ALLOW), ('d', Answer::Deny { message: None })] {
+            let mut listed = with_state(state.clone());
+            listed.entry.host = "opencode".into();
+            listed.entry.tool = "OpenCode: shell (host)".into();
+            let (mut list, later) = refreshed(vec![listed]);
+            draw_at(&mut list, 0, later);
+            let action = answer_without_release(
+                &mut list,
+                Key::Character(key),
+                later + Duration::from_secs(2),
+            );
+            assert!(is_answer(action.as_ref(), &answer), "{state:?} {key}");
+        }
+    }
+}
+
+#[test]
 fn should_answer_nothing_at_a_and_d_while_both_buttons_are_grey() {
     for state in [JudgeState::Waiting, in_review(0)] {
         for drawn in [false, true] {
