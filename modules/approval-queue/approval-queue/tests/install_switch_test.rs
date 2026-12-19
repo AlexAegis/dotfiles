@@ -167,30 +167,49 @@ fn should_keep_the_new_writers_if_a_service_started_before_notifier_failure() {
     install.run("idle", true);
 }
 
+fn spawn_held_window(executable: &Path) -> std::process::Child {
+    let self_bin = env::current_exe().unwrap();
+    assert!(
+        Command::new("/usr/bin/cp")
+            .arg(&self_bin)
+            .arg(executable)
+            .status()
+            .unwrap()
+            .success()
+    );
+    Command::new(executable)
+        .args([
+            "--exact",
+            "should_refuse_a_window_that_started_before_it_published_its_lease",
+        ])
+        .env("TEST_HOLD_WINDOW", "1")
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap()
+}
+
 #[test]
 fn should_refuse_a_window_that_started_before_it_published_its_lease() {
+    if env::var_os("TEST_HOLD_WINDOW").is_some() {
+        std::thread::sleep(std::time::Duration::from_secs(30));
+        return;
+    }
     let install = Install::new();
     let data = install.folder.path().join("data");
     let storage = install.folder.path().join("storage");
     fs::rename(&data, &storage).unwrap();
     std::os::unix::fs::symlink(storage, data).unwrap();
     let executable = install.root.join("bin/aegis_command_center");
-    assert!(
-        Command::new("/usr/bin/cp")
-            .arg("/usr/bin/sleep")
-            .arg(&executable)
-            .status()
-            .unwrap()
-            .success()
-    );
-    let mut window = Command::new(&executable).arg("30").spawn().unwrap();
+    let mut window = spawn_held_window(&executable);
     let result = std::panic::catch_unwind(|| install.run_switch("idle", false));
+    assert!(window.try_wait().unwrap().is_none());
     window.kill().unwrap();
     window.wait().unwrap();
     result.unwrap();
     assert_eq!(
         fs::read(executable).unwrap(),
-        fs::read("/usr/bin/sleep").unwrap()
+        fs::read(env::current_exe().unwrap()).unwrap()
     );
     install.run("idle", true);
 }
@@ -285,16 +304,9 @@ fn should_refuse_an_unreadable_queue_exe_and_allow_unrelated_unreadable_exes() {
     let fake_readlink = install.folder.path().join("readlink");
     script(&fake_readlink, "exit 1");
     let executable = install.root.join("bin/aegis_command_center");
-    assert!(
-        Command::new("/usr/bin/cp")
-            .arg("/usr/bin/sleep")
-            .arg(&executable)
-            .status()
-            .unwrap()
-            .success()
-    );
-    let mut window = Command::new(&executable).arg("30").spawn().unwrap();
+    let mut window = spawn_held_window(&executable);
     let result = std::panic::catch_unwind(|| install.run_switch("idle", false));
+    assert!(window.try_wait().unwrap().is_none());
     window.kill().unwrap();
     window.wait().unwrap();
     result.unwrap();
