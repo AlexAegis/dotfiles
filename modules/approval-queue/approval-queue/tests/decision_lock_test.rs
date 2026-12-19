@@ -127,7 +127,10 @@ fn should_link_only_the_winners_content_between_windows_in_one_process() {
                     match queue.answer(id, &answer) {
                         Ok(()) => Some(answer),
                         Err(error) => {
-                            assert!(error.is::<AnswerExists>(), "{error:#}");
+                            assert!(
+                                error.is::<AnswerExists>() || error.to_string() == "Prompt busy",
+                                "{error:#}"
+                            );
                             None
                         }
                     }

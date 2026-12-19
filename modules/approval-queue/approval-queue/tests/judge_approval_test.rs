@@ -223,7 +223,10 @@ fn should_choose_one_answer_across_processes() {
         assert_eq!(start, "start\n");
         match queue.answer(&id, &deny) {
             Ok(()) => println!("denied"),
-            Err(error) => assert!(error.is::<AnswerExists>(), "{error}"),
+            Err(error) => assert!(
+                error.is::<AnswerExists>() || error.to_string() == "Prompt busy",
+                "{error}"
+            ),
         }
         return;
     }

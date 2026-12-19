@@ -285,7 +285,22 @@ impl QueueFolder {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::mpsc;
+
     use super::*;
+
+    const LONGEST_LOCK_WAIT: Duration = Duration::from_secs(2);
+    const REPORT_LIMIT: Duration = Duration::from_secs(5);
+
+    fn queue_with_a_held_decision_lock() -> (tempfile::TempDir, QueueFolder, WaitingEntry, File) {
+        let runtime = tempfile::tempdir().unwrap();
+        let queue = QueueFolder::in_runtime_folder(runtime.path());
+        queue.create().unwrap();
+        let waiting = queue.add(&Entry::default()).unwrap();
+        let held = File::open(queue.decisions.join(waiting.id())).unwrap();
+        held.lock().unwrap();
+        (runtime, queue, waiting, held)
+    }
 
     #[test]
     fn should_refuse_a_delayed_writer_if_either_file_changed_during_validation() {
@@ -343,5 +358,49 @@ mod tests {
         queue.remove_leftovers().unwrap();
         assert!(!queue.entry_path(&id).exists());
         assert!(!queue.decisions.join(&id).exists());
+    }
+
+    #[test]
+    fn should_refuse_a_writer_as_busy_after_the_lock_wait_and_accept_one_after_the_release() {
+        let (_runtime, queue, waiting, held) = queue_with_a_held_decision_lock();
+        let id = waiting.id();
+        let (report, reported) = mpsc::channel();
+        thread::scope(|scope| {
+            scope.spawn(|| {
+                let started = Instant::now();
+                let result = queue.answer(id, &Answer::ALLOW);
+                report.send((result, started.elapsed())).unwrap();
+            });
+            let refusal = reported.recv_timeout(REPORT_LIMIT);
+            drop(held);
+            let (result, waited) = refusal.expect("the writer should stop its wait for the lock");
+            assert_eq!(result.unwrap_err().to_string(), "Prompt busy");
+            assert!(
+                (LOCK_WAIT..LONGEST_LOCK_WAIT).contains(&waited),
+                "{waited:?}"
+            );
+        });
+        assert!(!queue.answer_path(id).exists());
+        queue.answer(id, &Answer::ALLOW).unwrap();
+        assert!(queue.answer_path(id).exists());
+    }
+
+    #[test]
+    fn should_give_a_waiting_writer_the_lock_that_another_actor_releases_during_the_lock_wait() {
+        let took_the_released_lock = (0..5).any(|_| {
+            let (_runtime, queue, waiting, held) = queue_with_a_held_decision_lock();
+            let (announce, announced) = mpsc::channel();
+            thread::scope(|scope| {
+                let writer = scope.spawn(|| {
+                    announce.send(()).unwrap();
+                    queue.answer(waiting.id(), &Answer::ALLOW)
+                });
+                announced.recv().unwrap();
+                thread::sleep(LOCK_WAIT / 4);
+                drop(held);
+                writer.join().unwrap().is_ok()
+            })
+        });
+        assert!(took_the_released_lock);
     }
 }
