@@ -71,6 +71,46 @@ fn should_refuse_a_gesture_if_an_unread_change_reverts_before_submission() {
 }
 
 #[test]
+fn should_refuse_each_queued_gesture_if_a_change_reverts_before_the_worker_takes_them() {
+    let (runtime, queue, mailbox, window) = setup();
+    let waiting = queue.add(&Entry::default()).unwrap();
+    let mut feed = super::Feed::default();
+    let mut publish = || {
+        let update = feed.refresh(&queue, SystemTime::now(), false);
+        mailbox.lock().publish(update);
+    };
+    publish();
+    let initial = window.receive(WAIT).unwrap().snapshot.unwrap();
+    let queued = [Decision::ApproveOnce, Decision::Decline].map(|decision| {
+        window
+            .submit(Command::Decide {
+                target: initial.prompts[0].target.clone(),
+                decision,
+                message: None,
+            })
+            .unwrap()
+    });
+    let path = runtime
+        .path()
+        .join("approval-queue/judgments")
+        .join(waiting.id());
+    std::fs::write(&path, "broken").unwrap();
+    publish();
+    std::fs::remove_file(path).unwrap();
+    publish();
+    thread::scope(|scope| {
+        scope.spawn(|| mailbox.run(&queue));
+        let results = window.close(WAIT);
+        assert_eq!(results.len(), queued.len());
+        for (result, sequence) in results.iter().zip(queued) {
+            assert_eq!(result.sequence, sequence);
+            assert_eq!(result.outcome, Outcome::Refused("Prompt changed".into()));
+        }
+    });
+    assert_eq!(queue.answer_for(waiting.id()).unwrap(), None);
+}
+
+#[test]
 fn should_deliver_a_departure_verdict_after_the_retained_read_recovers() {
     let (runtime, queue, _mailbox, _window) = setup();
     let mut waiting = queue.add(&Entry::default()).unwrap();
