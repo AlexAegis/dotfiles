@@ -66,6 +66,7 @@ struct ListLoop {
     terminal: Terminal<TestBackend>,
     state: ListState,
     list_clock: ListClock,
+    feed: approval_queue::Feed,
     moving_clock: MovingClock,
 }
 
@@ -75,6 +76,7 @@ impl ListLoop {
             terminal: Terminal::new(TestBackend::new(80, 24)).unwrap(),
             state: ListState::default(),
             list_clock: ListClock::default(),
+            feed: approval_queue::Feed::default(),
             moving_clock: MovingClock::new(),
         }
     }
@@ -84,7 +86,9 @@ impl ListLoop {
         list_pass(
             &mut self.terminal,
             CommandCenterPage::Queue,
-            queue,
+            self.list_clock
+                .is_read_due(moving_clock.now.get())
+                .then(|| self.feed.refresh(queue, moving_clock.wall.get(), false)),
             &mut self.state,
             &mut self.list_clock,
             || moving_clock.tick(),
@@ -289,7 +293,7 @@ fn should_float_in_the_decline_of_the_judge_that_a_pass_reads_for_a_prompt_that_
     );
 }
 
-fn approved_entry(queue: &QueueFolder) -> approval_queue::waiting_entry::WaitingEntry {
+fn approved_entry(queue: &QueueFolder) -> approval_queue::queue_folder::WaitingEntry {
     let mut waiting = queue.add(&entry("Bash")).unwrap();
     let approved = Judgment {
         state: JudgeState::ApprovedByJudge(GivenVerdict {

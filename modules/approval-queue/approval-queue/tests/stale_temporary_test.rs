@@ -7,7 +7,11 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-use approval_queue::{alert_settings::AlertSettings, answer::Answer, session_state::SessionReport};
+use approval_queue::{
+    alert_settings::{AlertSettings, SettingsFile},
+    answer::Answer,
+    session_state::SessionReport,
+};
 use queue_folder_setup::{answers, entry, queue};
 use serde_json::json;
 use tempfile::TempDir;

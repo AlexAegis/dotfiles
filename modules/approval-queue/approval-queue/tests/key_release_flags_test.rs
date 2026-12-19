@@ -3,8 +3,8 @@ mod list_screen;
 use std::time::{Duration, Instant};
 
 use approval_queue::{
-    action::Action, answer::Answer, keyboard_modes::PushedKeyReleaseFlags, list_state::ListState,
-    listed_entry::ListedEntry, terminal_event::take_event,
+    action::Action, action::Response as Answer, keyboard_modes::PushedKeyReleaseFlags,
+    list_state::ListState, listed_entry::ListedEntry, terminal_event::take_event,
 };
 use list_screen::{listed, push, shown_state_with};
 use ratatui::crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
@@ -28,12 +28,7 @@ fn second() -> ListedEntry {
     listed("1-2", "agent", "Bash", &json!({ "command": "ls" }), None)
 }
 
-fn approved(id: &str) -> Action {
-    Action::Answer {
-        id: id.to_owned(),
-        answer: Answer::ALLOW,
-    }
-}
+use list_screen::approved;
 
 fn after(later: Instant, milliseconds: u64) -> Instant {
     later + Duration::from_millis(milliseconds)
@@ -59,7 +54,7 @@ fn should_answer_once_0_7_seconds_after_the_last_of_presses_of_the_same_key_with
     }
     assert_eq!(state.due_answer(after(later, 1_899)), None);
     assert_eq!(state.due_answer(after(later, 1_900)), Some(approved("1-1")));
-    state.refresh(vec![second()], after(later, 1_900));
+    state.refresh(list_screen::prompts(vec![second()]), after(later, 1_900));
     assert_eq!(state.due_answer(after(later, 5_000)), None);
     assert_eq!(state.answer_of("1-2"), None);
 }
@@ -72,7 +67,7 @@ fn should_answer_0_7_seconds_after_the_last_press_until_the_first_key_release_ar
     assert_eq!(state.notice(), None);
     assert_eq!(state.due_answer(after(later, 999)), None);
     assert_eq!(state.due_answer(after(later, 1_000)), Some(approved("1-1")));
-    state.refresh(vec![second()], after(later, 1_000));
+    state.refresh(list_screen::prompts(vec![second()]), after(later, 1_000));
     assert_eq!(
         take_event(&mut state, press('a'), after(later, 1_100)),
         None
@@ -120,7 +115,10 @@ fn should_hold_the_enter_that_closed_a_text_field_until_a_release_arrives() {
     assert_eq!(
         state.due_answer(after(later, 500)),
         Some(Action::Answer {
-            id: "1-1".to_owned(),
+            target: list_screen::push()
+                .prompt(command_center_api::ReadStatus::Initial)
+                .unwrap()
+                .target,
             answer: Answer::Allow {
                 answers: None,
                 message: Some("@".to_owned()),

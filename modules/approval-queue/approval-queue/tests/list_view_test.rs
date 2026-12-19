@@ -133,7 +133,7 @@ fn should_keep_the_waiting_prompts_in_the_list_while_the_queue_is_stopped() {
 fn should_show_the_notice_above_the_keys() {
     let start = Instant::now();
     let mut state = ListState::default();
-    state.refresh(vec![push()], start);
+    state.refresh(list_screen::prompts(vec![push()]), start);
     state.press(Key::Character('q'), start);
     let lines = screen(&state, 5);
     assert_eq!(
@@ -150,7 +150,7 @@ fn should_show_the_message_of_a_prompt_that_left_in_the_footer_and_in_no_pane() 
         let (mut state, later) = state_with(vec![push()]);
         state.press(Key::Character('m'), later);
         state.press(Key::Character('x'), later);
-        state.refresh(left, later);
+        state.refresh(list_screen::prompts(left), later);
         let lines = screen(&state, 5);
         assert_eq!(lines[22], "Message: x_");
         assert_eq!(

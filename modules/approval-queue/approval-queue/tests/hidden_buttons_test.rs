@@ -4,7 +4,7 @@ mod list_screen;
 use std::time::{Duration, UNIX_EPOCH};
 
 use approval_queue::{
-    answer::Answer,
+    action::Response as Answer,
     buttons::AnswerButton,
     judge_state::{JudgeState, Judgment},
     key::Key,
@@ -157,18 +157,21 @@ fn should_show_the_keys_of_grey_buttons_grey_in_the_line_of_keys_and_name_them_a
 }
 
 #[test]
-fn should_grey_both_opencode_key_hints_after_the_owner_answers() {
-    let mut listed = push();
-    listed.entry.host = "opencode".into();
-    let (mut state, later) = state_with(vec![listed]);
-    shown_at_size(&mut state, 80, 16);
-    assert!(key_taps::answer_without_release(&mut state, Key::Character('d'), later).is_some());
-    let (buffer, _) = buffer_of(&state, 80, 16, UNIX_EPOCH);
-    for key in ["a", "d"] {
-        let (_, background, modifier) =
-            cell_of_legend_key(&buffer, " a  Approve    d  Decline    m  Message", key);
-        assert_eq!(background, Color::Gray);
-        assert!(!modifier.contains(Modifier::REVERSED));
+fn should_grey_both_key_hints_after_the_owner_answers_without_a_judgment() {
+    for host in ["opencode", "claude-code"] {
+        let mut listed = push();
+        listed.entry.host = host.into();
+        let (mut state, later) = state_with(vec![listed]);
+        shown_at_size(&mut state, 80, 16);
+        assert!(key_taps::answer_without_release(&mut state, Key::Character('d'), later).is_some());
+        let (buffer, drawn) = buffer_of(&state, 80, 16, UNIX_EPOCH);
+        assert!(!drawn.shows_buttons);
+        for key in ["a", "d"] {
+            let (_, background, modifier) =
+                cell_of_legend_key(&buffer, " a  Approve    d  Decline    m  Message", key);
+            assert_eq!(background, Color::Gray, "{host} {key}");
+            assert!(!modifier.contains(Modifier::REVERSED), "{host} {key}");
+        }
     }
 }
 

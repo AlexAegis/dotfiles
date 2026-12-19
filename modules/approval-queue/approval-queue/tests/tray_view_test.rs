@@ -1,13 +1,14 @@
 use approval_queue::{
     alert_settings::{AlertSettings, CadencePreset},
+    question::kind_of,
     tray_view::{EntryKind, TrayView},
 };
 
 #[test]
 fn should_take_only_the_question_tool_as_a_question() {
-    assert_eq!(EntryKind::of_tool("AskUserQuestion"), EntryKind::Question);
-    assert_eq!(EntryKind::of_tool("Bash"), EntryKind::Permission);
-    assert_eq!(EntryKind::of_tool(""), EntryKind::Permission);
+    assert_eq!(kind_of("AskUserQuestion"), EntryKind::Question);
+    assert_eq!(kind_of("Bash"), EntryKind::Permission);
+    assert_eq!(kind_of(""), EntryKind::Permission);
 }
 
 #[test]

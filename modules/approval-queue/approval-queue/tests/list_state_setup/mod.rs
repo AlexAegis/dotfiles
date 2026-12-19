@@ -6,7 +6,7 @@
 use std::time::{Duration, Instant};
 
 use approval_queue::{
-    action::Action, answer::Answer, entry::Entry, key::Key, list_state::ListState,
+    action::Action, action::Response as Answer, entry::Entry, key::Key, list_state::ListState,
     listed_entry::ListedEntry,
 };
 use serde_json::Map;
@@ -34,8 +34,14 @@ pub fn listed(id: &str) -> ListedEntry {
     }
 }
 
-pub fn entries(ids: &[&str]) -> Vec<ListedEntry> {
-    ids.iter().map(|id| listed(id)).collect()
+pub fn entries(ids: &[&str]) -> Vec<command_center_api::Prompt> {
+    ids.iter()
+        .map(|id| {
+            listed(id)
+                .prompt(command_center_api::ReadStatus::Initial)
+                .unwrap()
+        })
+        .collect()
 }
 
 pub fn milliseconds(count: u64) -> Duration {
@@ -49,15 +55,15 @@ pub fn state_with(ids: &[&str], start: Instant) -> ListState {
 }
 
 pub fn selected_id(state: &ListState) -> Option<&str> {
-    state.selected().map(|listed| listed.id.as_str())
+    state.selected().map(|listed| listed.target.id())
 }
 
 pub fn assert_answers(action: Option<Action>, id: &str, answer: Answer) {
     match action {
         Some(Action::Answer {
-            id: answered,
+            target: answered,
             answer: given,
-        }) => assert_eq!((answered.as_str(), given), (id, answer)),
+        }) => assert_eq!((answered.id(), given), (id, answer)),
         other => panic!("{other:?} is no answer"),
     }
 }

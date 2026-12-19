@@ -43,17 +43,15 @@ name = "approval-queue"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "ksni",
+ "command_center_api",
+ "command_center_backend",
+ "command_center_tray",
+ "command_center_tui",
  "ping_throttle",
- "rat-focus",
- "rat-widget",
  "ratatui",
- "regex-automata",
  "rustix",
  "serde",
  "serde_json",
- "syntect",
- "tachyonfx",
  "tempfile",
  "zbus",
 ]
@@ -340,6 +338,49 @@ dependencies = [
  "pure-rust-locales",
  "wasm-bindgen",
  "windows-link",
+]
+
+[[package]]
+name = "command_center_api"
+version = "0.1.0"
+dependencies = [
+ "serde",
+]
+
+[[package]]
+name = "command_center_backend"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "command_center_api",
+ "ping_throttle",
+ "regex-automata",
+ "rustix",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
+name = "command_center_tray"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "command_center_api",
+ "ksni",
+]
+
+[[package]]
+name = "command_center_tui"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "command_center_api",
+ "rat-focus",
+ "rat-widget",
+ "ratatui",
+ "syntect",
+ "tachyonfx",
 ]
 
 [[package]]

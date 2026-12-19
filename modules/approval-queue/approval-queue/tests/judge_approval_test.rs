@@ -30,6 +30,95 @@ fn safe_line(review: &mut JudgeReview<'_>) -> JudgeLine {
 }
 
 #[test]
+fn should_refuse_automatic_decisions_when_the_published_review_no_longer_matches() {
+    for approve in [true, false] {
+        for replacement in [
+            Some(
+                serde_json::to_string(&approval_queue::judge_state::Judgment {
+                    state: JudgeState::NotJudged,
+                    at: 0,
+                })
+                .unwrap(),
+            ),
+            Some("broken".into()),
+            None,
+        ] {
+            let fixture = judged("auto", false);
+            let mut review = fixture.review();
+            let safe = safe_line(&mut review);
+            if !approve {
+                review.take_line(Some(judge_review_setup::verdict(Verdict::Dangerous)), at(3));
+            }
+            let id = fixture.waiting.id();
+            let path = fixture
+                .runtime_folder
+                .path()
+                .join("approval-queue/judgments")
+                .join(id);
+            match replacement {
+                Some(text) => fs::write(path, text).unwrap(),
+                None => fs::remove_file(path).unwrap(),
+            }
+            if approve {
+                review.take_line(Some(safe), at(4));
+                assert!(!review.approved());
+            } else {
+                assert!(review.decline_at_deadline(at(12_503)).is_err());
+                assert_eq!(review.decline_at_deadline(at(20_000)).unwrap(), None);
+            }
+            assert_eq!(fixture.queue.answer_for(id).unwrap(), None);
+        }
+    }
+}
+
+#[test]
+fn should_not_accept_a_buffered_verdict_before_go() {
+    for busy in [true, false] {
+        let fixture = judged("auto", false);
+        let _slots = busy.then(|| {
+            [
+                fixture.queue.take_judge_slot().unwrap(),
+                fixture.queue.take_judge_slot().unwrap(),
+            ]
+        });
+        let mut review = fixture.review();
+        review.take_line(Some(JudgeLine::Started), at(1));
+        review.take_line(Some(judge_review_setup::verdict(Verdict::Dangerous)), at(2));
+        assert_eq!(review.deadline(), None);
+        assert_eq!(review.decline_at_deadline(at(20_000)).unwrap(), None);
+        assert_eq!(
+            fixture.queue.answer_for(fixture.waiting.id()).unwrap(),
+            None
+        );
+    }
+}
+
+#[test]
+fn should_refuse_automatic_decisions_when_the_stored_request_changes() {
+    for approve in [true, false] {
+        let fixture = judged("auto", false);
+        let mut review = fixture.review();
+        let safe = safe_line(&mut review);
+        let id = fixture.waiting.id();
+        let path = entries(&fixture.runtime_folder).join(format!("{id}.json"));
+        let mut changed = fixture.entry.clone();
+        changed.folder.push_str("/other");
+        fs::write(path, serde_json::to_vec(&changed).unwrap()).unwrap();
+        if approve {
+            review.take_line(Some(safe), at(3));
+            assert!(!review.approved());
+            assert!(
+                matches!(stored(&fixture), JudgeState::Judged(v) if v.verdict == Verdict::Capped)
+            );
+        } else {
+            review.take_line(Some(judge_review_setup::verdict(Verdict::Dangerous)), at(3));
+            assert!(review.decline_at_deadline(at(12_503)).is_err());
+        }
+        assert_eq!(fixture.queue.answer_for(id).unwrap(), None);
+    }
+}
+
+#[test]
 fn should_keep_the_first_link_when_the_judge_and_the_owner_disagree() {
     for owner_first in [true, false] {
         let fixture = judged("auto", false);
@@ -109,12 +198,11 @@ fn should_retry_the_approval_display_without_linking_a_second_answer() {
         .runtime_folder
         .path()
         .join("approval-queue/judgments");
-    let saved = judgments.with_extension("saved");
-    fs::rename(&judgments, &saved).unwrap();
+    fs::set_permissions(&judgments, fs::Permissions::from_mode(0o500)).unwrap();
     assert_eq!(review.take_line(Some(line), at(3)), []);
     assert!(review.approved());
     assert!(!review.is_judgment_stored_after_retry());
-    fs::rename(saved, judgments).unwrap();
+    fs::set_permissions(&judgments, fs::Permissions::from_mode(0o700)).unwrap();
     assert!(matches!(stored(&fixture), JudgeState::InReview { .. }));
     assert!(review.is_judgment_stored_after_retry());
     assert!(matches!(stored(&fixture), JudgeState::ApprovedByJudge(_)));
@@ -167,5 +255,41 @@ fn should_choose_one_answer_across_processes() {
     assert_eq!(
         fixture.queue.answer_for(id).unwrap(),
         Some(if denied { deny } else { Answer::ALLOW })
+    );
+}
+
+#[test]
+fn should_not_cap_or_emit_title_when_review_or_request_expires_under_contention() {
+    let expired_review = judged("auto", true);
+    let mut review = expired_review.review();
+    let line = safe_line(&mut review);
+    let emitted = review.take_line_until(Some(line), at(124_900), &|| Some(at(125_002)));
+    assert_eq!(emitted, [ServiceLine::TitleCallWanted]);
+    assert!(!review.approved());
+    assert_eq!(stored(&expired_review), JudgeState::NotJudged);
+    assert_eq!(
+        expired_review
+            .queue
+            .answer_for(expired_review.waiting.id())
+            .unwrap(),
+        None
+    );
+
+    let expired_request = judged("auto", true);
+    let mut review = expired_request.review();
+    let line = safe_line(&mut review);
+    let emitted = review.take_line_until(Some(line), at(100), &|| None);
+    assert_eq!(emitted, []);
+    assert!(!review.approved());
+    assert!(matches!(
+        stored(&expired_request),
+        JudgeState::InReview { judging: true, .. }
+    ));
+    assert_eq!(
+        expired_request
+            .queue
+            .answer_for(expired_request.waiting.id())
+            .unwrap(),
+        None
     );
 }

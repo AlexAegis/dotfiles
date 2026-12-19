@@ -44,7 +44,7 @@ fn held_first_prompt() -> (ListState, Instant) {
     let (mut state, held_at) = shown_state_with(vec![push(), second()]);
     state.note_keys_queued_since(held_at);
     assert_eq!(take_event(&mut state, press_a(), held_at), None);
-    state.refresh(vec![second()], after(held_at, 10));
+    state.refresh(list_screen::prompts(vec![second()]), after(held_at, 10));
     (state, held_at)
 }
 

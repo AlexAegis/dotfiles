@@ -6,8 +6,7 @@
 use std::time::{Duration, Instant};
 
 use approval_queue::{
-    action::Action, answer::Answer, list_state::ListState, listed_entry::ListedEntry,
-    terminal_event::take_event,
+    list_state::ListState, listed_entry::ListedEntry, terminal_event::take_event,
 };
 use ratatui::crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use serde_json::json;
@@ -54,13 +53,6 @@ pub fn second() -> ListedEntry {
 
 pub fn third() -> ListedEntry {
     listed("1-3", "agent", "Bash", &json!({ "command": "pwd" }), None)
-}
-
-pub fn approved(id: &str) -> Action {
-    Action::Answer {
-        id: id.to_owned(),
-        answer: Answer::ALLOW,
-    }
 }
 
 pub fn after(start: Instant, millis: u64) -> Instant {

@@ -9,8 +9,7 @@ use approval_queue::{
     judge_lines::{GivenVerdict, JudgeLine, ServiceLine, Verdict},
     judge_review::JudgeReview,
     judge_state::{JudgeState, Judgment},
-    queue_folder::QueueFolder,
-    waiting_entry::WaitingEntry,
+    queue_folder::{QueueFolder, WaitingEntry},
 };
 use tempfile::TempDir;
 

@@ -1,14 +1,20 @@
+mod window_setup;
+
 use std::{
     fs,
     time::{Duration, Instant, SystemTime},
 };
 
 use approval_queue::{
-    action::Action, answer::Answer, entry::Entry, list_actions::carry_out, list_state::ListState,
+    action::{Action, Response},
+    answer::Answer,
+    entry::Entry,
+    list_state::ListState,
     queue_folder::QueueFolder,
 };
 use serde_json::Map;
 use tempfile::TempDir;
+use window_setup::deliver;
 
 fn entry() -> Entry {
     Entry {
@@ -37,23 +43,20 @@ fn queue() -> (TempDir, QueueFolder) {
     (runtime_folder, queue)
 }
 
-fn time() -> SystemTime {
-    SystemTime::UNIX_EPOCH + Duration::from_secs(1_795_000_000)
-}
-
 #[test]
 fn should_mute_the_pings_from_now_and_show_the_mute() {
     let (_runtime_folder, queue) = queue();
     let mut state = ListState::default();
-    let quits = carry_out(
+    let before = SystemTime::now();
+    let quits = deliver(
         Action::MutePings(Duration::from_mins(10)),
         &queue,
         &mut state,
-        time(),
     );
     assert!(!quits);
-    let until = time() + Duration::from_mins(10);
-    assert_eq!(queue.pings_muted_until(), Some(until));
+    let until = queue.pings_muted_until().unwrap();
+    assert!(until >= before + Duration::from_secs(599));
+    assert!(until <= SystemTime::now() + Duration::from_mins(10));
     assert_eq!(state.pings_muted_until(), Some(until));
     assert_eq!(state.notice(), None);
 }
@@ -62,13 +65,12 @@ fn should_mute_the_pings_from_now_and_show_the_mute() {
 fn should_end_the_mute() {
     let (_runtime_folder, queue) = queue();
     let mut state = ListState::default();
-    carry_out(
+    deliver(
         Action::MutePings(Duration::from_hours(1)),
         &queue,
         &mut state,
-        time(),
     );
-    assert!(!carry_out(Action::UnmutePings, &queue, &mut state, time()));
+    assert!(!deliver(Action::UnmutePings, &queue, &mut state));
     assert_eq!(queue.pings_muted_until(), None);
     assert_eq!(state.pings_muted_until(), None);
 }
@@ -81,11 +83,10 @@ fn should_show_a_mute_that_the_queue_cannot_store_as_a_notice() {
         .join("approval-queue/pings-muted-until");
     fs::create_dir(&mute).unwrap();
     let mut state = ListState::default();
-    let quits = carry_out(
+    let quits = deliver(
         Action::MutePings(Duration::from_mins(10)),
         &queue,
         &mut state,
-        time(),
     );
     assert!(!quits);
     assert!(state.notice().unwrap().starts_with("Mute "));
@@ -99,6 +100,7 @@ fn should_show_a_mute_that_the_queue_cannot_store_as_a_notice() {
         names,
         [
             "answers",
+            "decisions",
             "entries",
             "judge-slots",
             "judgments",
@@ -118,14 +120,20 @@ fn should_store_the_answer_of_the_owner() {
     let (_runtime_folder, queue) = queue();
     let waiting = queue.add(&entry()).unwrap();
     let mut state = ListState::default();
-    let quits = carry_out(
+    let target = queue
+        .waiting()
+        .unwrap()
+        .remove(0)
+        .prompt(command_center_api::ReadStatus::Initial)
+        .unwrap()
+        .target;
+    let quits = deliver(
         Action::Answer {
-            id: waiting.id().to_owned(),
-            answer: Answer::ALLOW,
+            target,
+            answer: Response::ALLOW,
         },
         &queue,
         &mut state,
-        time(),
     );
     assert!(!quits);
     assert_eq!(queue.answer_for(waiting.id()).unwrap(), Some(Answer::ALLOW));
@@ -136,27 +144,21 @@ fn should_show_a_refused_answer_as_a_notice() {
     let (_runtime_folder, queue) = queue();
     let mut state = ListState::default();
     state.refresh(Vec::new(), Instant::now());
-    carry_out(
+    deliver(
         Action::Answer {
-            id: "1-1".to_owned(),
-            answer: Answer::ALLOW,
+            target: command_center_api::Target::new("1-1".into(), vec![]),
+            answer: Response::ALLOW,
         },
         &queue,
         &mut state,
-        time(),
     );
-    assert_eq!(state.notice(), Some("Prompt left the queue"));
+    assert_eq!(state.notice(), Some("Prompt changed"));
 }
 
 #[test]
 fn should_quit_the_list() {
     let (_runtime_folder, queue) = queue();
-    assert!(carry_out(
-        Action::Quit,
-        &queue,
-        &mut ListState::default(),
-        time()
-    ));
+    assert!(deliver(Action::Quit, &queue, &mut ListState::default(),));
 }
 
 #[test]
@@ -167,6 +169,38 @@ fn should_show_an_unmute_that_fails_as_a_notice() {
         .join("approval-queue/pings-muted-until");
     fs::create_dir(&mute).unwrap();
     let mut state = ListState::default();
-    assert!(!carry_out(Action::UnmutePings, &queue, &mut state, time()));
+    assert!(!deliver(Action::UnmutePings, &queue, &mut state));
     assert!(state.notice().unwrap().starts_with("Mute "));
+}
+
+#[test]
+fn should_track_pending_commands_until_completed() {
+    use approval_queue::list_actions::Delivery;
+    use command_center_backend::CommandCenter;
+
+    let (_runtime_folder, queue) = queue();
+    let window = CommandCenter::new(queue).open_window().unwrap();
+    let _ = window.receive(Duration::from_secs(2));
+    let mut state = ListState::default();
+    let mut delivery = Delivery::default();
+    assert!(!delivery.has_pending());
+    assert!(!delivery.submit(
+        Action::MutePings(Duration::from_mins(5)),
+        window.as_ref(),
+        &mut state
+    ));
+    assert!(delivery.has_pending());
+    let mut completed = false;
+    for _ in 0..10 {
+        if let Some(update) = window.receive(Duration::from_secs(2))
+            && !update.results.is_empty()
+        {
+            delivery.complete(&mut state, update.results);
+            completed = true;
+            break;
+        }
+    }
+    assert!(completed);
+    assert!(!delivery.has_pending());
+    assert_eq!(window.close(Duration::from_secs(2)), []);
 }

@@ -3,26 +3,17 @@
 use std::{fs, path::Path, time::Duration};
 
 use anyhow::{Context, Result};
+pub use command_center_api::tray::{AlertSettings, CadencePreset};
 use ping_throttle::Cadence;
-use serde::{Deserialize, Serialize};
 
 use crate::{locked_files::store_by_rename, ping_watch::CADENCE};
 
-/// How often pings come: a named set of cadence values.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum CadencePreset {
-    Often,
-    #[default]
-    Normal,
-    Seldom,
+pub trait PingCadence {
+    fn cadence(self) -> Cadence;
 }
 
-impl CadencePreset {
-    pub const ALL: [Self; 3] = [Self::Often, Self::Normal, Self::Seldom];
-
-    #[must_use]
-    pub fn cadence(self) -> Cadence {
+impl PingCadence for CadencePreset {
+    fn cadence(self) -> Cadence {
         match self {
             Self::Often => Cadence {
                 quiet_time: Duration::from_secs(10),
@@ -37,41 +28,24 @@ impl CadencePreset {
             },
         }
     }
-
-    /// The text of the preset in a menu.
-    #[must_use]
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Often => "Often: 10 s quiet, then 2 prompts or 30 s",
-            Self::Normal => "Normal: 30 s quiet, then 4 prompts or 2 min",
-            Self::Seldom => "Seldom: 2 min quiet, then 8 prompts or 10 min",
-        }
-    }
 }
 
-/// What a ping does and how often pings come. The owner changes it in the
-/// menu of the tray icon.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(default)]
-pub struct AlertSettings {
-    /// A ping also brings the list to view. Without it, a ping only changes
-    /// the tray icon, while one shows.
-    pub high_alert: bool,
-    pub cadence: CadencePreset,
+pub trait SettingsFile: Sized {
+    fn load(path: &Path) -> Self;
+    fn store(&self, path: &Path) -> Result<()>;
 }
 
-impl AlertSettings {
+impl SettingsFile for AlertSettings {
     /// The stored settings. The defaults when the file is missing or has
     /// another form.
-    #[must_use]
-    pub fn load(path: &Path) -> Self {
+    fn load(path: &Path) -> Self {
         fs::read_to_string(path)
             .ok()
             .and_then(|text| serde_json::from_str(&text).ok())
             .unwrap_or_default()
     }
 
-    pub fn store(&self, path: &Path) -> Result<()> {
+    fn store(&self, path: &Path) -> Result<()> {
         store_by_rename(path, &serde_json::to_vec(self)?)
             .with_context(|| format!("Settings {} not stored", path.display()))?;
         Ok(())

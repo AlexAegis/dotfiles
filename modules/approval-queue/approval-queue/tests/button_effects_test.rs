@@ -6,7 +6,7 @@ use std::time::{Duration, Instant, UNIX_EPOCH};
 
 use approval_queue::{
     action::Action,
-    answer::Answer,
+    action::Response as Answer,
     button_effects::{
         BUTTON_FLASH_MILLIS, MOVING_BORDER_LENGTH, MOVING_BORDER_STEP_MILLIS, moving_border,
         ring_of,
@@ -137,7 +137,7 @@ fn should_answer_and_refuse_the_same_keys_while_the_effects_run() {
     assert_eq!(
         action,
         Some(Action::Answer {
-            id: "1-1".to_owned(),
+            target: judged_state.selected().unwrap().target.clone(),
             answer: Answer::Deny { message: None },
         })
     );

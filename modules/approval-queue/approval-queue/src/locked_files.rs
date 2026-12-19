@@ -5,6 +5,7 @@ use std::{
     os::unix::fs::OpenOptionsExt,
     path::{Path, PathBuf},
     process,
+    sync::Mutex,
 };
 
 use anyhow::Result;
@@ -12,6 +13,7 @@ use anyhow::Result;
 use crate::folder_files::{LEFTOVER_AGE, is_older_than};
 
 pub(crate) fn store_by_rename(path: &Path, content: &[u8]) -> Result<File> {
+    let _writer = writer(path)?;
     let temporary = temporary_of(path);
     let stored = store_temporary(path, &temporary, content).and_then(|file| {
         fs::rename(&temporary, path)?;
@@ -23,12 +25,36 @@ pub(crate) fn store_by_rename(path: &Path, content: &[u8]) -> Result<File> {
     stored
 }
 
-pub(crate) fn store_by_link(path: &Path, content: &[u8]) -> Result<()> {
+pub(crate) fn store_by_link(path: &Path, content: &[u8]) -> Result<File> {
+    link_if(path, content, || Ok(()))
+}
+
+pub(crate) fn link_if(
+    path: &Path,
+    content: &[u8],
+    validate: impl FnOnce() -> Result<()>,
+) -> Result<File> {
+    let _writer = writer(path)?;
     let temporary = temporary_of(path);
-    let stored = store_temporary(path, &temporary, content)
-        .and_then(|_| Ok(fs::hard_link(&temporary, path)?));
+    let stored = store_temporary(path, &temporary, content).and_then(|file| {
+        validate()?;
+        fs::hard_link(&temporary, path)?;
+        Ok(file)
+    });
     let _ = fs::remove_file(&temporary);
     stored
+}
+
+pub(crate) fn writer(path: &Path) -> Result<std::sync::MutexGuard<'static, ()>> {
+    use std::hash::{BuildHasher, RandomState};
+    use std::sync::LazyLock;
+
+    static HASH: LazyLock<RandomState> = LazyLock::new(RandomState::new);
+    static WRITERS: [Mutex<()>; 64] = [const { Mutex::new(()) }; 64];
+    let index = usize::try_from(HASH.hash_one(path.file_name()) % 64)?;
+    WRITERS[index]
+        .lock()
+        .map_err(|_| anyhow::anyhow!("Previous write failed"))
 }
 
 pub(crate) fn locked(path: &Path) -> Option<File> {

@@ -3,8 +3,6 @@ mod list_screen;
 use std::time::{Duration, Instant};
 
 use approval_queue::{
-    action::Action,
-    answer::Answer,
     list_state::{ListState, SAME_KEY_WINDOW},
     listed_entry::ListedEntry,
     terminal_event::take_event,
@@ -28,12 +26,7 @@ fn second() -> ListedEntry {
     listed("1-2", "agent", "Bash", &json!({ "command": "ls" }), None)
 }
 
-fn approved(id: &str) -> Action {
-    Action::Answer {
-        id: id.to_owned(),
-        answer: Answer::ALLOW,
-    }
-}
+use list_screen::approved;
 
 fn after(start: Instant, millis: u64) -> Instant {
     start + Duration::from_millis(millis)
@@ -60,7 +53,7 @@ fn should_answer_a_held_key_0_7_seconds_after_the_last_press_that_queued_during_
         None
     );
     assert_eq!(state.due_answer(due), Some(approved("1-1")));
-    state.refresh(vec![second()], due);
+    state.refresh(list_screen::prompts(vec![second()]), due);
     assert_eq!(state.due_answer(due + STALL), None);
     assert_eq!(state.answer_of("1-2"), None);
 }
@@ -73,7 +66,7 @@ fn should_answer_once_for_a_batch_of_presses_of_one_key_after_a_stall() {
         state.due_answer(last + SAME_KEY_WINDOW),
         Some(approved("1-1"))
     );
-    state.refresh(vec![second()], last + SAME_KEY_WINDOW);
+    state.refresh(list_screen::prompts(vec![second()]), last + SAME_KEY_WINDOW);
     assert_eq!(state.due_answer(last + STALL), None);
 }
 
@@ -86,7 +79,10 @@ fn should_hold_a_press_that_arrives_after_the_window_while_the_list_waits_for_ke
         state.due_answer(pressed_at + SAME_KEY_WINDOW),
         Some(approved("1-1"))
     );
-    state.refresh(vec![second()], pressed_at + SAME_KEY_WINDOW);
+    state.refresh(
+        list_screen::prompts(vec![second()]),
+        pressed_at + SAME_KEY_WINDOW,
+    );
     let arrived = pressed_at + STALL;
     state.note_keys_queued_since(arrived);
     assert_eq!(take_event(&mut state, press_a(), arrived), None);

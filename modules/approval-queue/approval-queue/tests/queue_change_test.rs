@@ -9,10 +9,10 @@ use approval_queue::{
     terminal_event::take_event,
 };
 use key_events::{
-    SAME_KEY_DOWN, after, approved, enter, press, release, second, third, two_prompts, with_flags,
+    SAME_KEY_DOWN, after, enter, press, release, second, third, two_prompts, with_flags,
     with_key_releases,
 };
-use list_screen::{push, question_prompt, shown_state_with};
+use list_screen::{approved, push, question_prompt, shown_state_with};
 use ratatui::crossterm::event::{Event, KeyEventKind};
 
 const QUEUE_CHANGED: &str = "Queue changed: press again";
@@ -37,7 +37,7 @@ fn queue_changes() -> [Vec<ListedEntry>; 3] {
 fn changed_after_the_keys_came(setup: Setup, entries: Vec<ListedEntry>) -> (ListState, Instant) {
     let (mut state, later) = setup(two_prompts());
     state.note_keys_queued_since(later);
-    state.refresh(entries, after(later, 10));
+    state.refresh(list_screen::prompts(entries), after(later, 10));
     (state, after(later, 20))
 }
 
@@ -50,7 +50,10 @@ fn second_question() -> ListedEntry {
 fn changed_to_a_question(setup: Setup) -> (ListState, Instant) {
     let (mut state, later) = setup(vec![push(), second_question()]);
     state.note_keys_queued_since(later);
-    state.refresh(vec![second_question()], after(later, 10));
+    state.refresh(
+        list_screen::prompts(vec![second_question()]),
+        after(later, 10),
+    );
     (state, after(later, 20))
 }
 
@@ -69,7 +72,7 @@ fn holds_nothing(state: &mut ListState, at: Instant) -> bool {
 }
 
 fn selected_id(state: &ListState) -> Option<&str> {
-    state.selected().map(|listed| listed.id.as_str())
+    state.selected().map(|listed| listed.target.id())
 }
 
 #[test]
@@ -92,7 +95,10 @@ fn should_refuse_an_answer_key_that_waited_while_a_refresh_changed_the_queue() {
 fn should_refuse_the_enter_of_a_question_that_waited_while_the_queue_changed() {
     let (mut state, later) = with_key_releases(vec![push()]);
     state.note_keys_queued_since(later);
-    state.refresh(vec![second_question()], after(later, 10));
+    state.refresh(
+        list_screen::prompts(vec![second_question()]),
+        after(later, 10),
+    );
     take_event(&mut state, press('1'), after(later, 20));
     assert_eq!(
         take_event(&mut state, enter(KeyEventKind::Press), after(later, 30)),
@@ -110,7 +116,7 @@ fn should_answer_an_answer_key_that_can_have_arrived_only_after_the_change() {
     for setup in EACH_RELEASE_STATE {
         for queued_since_millis in [10, 15] {
             let (mut state, later) = setup(two_prompts());
-            state.refresh(vec![second()], after(later, 10));
+            state.refresh(list_screen::prompts(vec![second()]), after(later, 10));
             state.note_keys_queued_since(after(later, queued_since_millis));
             take_event(&mut state, press('a'), after(later, 20));
             take_event(&mut state, release('a'), after(later, 30));
@@ -180,7 +186,10 @@ fn should_show_that_the_question_has_its_answer_at_a_number_that_waited() {
     assert!(state.due_answer(after(later, 200)).is_some());
     assert!(state.answer_of("1-2").is_some());
     state.note_keys_queued_since(after(later, 300));
-    state.refresh(vec![second_question(), third()], after(later, 310));
+    state.refresh(
+        list_screen::prompts(vec![second_question(), third()]),
+        after(later, 310),
+    );
     take_event(&mut state, press('1'), after(later, 320));
     assert_eq!(state.notice(), Some("The prompt has its answer"));
 }
@@ -189,7 +198,10 @@ fn should_show_that_the_question_has_its_answer_at_a_number_that_waited() {
 fn should_mark_the_option_of_a_number_that_came_after_the_new_queue_was_drawn() {
     for setup in EACH_RELEASE_STATE {
         let (mut state, later) = setup(vec![push(), second_question()]);
-        state.refresh(vec![second_question()], after(later, 10));
+        state.refresh(
+            list_screen::prompts(vec![second_question()]),
+            after(later, 10),
+        );
         state.note_keys_queued_since(after(later, 15));
         take_event(&mut state, press('1'), after(later, 20));
         assert_ne!(state.notice(), Some(QUEUE_CHANGED));
@@ -202,7 +214,10 @@ fn should_answer_the_prompt_that_j_selected_in_the_same_batch_of_keys() {
     for setup in EACH_RELEASE_STATE {
         let (mut state, later) = setup(vec![push(), second(), third()]);
         state.note_keys_queued_since(later);
-        state.refresh(vec![push(), second(), third()], after(later, 5));
+        state.refresh(
+            list_screen::prompts(vec![push(), second(), third()]),
+            after(later, 5),
+        );
         take_event(&mut state, press('j'), after(later, 10));
         assert_eq!(selected_id(&state), Some("1-2"));
         take_event(&mut state, enter(KeyEventKind::Press), after(later, 20));
@@ -219,7 +234,7 @@ fn should_answer_the_prompt_that_j_selected_in_the_same_batch_of_keys() {
 fn should_refuse_the_enter_after_j_when_the_queue_changed_before_the_batch_was_read() {
     let (mut state, later) = with_key_releases(two_prompts());
     state.note_keys_queued_since(later);
-    state.refresh(vec![push(), third()], after(later, 5));
+    state.refresh(list_screen::prompts(vec![push(), third()]), after(later, 5));
     take_event(&mut state, press('j'), after(later, 10));
     assert_eq!(selected_id(&state), Some("1-3"));
     take_event(&mut state, enter(KeyEventKind::Press), after(later, 20));
@@ -277,7 +292,10 @@ fn should_fire_a_released_answer_first_and_then_refuse_the_waiting_press() {
     take_event(&mut state, press('a'), later);
     take_event(&mut state, release('a'), after(later, 100));
     state.note_keys_queued_since(after(later, 110));
-    state.refresh(vec![push(), second(), third()], after(later, 120));
+    state.refresh(
+        list_screen::prompts(vec![push(), second(), third()]),
+        after(later, 120),
+    );
     take_event(&mut state, press('d'), after(later, 130));
     assert_eq!(state.take_fired_answer(), Some(approved("1-1")));
     assert_eq!(state.notice(), Some(QUEUE_CHANGED));

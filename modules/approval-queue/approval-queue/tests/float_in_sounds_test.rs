@@ -2,12 +2,16 @@ mod effects_screen;
 mod key_taps;
 mod list_screen;
 
+use std::os::unix::net::UnixDatagram;
+
 use approval_queue::{
-    answer::Answer,
+    action::Response as Answer,
     float_in_sound::{FloatInSound, SoundRequest},
     float_ins::{FLOAT_IN_SLIDE_MILLIS, LATE_LANDING_SOUND_MILLIS},
     judge_lines::Verdict,
     key::Key,
+    sound_player::arguments_of,
+    sound_socket::{SoundSocket, send_sound},
 };
 use effects_screen::{NOW, in_review, judged, noted_state, prompt_with, renote};
 use key_taps::answer_without_release;
@@ -77,21 +81,23 @@ fn should_drop_the_sound_of_a_landing_that_the_list_noted_too_late() {
 
 #[test]
 fn should_name_a_freedesktop_theme_sound_for_each_float_in_sound() {
-    assert_eq!(FloatInSound::Click.event_id(), "audio-volume-change");
-    assert_eq!(FloatInSound::Thud.event_id(), "dialog-warning");
+    assert_eq!(arguments_of(FloatInSound::Click)[1], "audio-volume-change");
+    assert_eq!(arguments_of(FloatInSound::Thud)[1], "dialog-warning");
 }
 
 #[test]
 fn should_read_back_the_datagram_of_a_sound_and_refuse_other_datagrams() {
+    let runtime = tempfile::tempdir().unwrap();
+    let path = runtime.path().join("sound");
+    let socket = SoundSocket::bind(&path).unwrap();
     for request in [
         sound(FloatInSound::Click, "1795000000123-4"),
         sound(FloatInSound::Thud, "1-1"),
     ] {
-        assert_eq!(
-            SoundRequest::of_datagram(&request.to_datagram()),
-            Some(request)
-        );
+        send_sound(&path, &request).unwrap();
+        assert_eq!(socket.receive().unwrap(), Some(request));
     }
+    let sender = UnixDatagram::unbound().unwrap();
     for datagram in [
         &b"click"[..],
         b"click ",
@@ -99,7 +105,9 @@ fn should_read_back_the_datagram_of_a_sound_and_refuse_other_datagrams() {
         b"click 1-1 2",
         b"click ../x",
         b"\xff 1-1",
+        format!("click {}", "1".repeat(251)).as_bytes(),
     ] {
-        assert_eq!(SoundRequest::of_datagram(datagram), None, "{datagram:?}");
+        sender.send_to(datagram, &path).unwrap();
+        assert_eq!(socket.receive().unwrap(), None, "{datagram:?}");
     }
 }

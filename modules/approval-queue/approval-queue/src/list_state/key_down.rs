@@ -1,7 +1,8 @@
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
-use super::answer_keys::SAME_KEY_WINDOW;
 use crate::key::Key;
+
+pub const SAME_KEY_WINDOW: Duration = Duration::from_millis(700);
 
 /// The answer keys that are down outside an open text, by the presses so
 /// far. A press of a key that is down is a repeat.

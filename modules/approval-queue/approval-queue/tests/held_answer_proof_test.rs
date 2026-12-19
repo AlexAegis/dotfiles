@@ -5,16 +5,15 @@ use std::time::Instant;
 
 use approval_queue::{
     action::Action,
-    answer::Answer,
+    action::Response as Answer,
     buttons::AnswerButton,
     list_state::{KEY_RELEASE_GRACE, ListState, SAME_KEY_WINDOW},
     terminal_event::take_event,
 };
 use key_events::{
-    ANSWER_CANCELLED, after, approved, enter, press, release, two_prompts, with_flags,
-    with_key_releases,
+    ANSWER_CANCELLED, after, enter, press, release, two_prompts, with_flags, with_key_releases,
 };
-use list_screen::shown_state_with;
+use list_screen::{approved, shown_state_with};
 use ratatui::crossterm::event::{Event, KeyEventKind};
 
 #[test]
@@ -66,7 +65,7 @@ fn should_fire_the_answer_first_and_then_act_at_another_key_while_no_release_is_
     assert_eq!(take_event(&mut state, press('j'), after(later, 300)), None);
     assert_eq!(state.take_fired_answer(), Some(approved("1-1")));
     assert_eq!(
-        state.selected().map(|listed| listed.id.as_str()),
+        state.selected().map(|listed| listed.target.id()),
         Some("1-2")
     );
     assert_eq!(state.until_due_answer(after(later, 300)), None);
@@ -143,7 +142,10 @@ fn should_hold_an_enter_after_the_first_proof_when_the_closing_enter_lost_its_re
     assert_eq!(
         state.due_answer(released + KEY_RELEASE_GRACE),
         Some(Action::Answer {
-            id: "1-1".to_owned(),
+            target: list_screen::push()
+                .prompt(command_center_api::ReadStatus::Initial)
+                .unwrap()
+                .target,
             answer: Answer::Allow {
                 answers: None,
                 message: Some("h".to_owned()),

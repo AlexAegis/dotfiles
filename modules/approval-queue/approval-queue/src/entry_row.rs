@@ -7,13 +7,13 @@ use ratatui::{
 };
 
 use crate::{
-    answer::Answer,
+    Prompt,
+    action::Response,
     display_text::visible_line,
     effects,
     entry_text::{SESSION_START, age, folder_name, kind_span, mark_span, title},
     list_clock::DrawClocks,
     list_state::ListState,
-    listed_entry::ListedEntry,
     notification::{ListedNotification, view as notification_view},
 };
 
@@ -22,18 +22,19 @@ const KIND_WIDTH: u16 = 11;
 pub(crate) fn draw_entry(
     frame: &mut Frame,
     area: Rect,
-    listed: &ListedEntry,
+    listed: &Prompt,
     state: &ListState,
     clocks: DrawClocks,
     is_selected: bool,
 ) {
     let now_millis = clocks.wall_millis;
     let now = now_millis / 1000;
-    let entry = &listed.entry;
+    let entry = &listed.details;
     let base = row_style(is_selected);
-    let waits = match state.answer_of(&listed.id) {
-        Some(Answer::Allow { .. }) => "approved".to_owned(),
-        Some(Answer::Deny { .. }) => "declined".to_owned(),
+    let waits = match state.recorded_answer(listed.target.id()) {
+        Some(Response::Allow { .. }) => "approved".to_owned(),
+        Some(Response::Deny { .. }) => "declined".to_owned(),
+        None if state.answer_of(listed.target.id()).is_some() => "pending".to_owned(),
         None => age(now.saturating_sub(entry.received)),
     };
     let session: String = visible_line(&entry.session)
@@ -65,7 +66,7 @@ pub(crate) fn draw_entry(
         frame.buffer_mut(),
         title_area,
         entry.title_pending,
-        effects.title_wave_elapsed(&listed.id, clocks.effects_millis),
+        effects.title_wave_elapsed(listed.target.id(), clocks.effects_millis),
         now_millis,
     );
     if let Some(mark) = mark_span(entry) {
@@ -87,7 +88,7 @@ pub(crate) fn draw_entry(
                 mark_area,
                 area,
                 entry.judge.as_ref(),
-                effects.message_flash_elapsed(&listed.id, clocks.effects_millis),
+                effects.message_flash_elapsed(listed.target.id(), clocks.effects_millis),
                 now_millis,
             );
         }

@@ -1,36 +1,22 @@
+use command_center_api::{EntryKind, FieldValue, MAX_TITLE_CHARACTERS};
 use ratatui::{
     style::{Color, Modifier, Style},
     text::{Line, Span},
 };
-use serde_json::Value;
 
 pub(crate) use crate::display_text::{SESSION_START, age, folder_name};
 use crate::{
+    PromptDetails,
     display_text::{visible_line, visible_lines},
-    entry::Entry,
     highlight::{self, Language},
-    judge_lines::Verdict,
-    judge_state::{JudgeState, Judgment},
-    list_state::ListState,
     question_draft::QuestionDraft,
-    request::MAX_TITLE_CHARACTERS,
-    tray_view::EntryKind,
+    review::Verdict,
+    review::{JudgeState, Judgment},
 };
 
 const LIST_ONLY: &str = "The terminal waits for the queue before showing this prompt.";
-const DIFF_NAME: &str = "change";
 
-pub(crate) fn message_field(state: &ListState) -> (String, bool) {
-    match (state.message(), state.kept_message()) {
-        (Some(typed), _) if state.message_is_of_selected() => {
-            (format!("Message: {}_", visible_line(typed)), true)
-        }
-        (_, Some(kept)) => (format!("Message: {}", visible_line(kept)), false),
-        _ => (String::new(), false),
-    }
-}
-
-pub(crate) fn mark_span<'a>(entry: &Entry) -> Option<Span<'a>> {
+pub(crate) fn mark_span<'a>(entry: &PromptDetails) -> Option<Span<'a>> {
     judge_span(Judgment::state_of(entry.judge.as_ref()))
 }
 
@@ -93,19 +79,19 @@ fn push_judgment(lines: &mut Vec<String>, state: &JudgeState) {
     }
 }
 
-pub(crate) fn kind_span<'a>(entry: &Entry) -> Span<'a> {
-    let (name, color) = match EntryKind::of_tool(&entry.tool) {
+pub(crate) fn kind_span<'a>(entry: &PromptDetails) -> Span<'a> {
+    let (name, color) = match entry.kind {
         EntryKind::Permission => ("PERMISSION", Color::Yellow),
         EntryKind::Question => ("QUESTION", Color::Blue),
     };
     Span::styled(name, Style::new().fg(color).add_modifier(Modifier::BOLD))
 }
 
-pub(crate) fn title(entry: &Entry) -> String {
+pub(crate) fn title(entry: &PromptDetails) -> String {
     if let Some(title) = &entry.title {
         return visible_line(title);
     }
-    let summary = summary(entry);
+    let summary = &entry.summary;
     let words: Vec<&str> = entry
         .tool
         .split_whitespace()
@@ -119,17 +105,7 @@ pub(crate) fn title(entry: &Entry) -> String {
     format!("{start}...")
 }
 
-fn summary(entry: &Entry) -> String {
-    ["command", "file_path"]
-        .into_iter()
-        .find_map(|key| entry.input.get(key).and_then(Value::as_str))
-        .map_or_else(
-            || Value::Object(entry.input.clone()).to_string(),
-            str::to_owned,
-        )
-}
-
-pub(crate) fn head(entry: &Entry, has_badge_column: bool) -> (Vec<Line<'static>>, usize) {
+pub(crate) fn head(entry: &PromptDetails, has_badge_column: bool) -> (Vec<Line<'static>>, usize) {
     let mut lines = vec![
         format!(
             "user {}   host {}   mode {}",
@@ -214,57 +190,38 @@ pub(crate) fn question_lines(draft: &QuestionDraft) -> Vec<Line<'static>> {
     lines
 }
 
-pub(crate) fn detail(entry: &Entry, has_badge_column: bool) -> (Vec<Line<'static>>, usize) {
+pub(crate) fn detail(entry: &PromptDetails, has_badge_column: bool) -> (Vec<Line<'static>>, usize) {
     let (mut lines, title_index) = head(entry, has_badge_column);
     let title = title(entry);
-    for (key, value) in &entry.input {
-        let name = visible_line(key);
-        match value {
-            Value::String(text) if key == "description" && visible_line(text) == title => {}
-            Value::String(text) => match code(entry, key, text) {
-                Some(Code::Lines(name, code)) => push_code(&mut lines, name, code),
-                Some(Code::InOtherField) => {}
-                None => {
-                    let mut field = Vec::new();
-                    push_field(&mut field, &name, text);
-                    lines.extend(field.into_iter().map(Line::from));
-                }
-            },
-            other => lines.push(Line::from(format!(
-                "{name}: {}",
-                visible_line(&other.to_string())
-            ))),
+    for field in &entry.fields {
+        let name = visible_line(&field.name);
+        match &field.value {
+            FieldValue::Text(text)
+                if field.name == "description" && visible_line(text) == title => {}
+            FieldValue::Text(text) => {
+                let mut field = Vec::new();
+                push_field(&mut field, &name, text);
+                lines.extend(field.into_iter().map(Line::from));
+            }
+            FieldValue::Structured(text) => {
+                lines.push(Line::from(format!("{name}: {}", visible_line(text))));
+            }
+            FieldValue::Command(text) => push_code(
+                &mut lines,
+                &name,
+                highlight::code_lines(text, Language::Shell),
+            ),
+            FieldValue::File { path, content } => push_code(
+                &mut lines,
+                &name,
+                highlight::code_lines(content, Language::OfPath(path)),
+            ),
+            FieldValue::Edit { before, after } => {
+                push_code(&mut lines, &name, highlight::diff_lines(before, after));
+            }
         }
     }
     (lines, title_index)
-}
-
-enum Code {
-    Lines(&'static str, Vec<Line<'static>>),
-    InOtherField,
-}
-
-fn code(entry: &Entry, key: &str, text: &str) -> Option<Code> {
-    let other = |key: &str| entry.input.get(key).and_then(Value::as_str);
-    let has_diff = !entry.input.contains_key(DIFF_NAME);
-    match (entry.tool.as_str(), key) {
-        ("Bash", "command") => Some(Code::Lines(
-            "command",
-            highlight::code_lines(text, Language::Shell),
-        )),
-        ("Write", "content") => Some(Code::Lines(
-            "content",
-            highlight::code_lines(
-                text,
-                Language::OfPath(other("file_path").unwrap_or_default()),
-            ),
-        )),
-        ("Edit", "old_string") if has_diff => {
-            other("new_string").map(|new| Code::Lines(DIFF_NAME, highlight::diff_lines(text, new)))
-        }
-        ("Edit", "new_string") if has_diff => other("old_string").map(|_| Code::InOtherField),
-        _ => None,
-    }
 }
 
 fn push_code(lines: &mut Vec<Line<'static>>, name: &str, mut code: Vec<Line<'static>>) {

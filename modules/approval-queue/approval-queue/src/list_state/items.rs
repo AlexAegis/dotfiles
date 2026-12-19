@@ -2,23 +2,44 @@ use std::time::Instant;
 
 use super::{ListState, contains};
 use crate::{
+    Prompt,
     buttons::AnswerButton,
-    listed_entry::ListedEntry,
     notification::ListedNotification,
     queue_item::{ItemId, QueueItemRef, merge_order},
 };
 
 impl ListState {
+    pub fn apply_snapshot(&mut self, snapshot: command_center_api::Snapshot, now: Instant) {
+        if snapshot.stale != self.stale {
+            self.cancel_held_answer(now);
+            self.start_quiet_time(now);
+            self.stale = snapshot.stale;
+        }
+        self.refresh_queue(snapshot.prompts, snapshot.notifications, now);
+        self.show_refresh_error(snapshot.errors.into_iter().next());
+        self.show_mute(snapshot.muted_until);
+        self.show_sessions(snapshot.sessions);
+        self.show_queue_stopped(snapshot.stopped);
+    }
+
     /// Takes the current prompts and active notifications of the queue.
     /// Keeps selection on the same item when it stays present; otherwise
     /// moves to the oldest remaining item.
     pub fn refresh_queue(
         &mut self,
-        entries: Vec<ListedEntry>,
+        entries: Vec<Prompt>,
         notifications: Vec<ListedNotification>,
         now: Instant,
     ) {
         let judge_before = self.selected_judge_state();
+        if self.selected().is_some_and(|previous| {
+            entries.iter().any(|current| {
+                current.target.id() == previous.target.id()
+                    && current.details.read_status != previous.details.read_status
+            })
+        }) {
+            self.cancel_held_answer(now);
+        }
         let selected_incident_before = self
             .selected_notification()
             .map(|listed| listed.notification.incident_sent_at);
@@ -27,6 +48,14 @@ impl ListState {
             != queue_snapshot(&next_order, &notifications)
         {
             self.queue_changed_at = Some(now);
+        }
+        for prompt in &entries {
+            let id = prompt.target.id();
+            if let Some(previous) = self.entries.iter().find(|p| p.target.id() == id)
+                && previous.details.questions != prompt.details.questions
+            {
+                self.questions.remove(id);
+            }
         }
         self.entries = entries;
         self.notifications = notifications;
@@ -96,22 +125,6 @@ impl ListState {
     }
 
     #[must_use]
-    pub fn selected(&self) -> Option<&ListedEntry> {
-        let Some(ItemId::Prompt(id)) = &self.selected else {
-            return None;
-        };
-        self.entries.iter().find(|listed| listed.id == *id)
-    }
-
-    #[must_use]
-    pub fn selected_notification(&self) -> Option<&ListedNotification> {
-        let Some(ItemId::Notification(key)) = &self.selected else {
-            return None;
-        };
-        self.notifications.iter().find(|listed| listed.key == *key)
-    }
-
-    #[must_use]
     pub fn is_dismissed(&self, key: &str) -> bool {
         self.dismissed_pending.contains_key(key)
     }
@@ -121,10 +134,6 @@ impl ListState {
     pub fn report_refused_dismissal(&mut self, key: &str, reason: &str) {
         self.dismissed_pending.remove(key);
         self.notice = Some(reason.to_owned());
-    }
-
-    pub(super) fn notification_of(&self, key: &str) -> Option<&ListedNotification> {
-        self.notifications.iter().find(|listed| listed.key == key)
     }
 
     pub(super) fn focus_for_selected(&mut self, now: Instant) {
@@ -154,7 +163,7 @@ impl ListState {
             ItemId::Prompt(id) => self
                 .entries
                 .iter()
-                .find(|listed| listed.id == *id)
+                .find(|listed| listed.target.id() == *id)
                 .map(QueueItemRef::Prompt),
             ItemId::Notification(key) => self
                 .notifications

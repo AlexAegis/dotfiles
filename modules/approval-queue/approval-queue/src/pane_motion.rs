@@ -6,11 +6,10 @@ use ratatui::{
 };
 
 use crate::{
-    effects,
-    judge_state::{JudgeState, Judgment},
+    Prompt, effects,
     list_clock::DrawClocks,
     list_effects::ListEffects,
-    listed_entry::ListedEntry,
+    review::{JudgeState, Judgment},
     verdict_badge::{BADGE_COLUMN_WIDTH, Badge, draw_badge_column},
 };
 
@@ -38,12 +37,12 @@ pub(crate) fn split_badge_column(
 
 pub(crate) fn draw_pane_motion(
     buffer: &mut Buffer,
-    listed: &ListedEntry,
+    listed: &Prompt,
     effects: &ListEffects,
     parts: &PaneParts,
     clocks: DrawClocks,
 ) {
-    let judgment = listed.entry.judge.as_ref();
+    let judgment = listed.details.judge.as_ref();
     if let Some((column, badge)) = parts.column {
         let given = match Judgment::state_of(judgment) {
             JudgeState::Judged(given)
@@ -51,11 +50,11 @@ pub(crate) fn draw_pane_motion(
             | JudgeState::ApprovedByJudge(given) => Some(given),
             _ => None,
         };
-        let frame = effects.badge_frame(&listed.id, badge, clocks.effects_millis);
+        let frame = effects.badge_frame(listed.target.id(), badge, clocks.effects_millis);
         draw_badge_column(buffer, column, frame, given);
     }
     if let Some(mark) = parts.mark {
-        let flash = effects.message_flash_elapsed(&listed.id, clocks.effects_millis);
+        let flash = effects.message_flash_elapsed(listed.target.id(), clocks.effects_millis);
         effects::review_motion(
             buffer,
             mark,
@@ -65,8 +64,8 @@ pub(crate) fn draw_pane_motion(
             clocks.wall_millis,
         );
     }
-    let wave = effects.title_wave_elapsed(&listed.id, clocks.effects_millis);
-    if !listed.entry.title_pending && wave.is_none() {
+    let wave = effects.title_wave_elapsed(listed.target.id(), clocks.effects_millis);
+    if !listed.details.title_pending && wave.is_none() {
         return;
     }
     let scroll = usize::from(parts.scroll);
@@ -84,7 +83,7 @@ pub(crate) fn draw_pane_motion(
     effects::title_motion(
         buffer,
         title_area,
-        listed.entry.title_pending,
+        listed.details.title_pending,
         wave,
         clocks.wall_millis,
     );

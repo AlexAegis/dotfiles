@@ -149,6 +149,10 @@ fn should_keep_a_kept_judgment_for_10_seconds_after_its_entry_left() {
     let mut waiting = queue.add(&judged_entry()).unwrap();
     let id = waiting.id().to_owned();
     queue.set_judgment(&id, &declined()).unwrap();
+    File::open(judgments(&runtime_folder).join(&id))
+        .unwrap()
+        .set_modified(SystemTime::now() - Duration::from_secs(11))
+        .unwrap();
     waiting.keep_judgment();
     drop(waiting);
     queue.remove_leftovers().unwrap();

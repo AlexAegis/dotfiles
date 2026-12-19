@@ -1,0 +1,17 @@
+[package]
+name = "command_center_tray"
+description = "Desktop notifications and window activation for the Command Center"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lib]
+path = "../../src/tray.rs"
+
+[lints]
+workspace = true
+
+[dependencies]
+anyhow.workspace = true
+command_center_api.workspace = true
+ksni.workspace = true

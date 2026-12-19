@@ -1,13 +1,13 @@
 mod key_events;
 mod list_screen;
+mod window_setup;
 
-use std::time::{Duration, Instant, UNIX_EPOCH};
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use approval_queue::{
     action::Action,
     buttons::{AnswerButton, PaneButton},
     key::Key,
-    list_actions::carry_out,
     list_state::{KEY_RELEASE_GRACE, ListState, SAME_KEY_WINDOW},
     notification::{
         ActiveNotification, ListedNotification, NotificationContent, NotificationReport,
@@ -54,7 +54,7 @@ fn state_with_releases(
     let start = Instant::now();
     let mut state = ListState::default();
     state.expect_key_releases();
-    state.refresh_queue(entries, notifications, start);
+    state.refresh_queue(list_screen::prompts(entries), notifications, start);
     shown_at_size(&mut state, 110, 24);
     take_event(&mut state, release('x'), after(start, 10));
     let later = after(start, 2000);
@@ -73,7 +73,11 @@ fn should_merge_mixed_order_with_nanosecond_and_synthetic_prompt_ids() {
     );
     let earlier_notif = notification("own.n1", "n1", RECEIVED * 1000 + 100, RECEIVED * 1000 + 100);
     let mut state = ListState::default();
-    state.refresh_queue(vec![nano_prompt], vec![earlier_notif], Instant::now());
+    state.refresh_queue(
+        list_screen::prompts(vec![nano_prompt]),
+        vec![earlier_notif],
+        Instant::now(),
+    );
     assert_eq!(state.selected_index(), Some(0));
     assert_eq!(state.selected_notification().unwrap().id, "n1");
     assert_eq!(state.selected(), None);
@@ -89,7 +93,7 @@ fn should_merge_mixed_order_with_nanosecond_and_synthetic_prompt_ids() {
 
     state.press(Key::Character('j'), later);
     assert_eq!(state.selected_index(), Some(1));
-    assert_eq!(state.selected().unwrap().id, "1-1");
+    assert_eq!(state.selected().unwrap().target.id(), "1-1");
     assert_eq!(state.selected_notification(), None);
     assert_eq!(state.focused_button(), Some(AnswerButton::Approve));
     assert_eq!(state.focused_pane_button(), Some(PaneButton::Approve));
@@ -140,7 +144,11 @@ fn should_refuse_queued_key_after_notification_leaves_or_incident_changes() {
     let notif = notification("own.n1", "n1", (RECEIVED - 5) * 1000, 1000);
     let (mut state, later) = state_with_releases(vec![push()], vec![notif.clone()]);
     state.note_keys_queued_since(later);
-    state.refresh_queue(vec![push()], Vec::new(), after(later, 10));
+    state.refresh_queue(
+        list_screen::prompts(vec![push()]),
+        Vec::new(),
+        after(later, 10),
+    );
     assert_eq!(take_event(&mut state, press('a'), after(later, 20)), None);
     assert_eq!(state.notice(), Some("Queue changed: press again"));
     assert_eq!(state.answer_of("1-1"), None);
@@ -275,6 +283,10 @@ fn should_handle_focus_toggle_resize_unused_keys_and_cas_rollback() {
     let dir = TempDir::new().unwrap();
     let queue = QueueFolder::in_runtime_folder(dir.path());
     queue.create().unwrap();
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
     let newer = NotificationReport::parse(
         &json!({
             "version": 1,
@@ -284,13 +296,13 @@ fn should_handle_focus_toggle_resize_unused_keys_and_cas_rollback() {
             "host": "antigravity",
             "user": "alex",
             "ttl_secs": 60,
-            "sent_at": 2_000_000,
+            "sent_at": now * 1000,
             "title": "Newer incident",
         })
         .to_string(),
     )
     .unwrap();
-    queue.report_notification(&newer, 2_000_000, true).unwrap();
+    queue.report_notification(&newer, now * 1000, true).unwrap();
 
     let (mut state, later) = state_with_releases(Vec::new(), vec![notif]);
     take_event(&mut state, press('d'), later);
@@ -299,12 +311,11 @@ fn should_handle_focus_toggle_resize_unused_keys_and_cas_rollback() {
         .due_answer(after(later, 10) + KEY_RELEASE_GRACE)
         .unwrap();
     assert!(state.is_dismissed("own.n1"));
-    let now = UNIX_EPOCH + Duration::from_secs(2000);
-    assert!(!carry_out(action, &queue, &mut state, now));
+    assert!(!window_setup::deliver(action, &queue, &mut state));
     assert!(!state.is_dismissed("own.n1"));
     assert_eq!(
         state.notice(),
         Some("No dismissal: a newer notification replaced it")
     );
-    assert_eq!(queue.notifications(2000).unwrap().len(), 1);
+    assert_eq!(queue.notifications(now).unwrap().len(), 1);
 }

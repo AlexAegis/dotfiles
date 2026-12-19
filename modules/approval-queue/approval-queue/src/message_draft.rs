@@ -1,4 +1,4 @@
-use crate::answer::MAX_MESSAGE_CHARS;
+use command_center_api::question::MAX_MESSAGE_CHARS;
 
 /// The message for the next answer to an entry while the owner types it.
 #[derive(Debug, Clone, PartialEq, Eq)]

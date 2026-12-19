@@ -2,7 +2,7 @@ use std::{collections::HashMap, sync::LazyLock};
 
 use anyhow::{Context, Result, ensure};
 use regex_automata::meta::Regex;
-use serde::{Deserialize, Serialize, de::IgnoredAny};
+use serde::{Deserialize, de::IgnoredAny};
 use serde_json::{Value, json};
 
 pub const MAX_REASON_CHARS: usize = 200;
@@ -12,22 +12,7 @@ static FORMAT_OR_CONTROL: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"[\p{Cc}\p{Cf}]").expect("the class of two general categories compiles")
 });
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Verdict {
-    Safe,
-    Capped,
-    Suspicious,
-    Dangerous,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct GivenVerdict {
-    pub verdict: Verdict,
-    pub reason: String,
-    pub summary: String,
-}
-
+pub use command_center_api::review::{GivenVerdict, Verdict};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum JudgeLine {
     Started,
@@ -139,7 +124,7 @@ impl HookLine {
 pub enum ServiceLine {
     Accepted,
     Go,
-    GoAdvisory,
+    GoManualDecline(Option<u128>),
     GoWithApproval(u128),
     Approved,
     Skip,
@@ -153,7 +138,11 @@ impl ServiceLine {
         match self {
             Self::Accepted => json!({ "judge": "accepted" }),
             Self::Go => json!({ "judge": "go" }),
-            Self::GoAdvisory => json!({ "judge": "go", "manual_decline": true }),
+            Self::GoManualDecline(token) => {
+                let mut go = token.map_or(Self::Go, Self::GoWithApproval).json();
+                go["manual_decline"] = Value::Bool(true);
+                go
+            }
             Self::GoWithApproval(token) => {
                 json!({ "judge": "go", "safe_approval":format!("{token:032x}") })
             }

@@ -46,7 +46,11 @@ pub(crate) fn is_older_than(file: &File, age: Duration) -> bool {
         .is_some_and(|elapsed| elapsed > age)
 }
 
-pub(crate) fn remove_leftovers(folders: &[(&Path, Duration)], entries: &Path) -> Result<()> {
+pub(crate) fn remove_leftovers(
+    folders: &[(&Path, Duration)],
+    entries: &Path,
+    decisions: &Path,
+) -> Result<()> {
     let mut paths = Vec::new();
     for (folder, kept_for) in folders {
         paths.extend(files_of(folder)?.into_iter().map(|path| (path, *kept_for)));
@@ -55,13 +59,18 @@ pub(crate) fn remove_leftovers(folders: &[(&Path, Duration)], entries: &Path) ->
         let name = path.file_name().and_then(OsStr::to_str).unwrap_or_default();
         let id = id_in_file_name(name).unwrap_or(name);
         let is_leftover = if name.starts_with('.') {
-            File::open(&path).is_ok_and(|file| is_older_than(&file, LEFTOVER_AGE))
+            File::open(&path).is_ok_and(|file| {
+                file.try_lock_shared().is_ok() && is_older_than(&file, LEFTOVER_AGE)
+            })
         } else {
             !entries.join(file_name_of(id)).try_exists()?
+                && !decisions.join(id).try_exists()?
                 && (kept_for.is_zero()
                     || File::open(&path).is_ok_and(|file| is_older_than(&file, kept_for)))
         };
         if is_leftover {
+            fs::metadata(entries)?;
+            fs::metadata(decisions)?;
             let _ = fs::remove_file(&path);
         }
     }

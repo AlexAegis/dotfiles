@@ -25,7 +25,7 @@ fn should_draw_a_large_entry_and_report_the_time_of_one_draw() {
         None,
     );
     let mut state = ListState::default();
-    state.refresh(vec![large], Instant::now());
+    state.refresh(list_screen::prompts(vec![large]), Instant::now());
     let first = buffer_of(&state, 160, 50, UNIX_EPOCH).0;
     assert_shows(&lines_of(&first), "line 0 of the file with some text in it");
     let start = Instant::now();

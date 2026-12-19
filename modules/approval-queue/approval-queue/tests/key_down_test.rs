@@ -13,10 +13,10 @@ use approval_queue::{
 };
 use effects_screen::prompt_with;
 use key_events::{
-    ENTRY_LEFT, SAME_KEY_AGAIN, SAME_KEY_DOWN, after, approved, enter, escape, press, release,
-    second, third, two_prompts, with_flags, with_key_releases,
+    ENTRY_LEFT, SAME_KEY_AGAIN, SAME_KEY_DOWN, after, enter, escape, press, release, second, third,
+    two_prompts, with_flags, with_key_releases,
 };
-use list_screen::{listed, push, shown_state_with};
+use list_screen::{approved, listed, push, shown_state_with};
 use ratatui::crossterm::event::{Event, KeyEventKind};
 use serde_json::json;
 
@@ -45,7 +45,7 @@ fn should_answer_nothing_for_the_next_prompt_at_press_kind_repeats_of_a_held_ent
             None
         );
     }
-    state.refresh(vec![second()], later);
+    state.refresh(list_screen::prompts(vec![second()]), later);
     for _ in 0..2 {
         assert_eq!(
             take_event(&mut state, enter(KeyEventKind::Press), later),
@@ -90,7 +90,7 @@ fn should_answer_nothing_when_a_grey_button_turns_active_while_its_key_repeats()
     let (mut state, later) = with_key_releases(vec![prompt_with("1-1", JudgeState::Waiting)]);
     assert_eq!(take_event(&mut state, press('a'), later), None);
     assert_eq!(state.notice(), Some("Approve is grey and takes no press"));
-    state.refresh(vec![prompt_with("1-1", JudgeState::NoJudge)], later);
+    state.refresh(list_screen::prompts(vec![push()]), later);
     for millis in [30, 60, 90] {
         assert_eq!(
             take_event(&mut state, press('a'), after(later, millis)),
@@ -131,7 +131,7 @@ fn should_move_the_selection_at_each_press_kind_repeat_of_j() {
     for selected in ["1-2", "1-3"] {
         take_event(&mut state, press('j'), later);
         assert_eq!(
-            state.selected().map(|listed| listed.id.as_str()),
+            state.selected().map(|listed| listed.target.id()),
             Some(selected)
         );
     }
@@ -142,10 +142,7 @@ fn should_end_the_key_down_record_at_a_focus_loss() {
     let (mut state, later) = with_key_releases(vec![prompt_with("1-1", JudgeState::Waiting)]);
     take_event(&mut state, press('a'), later);
     take_event(&mut state, Event::FocusLost, after(later, 10));
-    state.refresh(
-        vec![prompt_with("1-1", JudgeState::NoJudge)],
-        after(later, 20),
-    );
+    state.refresh(list_screen::prompts(vec![push()]), after(later, 20));
     assert_eq!(take_event(&mut state, press('a'), after(later, 30)), None);
     take_event(&mut state, release('a'), after(later, 40));
     assert_eq!(state.due_answer(after(later, 90)), Some(approved("1-1")));
@@ -155,7 +152,7 @@ fn should_end_the_key_down_record_at_a_focus_loss() {
 fn should_end_the_key_down_record_0_7_seconds_after_the_last_press_without_releases() {
     let (mut state, later) = shown_state_with(vec![prompt_with("1-1", JudgeState::Waiting)]);
     take_event(&mut state, press('a'), later);
-    state.refresh(vec![prompt_with("1-1", JudgeState::NoJudge)], later);
+    state.refresh(list_screen::prompts(vec![push()]), later);
     assert_eq!(take_event(&mut state, press('a'), after(later, 600)), None);
     assert_eq!(state.notice(), Some(SAME_KEY_DOWN));
     assert!(holds_nothing(&mut state, after(later, 600)));
@@ -175,10 +172,7 @@ fn should_clear_the_key_down_record_when_a_text_opens() {
     take_event(&mut state, press('m'), after(later, 10));
     assert_eq!(state.message(), Some(""));
     take_event(&mut state, escape(), after(later, 20));
-    state.refresh(
-        vec![prompt_with("1-1", JudgeState::NoJudge)],
-        after(later, 30),
-    );
+    state.refresh(list_screen::prompts(vec![push()]), after(later, 30));
     assert_eq!(take_event(&mut state, press('a'), after(later, 40)), None);
     assert_eq!(state.notice(), None);
     take_event(&mut state, release('a'), after(later, 50));

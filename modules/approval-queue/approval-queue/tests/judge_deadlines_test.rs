@@ -2,20 +2,13 @@ use std::time::{Duration, UNIX_EPOCH};
 
 use approval_queue::{
     answer::Answer,
-    judge_deadlines::{DeclineDeadline, judge_decline, millis_of},
+    judge_deadlines::{DeadlinePolicy, DeclineDeadline, TimedDecline, judge_decline, millis_of},
     judge_lines::{GivenVerdict, Verdict},
     judge_state::{JudgeState, Judgment},
 };
 
 const VERDICT_AT: u64 = 1_795_000_000_000;
-const MODES: [&str; 6] = [
-    "default",
-    "acceptEdits",
-    "bypassPermissions",
-    "plan",
-    "dontAsk",
-    "auto",
-];
+const MODES: [TimedDecline; 2] = [TimedDecline::Dangerous, TimedDecline::DangerousOrSuspicious];
 
 fn judged(verdict: Verdict) -> Judgment {
     Judgment {
@@ -37,7 +30,7 @@ fn should_decline_a_dangerous_verdict_after_12_5_seconds_in_each_mode() {
                 fill_from: VERDICT_AT,
                 at: VERDICT_AT + 12_500,
             }),
-            "{mode}"
+            "{mode:?}"
         );
     }
 }
@@ -46,17 +39,17 @@ fn should_decline_a_dangerous_verdict_after_12_5_seconds_in_each_mode() {
 fn should_decline_a_suspicious_verdict_after_65_seconds_only_in_the_autonomous_modes() {
     for mode in MODES {
         let deadline = DeclineDeadline::of(&judged(Verdict::Suspicious), mode);
-        if ["auto", "bypassPermissions"].contains(&mode) {
+        if mode == TimedDecline::DangerousOrSuspicious {
             assert_eq!(
                 deadline,
                 Some(DeclineDeadline {
                     fill_from: VERDICT_AT + 60_000,
                     at: VERDICT_AT + 65_000,
                 }),
-                "{mode}"
+                "{mode:?}"
             );
         } else {
-            assert_eq!(deadline, None, "{mode}");
+            assert_eq!(deadline, None, "{mode:?}");
         }
     }
 }
@@ -85,7 +78,11 @@ fn should_have_no_deadline_without_a_verdict_that_declines() {
 
 #[test]
 fn should_fill_from_its_start_to_the_deadline() {
-    let deadline = DeclineDeadline::of(&judged(Verdict::Suspicious), "auto").unwrap();
+    let deadline = DeclineDeadline::of(
+        &judged(Verdict::Suspicious),
+        TimedDecline::DangerousOrSuspicious,
+    )
+    .unwrap();
     for (after, filled) in [
         (59_999, None),
         (60_000, Some(0)),
@@ -99,7 +96,8 @@ fn should_fill_from_its_start_to_the_deadline() {
             "{after}"
         );
     }
-    let dangerous = DeclineDeadline::of(&judged(Verdict::Dangerous), "default").unwrap();
+    let dangerous =
+        DeclineDeadline::of(&judged(Verdict::Dangerous), TimedDecline::Dangerous).unwrap();
     assert_eq!(dangerous.filled_per_mille(VERDICT_AT), Some(0));
     assert_eq!(dangerous.filled_per_mille(VERDICT_AT + 6_250), Some(500));
     assert_eq!(dangerous.filled_per_mille(VERDICT_AT - 1), None);

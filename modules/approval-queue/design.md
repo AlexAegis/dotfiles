@@ -6,13 +6,74 @@
   session gives.
 - A judge gives each permission prompt a verdict after it checked the reason
   and the ownership of the touched paths with the session that asked.
-- The list becomes the first page of a command center, with buttons, timers, a
-  verdict badge and float-in notifications.
+- The list is the first page of the command center. It shows available actions,
+  timers, a verdict badge and float-in notifications.
 
-Scope:
+## Backend And Clients
 
-- The judge can approve one `Bash` prompt in `auto` mode at a `safe` verdict.
-  The [deadlines](#deadlines-of-the-judge) apply only to declines.
+The three launchers in `approval-queue` connect the Rust libraries:
+
+- `command_center_backend`: the socket service, private queue, review rules,
+  window workers and notifier. The socket accepts requests from sessions.
+  Only local clients can open a window or submit an owner decision.
+- `command_center_api`: owned snapshots, events, commands and results. The
+  terminal and tray crates each depend on this API. A replacement client needs
+  no knowledge of the queue files or the connector protocol.
+- `command_center_tui`: terminal input, drafts, selection, layout and effects.
+- `command_center_tray`: desktop events, the menu, icon, window activation and
+  sound playback. The backend schedules pings, stores settings and checks for
+  an open window before requesting focus or launch.
+
+`connector.rs` maps version 1 requests to review capabilities. One-time
+approval and timed decline are independent. `review_policy.rs` uses the same
+rules for the service and for each snapshot. An unknown connector gets
+neither automatic action. The service trusts the judge of one connection.
+It cannot verify native execution or identify a connector by its name alone.
+
+### Window Contract
+
+`CommandCenter::open_window` starts a local worker and takes one list lease.
+The tray takes none. `receive` returns the initial snapshot before `submit`
+accepts work. A failed scan keeps the previous view, marks it stale and
+disables commands until the client receives a fresh snapshot.
+
+- A gesture targets a prompt ID and a revision of the form, review phase,
+  verdict, verdict time and judgment read status. A title, progress message
+  or elapsed delay cannot cancel a valid decline. An interrupted scan or
+  changed target cancels a held decision even if the next snapshot restores
+  the old values. An answer must use a target from the same window.
+- The backend checks the target, action and time again before recording a
+  decision. It validates messages and converts selections to the requested
+  answer format. A dismissal names the notification and its incident.
+- `submit` reserves space for the command and its result. A window accepts up
+  to 32 outstanding or unread results. Results arrive in sequence. A recorded
+  decision means the answer link won. The list shows the decision only after
+  that confirmation. Native settlement happens separately.
+- A newer snapshot can replace an unread one. Results, changes of target,
+  departure verdicts and approval notices accumulate until delivery. Each
+  window remembers the approval IDs it saw, also across failed reads and
+  worker restarts. The list queues notices above its five visible slots.
+- `close` stops admission, drains accepted work up to its timeout and releases
+  the lease. A timeout or worker failure leaves unresolved results
+  indeterminate. The worker never replays them. After a failure an open
+  window keeps its lease and sequence and receives a full snapshot again.
+
+### Decision Lock
+
+Admission publishes `decisions/<id>` by hard link before the entry. Only the
+service creates that lock. Its lifetime lock on `entries/<id>.json` stays
+separate. Each writer opens the decision lock, waits up to 100 ms and checks
+that the path still names the locked file. The writer checks for a live
+entry under that lock. Judgment publication, answer validation and linking,
+and retirement use this protocol. The first hard link to `answers/<id>.json`
+wins. Retirement removes the entry before the answer and the decision lock
+last. If the service exits or cannot take the lock, a later scan can finish
+retirement after it takes the lock and checks liveness again.
+
+New prompt IDs append `-2` to the timestamp and process ID. A scan removes the
+entry of a stopped service that has no decision lock only when its ID has the
+legacy form. After preparing the temporary answer, the writer rechecks the
+request, judgment, time and both lock identities before linking.
 
 ## Place Of The Judge
 
@@ -60,12 +121,12 @@ Lines before the answer line:
   still reads its first line as the answer.
 - For OpenCode, `go` includes `manual_decline: true`. See
   [Deadlines Of The Judge](#deadlines-of-the-judge).
-- For a nonblank `Bash` command from `claude-code` in `auto` mode, the service
-  adds a random 128-bit `safe_approval` token to `go`. Only `safe` echoes the
+- For a [delegated shell request](readme.md#judge), the service can add a
+  random 128-bit `safe_approval` token to `go`. Only `safe` echoes the
   token. It binds the verdict to this connection after `go`. It does not
   authenticate the sender. The service discards it before storage.
 - The service checks the review and request limits after reading the line.
-  It tries `QueueFolder::answer` once. The first link wins. On success the
+  It tries `QueueFolder::decide` once. The first link wins. On success the
   answer file contains a plain allow. The service sends `{"judge":"approved"}`
   alone so a partial reply cannot look like the owner's approval.
 
@@ -127,8 +188,8 @@ Title calls are optional. The OpenCode client does not make them.
 Without a token, including when the random read fails, the hook sends
 `capped` for `safe`. Earlier hooks ignore the token and send `capped`.
 
-An update restarts only the socket. Service processes of waiting prompts keep
-the old binary for up to 26 h. Reopen the list to see automatic approvals.
+The [installer](readme.md#install) switches all three programs together.
+A new window refuses decisions for entries without an admission lock.
 
 Compatibility with versions from before the judge:
 
@@ -139,39 +200,35 @@ Compatibility with versions from before the judge:
 - Old hook, new service: no `started`. The entry leaves `waiting` after 2 s
   with active buttons.
 - New list or notify service, old service process: its entries have no `judge`
-  field, so they count as `none`.
-- New list, old service process: the answer file keeps its format, so the old
-  process reads every answer.
-- Old list, new service: the old list does not read `judgments/`. It shows
-  active buttons during a review. An answer there is an answer of the owner.
-  The update notes of PR 2 ask to close and reopen the list.
-- The service PR merges before the hook change, so that the feature shows when
-  the hook arrives.
+  field, so they count as `none`. They remain view-only until retired because
+  they lack a decision lock.
+- Install the service before enabling new review modes in a hook.
 
 ## Judge State Of An Entry
 
 `judge_state.rs`, one row for each event:
 
-| State     | Event                             | Next state                   |
-| --------- | --------------------------------- | ---------------------------- |
-| waiting   | `started` within 2 s of the add   | in review, `accepted`        |
-| waiting   | 2 s pass                          | none                         |
-| waiting   | another judge line                | waiting (ignored)            |
-| none      | any judge line                    | none (ignored)               |
-| in review | a slot                            | in review, `go`              |
-| in review | 30 s without a slot               | not judged, `skip`           |
-| in review | `message`                         | in review, flash             |
-| in review | `safe` wins the link              | approved by the judge, final |
-| in review | `safe` cannot store the answer    | `capped`, final              |
-| in review | other valid verdict               | that verdict, final          |
-| in review | `failed`, or a refused judge line | not judged, final            |
-| in review | 125 s after `go`                  | not judged, final            |
-| a verdict | the link of a judge deadline wins | declined by the judge, final |
-| final     | any judge line                    | unchanged (ignored)          |
+| State     | Event                                | Next state                   |
+| --------- | ------------------------------------ | ---------------------------- |
+| waiting   | `started` within 2 s of the add      | in review, `accepted`        |
+| waiting   | 2 s pass                             | none                         |
+| waiting   | another judge line                   | waiting (ignored)            |
+| none      | any judge line                       | none (ignored)               |
+| in review | a slot                               | in review, `go`              |
+| in review | 30 s without a slot                  | not judged, `skip`           |
+| in review | `message` after `go`                 | in review, flash             |
+| in review | `safe` wins the link                 | approved by the judge, final |
+| in review | `safe` cannot store the answer       | `capped`, final              |
+| in review | other valid verdict after `go`       | that verdict, final          |
+| in review | `failed`, or a refused judge line    | not judged, final            |
+| in review | 125 s after `go`                     | not judged, final            |
+| a verdict | the link of a judge deadline wins    | declined by the judge, final |
+| final     | any judge line                       | unchanged (ignored)          |
 
 - A second `started` in review changes nothing.
-- `message` and `go` keep the state `in review`, so the list shows
-  `waiting for a judge` before `go` and `in review` after it.
+- `go`, and a `message` after `go`, keep the state `in review`, so the list
+  shows `waiting for a judge` before `go` and `in review` after it. A verdict
+  or `message` before `go` counts as a refused judge line.
 - First state: the field `judge` of the entry file, with `waiting` and its time
   in milliseconds. The service writes it at the add of a permission entry. Old
   readers ignore it: the entry file has no `deny_unknown_fields`.
@@ -202,9 +259,11 @@ Compatibility with versions from before the judge:
 
 ## Deadlines Of The Judge
 
-OpenCode reviews are advisory. The service sends `manual_decline: true` with
-`go` and sets no decline deadline. For other hosts, the deadlines in
-`judge_deadlines.rs` count from the verdict time, even while no list is open.
+Only a connector that can reject one request in isolation gets a deadline.
+OpenCode can reject other pending requests from the same message. The service
+sends `manual_decline: true` with `go` even when it offers a one-time approval.
+For single-request rejection, the deadlines in `judge_deadlines.rs` count
+from the verdict time, even while no list is open.
 
 - `dangerous`: decline 12.5 s after the verdict.
 - `suspicious` in the modes `auto` and `bypassPermissions`: decline 65 s after
@@ -216,8 +275,10 @@ OpenCode reviews are advisory. The service sends `manual_decline: true` with
   `judgments/<id>`. Then it sends `{"judge":"auto_answer"}` and the answer
   line.
 - The link of an owner answer won: the service sends that stored answer
-  without `auto_answer`. `QueueFolder::answer` reports the existing answer with
+  without `auto_answer`. `QueueFolder::decide` reports the existing answer with
   a typed error.
+- A failed deadline link, including a decision lock timeout, leaves the
+  prompt for a manual answer. The service does not retry the decline.
 - The drop of the entry keeps `judgments/<id>` for that final state. The
   leftover removal removes it 10 s after the entry left, so a list that reads
   every 250 ms sees it.
@@ -479,9 +540,8 @@ Built in PR 1. The keys and the looks are in [List](readme.md#list).
 
 ### Judge States And Buttons
 
-For OpenCode, both buttons stay active without a countdown until the owner
-answers. The list greys both buttons after an answer and restores them if the
-queue refuses the answer. For other hosts:
+Only legacy advisory reviews keep both buttons active throughout review.
+New reviews use these controls. A fill requires a decline deadline.
 
 | State      | Approve                    | Decline                                         |
 | ---------- | -------------------------- | ----------------------------------------------- |
@@ -515,8 +575,8 @@ queue refuses the answer. For other hosts:
 - A message draft on an entry whose deadline ends: the deadline wins. The list
   keeps the text of the draft. It shows that the judge declined when the last
   state that it read before the entry left is `declined by the judge`. For a
-  draft whose entry left, the list also reads `judgments/<id>`: the service can
-  drop the entry before the next read.
+  draft whose entry left, the backend sends the retained judgment in
+  `Update::departures`: the service can drop the entry before the next read.
 - `a`, `d` and Enter use the looks of the buttons from the last draw, as the
   focus keys do. Before the first draw, that time is 0, so `Approve` of a
   `dangerous` prompt is grey.
@@ -578,15 +638,15 @@ queue refuses the answer. For other hosts:
   upper right holds the badge of the pane.
 - After the first read, the list adds an event for each new verdict. An
   answer from the owner changes an existing event to `LGTM!` or `DECLINED`.
-- Approval by the judge: read `judgments/` on every queue refresh. Show
+- Approval by the judge: the backend reads `judgments/` on every refresh. Show
   `APPROVED by the judge` once for each new ID, even on the first read.
-  Forget IDs when the files leave the folder. A failed read of a file
-  does not remove its ID. If the stack fills while the approval at the top
+  Each window remembers the IDs until it closes. If the stack fills while
+  the approval at the top
   slides in, queue later events until the list draws the end of the slide.
 - Decline of the judge: the service drops the entry within one reply of the
-  decline, so a read of the list rarely finds that state in the entry. At each
-  read, the list also reads `judgments/<id>` of each entry that left since its
-  last read, as for a message draft. The service keeps that file for 10 s.
+  decline, so a scan rarely finds that state in the entry. The backend checks
+  for a retained verdict when the entry leaves. If the record is unavailable,
+  it checks again on each scan for up to 10 s.
   When it says `declined by the judge`, the list adds the large `DECLINED`
   with its thud, without a badge: the entry is gone. It swaps a shown event
   of the prompt instead, without a sound. A decline that the list saw before
@@ -603,7 +663,7 @@ queue refuses the answer. For other hosts:
 - Sound (D6): the notify service plays the click and the thud as sounds of
   the freedesktop theme with `canberra-gtk-play`.
   - The list knows when a float-in lands. At the first pass at or after the
-    end of the slide, it sends `click <id>` or `thud <id>` as a datagram to
+    end of the slide, it asks the backend to send `click <id>` or `thud <id>` to
     `sounds.socket` in the queue folder. A landing that the list notes 1 s
     late or later makes no sound. A swap makes none.
   - `approval-queue-notify` binds the socket and reads it in a thread of its
@@ -635,10 +695,9 @@ queue refuses the answer. For other hosts:
 
 ### Clocks
 
-- The folder is read every 250 ms. The loop reads it only when 250 ms passed
-  since the last read (`list_clock.rs`). One pass of the loop (`list_pass.rs`)
-  notes a read at its end, so a read that takes 250 ms or longer does not start
-  the next one at once.
+- Each window worker scans the folder 250 ms after its previous scan and
+  after a command. The terminal takes pending updates without waiting for
+  disk I/O. `list_clock.rs` bounds the wait for the next frame.
 - The frame clock is about 30 ms while an effect or a fill runs. Else the loop
   waits until the next read. A review that runs and a pending title keep the
   frame clock at 30 ms for as long as they last. While only the border of a
@@ -682,15 +741,16 @@ queue refuses the answer. For other hosts:
   also removes each other temporary file of its target that is older than 60 s
   and has no lock. A process that ended, such as at a crash, leaves such a
   file. A process that stalls keeps its lock, so its file stays.
-- `WaitingEntry` removes its files in this order: the entry file in its
-  `Drop`, then, as fields in their order, the answer file, the side files and
-  the lock. While the entry is in the queue, its answer file refuses a second
-  answer.
+- `WaitingEntry::drop` retires the entry and its files under the
+  [decision lock](#decision-lock). The service compares the original request
+  with the locked entry before each automatic decision.
 - PR 2: `judge_state.rs`, `judge_lines.rs`, `judge_slots.rs`,
   `judge_deadlines.rs` and `judge_store.rs`. Also:
-  - `judge_review.rs`: the review of one connection, with the timers, the
-    slot, the deadlines and the lines to the hook. `service.rs` calls it.
-  - `button_looks.rs`: the table of the judge states and the buttons.
+  - `review_engine.rs`: review transitions, timers, token checks and deadlines.
+    Only an active review can accept a verdict or progress message.
+  - `judge_review.rs`: applies the requested effects for one connection,
+    including slot acquisition, token generation, storage and answer links.
+  - `button_looks.rs`: button styles for the actions from `review_policy.rs`.
   - `clock_reading.rs`: one reading of the clocks of the service, the wall
     clock and the monotonic clock.
   - `list_state/judge_view.rs`: the judge part of `ListState`, a child module
@@ -767,9 +827,9 @@ other users) stores one JSON record under `notifications/` serialized by
 - Backward wall-clock jumps expire `Until` lifetimes and tombstones whose
   stored `set_at` or `dismissed_at` is more than 5 s ahead of `now`, while
   keeping live `Process`-bound `Active` notifications alive.
-- Both `list_pass` and `Alerts::refresh` call `QueueFolder::prune_notifications`
-  with their clock so expired files and stale temporary files clear even when
-  no command center is open.
+- Both `Feed::refresh` and `Alerts::refresh` call
+  `QueueFolder::prune_notifications` with their clock so expired files and
+  stale temporary files clear even when no command center is open.
 
 ## Command Center
 
@@ -810,7 +870,7 @@ From PR 6:
 - `command_center_view.rs` draws the bar, then the page. `list_pass` passes
   the shown page and notes the drawn pane only when the page returns one. So a
   page without the pane does not move the focus off a button.
-- `list_pass` reads the queue every 250 ms on every page. The float-ins, their
+- `list_pass` applies updates on every page. The float-ins, their
   sounds and the notes of verdicts, swaps and declines do not depend on the
   page.
 
@@ -856,7 +916,7 @@ For the change that adds the second page. PR 6 adds no page keys.
 2. This module: the service takes the judge and `title_call` lines, with the
    version rules, the window of 2 s, the slots, the review deadline and the
    deadlines of the judge. It writes the `judge` field and `judgments/`. It
-   sends its lines to the hook. `QueueFolder::answer` reports an existing
+   sends its lines to the hook. `QueueFolder::decide` reports an existing
    answer with a typed error. The list shows the judge states and the fills.
    Without `started`, a prompt only waits 2 s longer. Its end-to-end test
    measures the time from the connect to `accepted` under load.
@@ -875,14 +935,12 @@ Later: telemetry.
 
 - Prompt text can mislead the judge. An incorrect `safe` verdict can approve
   the pending command. The service trusts the verdict for that prompt only.
-- For hosts other than OpenCode:
-  - Wrong declines: a `dangerous` verdict, or a `suspicious` one in the modes
-    `auto` and `bypassPermissions`, declines without the owner. The session
-    gets the reason and can ask again.
-  - Lockout: grey buttons for up to 2 s while waiting, up to 30 s for a slot
-    and up to 125 s in review. The terminal dialog stays active, except for a
-    `list_only` prompt, whose Decline stays active during review instead.
-  - Pings: a `dangerous` prompt pings despite its 12.5 s decline deadline.
+- Timed declines: a wrong verdict can reject a request without the owner.
+  The session gets the reason and can ask again. A `dangerous` prompt pings
+  despite its 12.5 s decline deadline.
+- Lockout: grey buttons for up to 2 s while waiting, up to 30 s for a slot
+  and up to 125 s in review. The terminal dialog stays active, except for a
+  `list_only` prompt, whose Decline stays active during review instead.
 - Update: reopen older lists before enabling `open` reports. See
   [OpenCode Sessions](readme.md#opencode-sessions).
 - Slots: the next service start makes a removed slot file again. While the old

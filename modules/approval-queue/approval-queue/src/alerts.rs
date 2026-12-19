@@ -10,9 +10,10 @@ use std::{
 use anyhow::Result;
 
 use crate::{
-    alert_settings::{AlertSettings, CadencePreset},
+    alert_settings::{AlertSettings, PingCadence, SettingsFile},
     log_text::log_failure,
     ping_watch::PingWatch,
+    question::kind_of,
     queue_folder::{self, QueueFolder},
     session_groups::SessionGroups,
     tray_view::{EntryKind, TrayView},
@@ -27,17 +28,7 @@ pub const FLASH_TIME: Duration = Duration::from_millis(400);
 pub const IDLE_PING_AFTER: Duration = Duration::from_mins(1);
 const NOTIFICATION_PING_PREFIX: &str = "notification-";
 
-/// What the owner chose in the tray.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum TrayCommand {
-    OpenList,
-    ToggleHighAlert,
-    Mute(Duration),
-    Unmute,
-    SetCadence(CadencePreset),
-    /// Stop the whole queue. The tray program carries it out.
-    Quit,
-}
+pub use command_center_api::tray::TrayCommand;
 
 /// The result of one read of the queue.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -49,7 +40,6 @@ pub struct Refreshed {
     /// True when the ping also brings the list to view.
     pub shows_list: bool,
 }
-
 #[derive(Debug)]
 pub struct Alerts {
     queue: QueueFolder,
@@ -112,7 +102,7 @@ impl Alerts {
                 self.watch.set_cadence(preset.cadence());
                 self.settings.store(&self.settings_path)?;
             }
-            TrayCommand::Mute(time) => self.queue.mute_pings_until(now + time)?,
+            TrayCommand::Mute(time) => self.queue.mute_pings(now, time)?,
             TrayCommand::Unmute => self.queue.unmute_pings()?,
         }
         Ok(false)
@@ -142,7 +132,7 @@ impl Alerts {
                 let kind = self
                     .queue
                     .tool_of(id)
-                    .map_or(EntryKind::Permission, |tool| EntryKind::of_tool(&tool));
+                    .map_or(EntryKind::Permission, |tool| kind_of(&tool));
                 self.kinds.insert(id.clone(), kind);
             }
         }

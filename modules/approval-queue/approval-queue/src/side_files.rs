@@ -37,29 +37,4 @@ impl SideFiles {
     pub(crate) fn read(&self, id: &str) -> Option<String> {
         fs::read_to_string(self.path_of(id)).ok()
     }
-
-    pub(crate) fn of_entry(&self, id: &str) -> SideFile {
-        SideFile::at(self.path_of(id))
-    }
-}
-
-#[derive(Debug)]
-pub(crate) struct SideFile(Option<PathBuf>);
-
-impl SideFile {
-    pub(crate) fn at(path: PathBuf) -> Self {
-        Self(Some(path))
-    }
-
-    pub(crate) fn keep(&mut self) {
-        self.0 = None;
-    }
-}
-
-impl Drop for SideFile {
-    fn drop(&mut self) {
-        if let Some(path) = &self.0 {
-            let _ = fs::remove_file(path);
-        }
-    }
 }

@@ -4,7 +4,7 @@ use std::{
 };
 
 use approval_queue::{
-    alert_settings::{AlertSettings, CadencePreset},
+    alert_settings::{AlertSettings, CadencePreset, SettingsFile},
     alerts::{Alerts, FLASH_TIME, IDLE_PING_AFTER, TrayCommand},
     entry::Entry,
     queue_folder::QueueFolder,

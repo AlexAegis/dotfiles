@@ -7,12 +7,12 @@ use ratatui::{
 };
 
 use crate::{
-    answer::Answer,
+    PromptDetails,
+    action::Response,
     display_text::visible_line,
     effects::{self, SLIDE_IN_MILLIS, SLIDE_OUT_MILLIS},
-    entry::Entry,
-    judge_lines::{GivenVerdict, Verdict},
-    judge_state::{JudgeState, Judgment},
+    review::{GivenVerdict, Verdict},
+    review::{JudgeState, Judgment},
 };
 
 pub const BADGE_WIDTH: u16 = 21;
@@ -48,16 +48,16 @@ pub enum BadgeFrame {
 
 impl Badge {
     #[must_use]
-    pub fn verdict_of(entry: &Entry) -> Option<Self> {
+    pub fn verdict_of(entry: &PromptDetails) -> Option<Self> {
         Self::of_judge_state(Judgment::state_of(entry.judge.as_ref()))
     }
 
     #[must_use]
-    pub fn event_of(entry: &Entry, answer: Option<&Answer>) -> Option<Self> {
+    pub fn event_of(entry: &PromptDetails, answer: Option<&Response>) -> Option<Self> {
         let verdict = Self::verdict_of(entry)?;
         Some(match answer {
-            Some(Answer::Allow { .. }) => Self::Approved,
-            Some(Answer::Deny { .. }) => Self::DeclinedByOwner,
+            Some(Response::Allow { .. }) => Self::Approved,
+            Some(Response::Deny { .. }) => Self::DeclinedByOwner,
             None => verdict,
         })
     }

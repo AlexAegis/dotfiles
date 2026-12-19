@@ -9,23 +9,21 @@ use ratatui::{
 };
 
 use crate::{
+    Prompt, PromptDetails, START_COMMAND,
     button_looks::ButtonLooks,
     buttons::{
         AnswerButton, BUTTON_AREA_HEIGHT, BUTTON_AREA_WIDTH, DISMISS_AREA_WIDTH, GREY_FACE,
         GREY_TEXT,
     },
     display_text::visible_line,
-    entry::Entry,
-    entry_text::{head, kind_span, mark_span, message_field, question_lines},
+    entry_text::{head, kind_span, mark_span, question_lines},
     list_clock::DrawClocks,
     list_state::{DrawnPane, ListState},
-    listed_entry::ListedEntry,
     notification::{ListedNotification, view as notification_view},
     pane_motion::{PaneParts, draw_pane_motion, split_badge_column},
     pane_text::PaneLines,
     question_draft::QuestionDraft,
     queue_item::QueueItemRef,
-    queue_units::START_COMMAND,
     verdict_badge::{Badge, fits_column},
 };
 
@@ -87,15 +85,25 @@ pub(crate) fn draw_pane(
     }
 }
 
+fn message_field(state: &ListState) -> (String, bool) {
+    match (state.message(), state.kept_message()) {
+        (Some(typed), _) if state.message_is_of_selected() => {
+            (format!("Message: {}_", visible_line(typed)), true)
+        }
+        (_, Some(kept)) => (format!("Message: {}", visible_line(kept)), false),
+        _ => (String::new(), false),
+    }
+}
+
 fn draw_prompt_pane(
     frame: &mut Frame,
     area: Rect,
-    listed: &ListedEntry,
+    listed: &Prompt,
     state: &ListState,
     clocks: DrawClocks,
 ) -> DrawnPane {
     let now_millis = clocks.wall_millis;
-    let entry = &listed.entry;
+    let entry = &listed.details;
     let (mut pane, mut mark_area) = pane_block(entry, area);
     let inner = pane.inner(area);
     let questions = state.question_draft();
@@ -162,7 +170,11 @@ fn draw_prompt_pane(
         None if has_buttons => &BUTTON_ACTIONS[..],
         None => &ACTIONS[..],
     };
-    let looks = state.button_looks(listed, now_millis);
+    let looks = if !has_buttons && state.answer_of(listed.target.id()).is_some() {
+        ButtonLooks::GREY
+    } else {
+        state.button_looks(listed, now_millis)
+    };
     draw_actions(
         frame,
         action_area,
@@ -206,11 +218,18 @@ fn draw_notification_pane(
     let pane = apply_scroll_titles(pane, scroll, scroll_limit);
     frame.render_widget(pane, area);
     draw_lines_in_view(frame, detail_area, &text, scroll);
+    let looks = if state.stale || state.is_dismissed(&listed.key) {
+        ButtonLooks::GREY
+    } else {
+        ButtonLooks::default()
+    };
     if has_buttons {
-        state.buttons().draw_dismiss(frame, action_area, now_millis);
+        state
+            .buttons()
+            .draw_dismiss(frame, action_area, looks.decline, now_millis);
     } else {
         frame.render_widget(
-            Paragraph::new(legend(&NOTIFICATION_ACTIONS, ButtonLooks::default())),
+            Paragraph::new(legend(&NOTIFICATION_ACTIONS, looks)),
             action_area,
         );
     }
@@ -233,14 +252,14 @@ fn apply_scroll_titles(mut pane: Block<'static>, scroll: u16, scroll_limit: u16)
 
 fn pane_lines(
     state: &ListState,
-    listed: &ListedEntry,
+    listed: &Prompt,
     questions: Option<&QuestionDraft>,
     has_badge_column: bool,
     width: u16,
 ) -> Arc<PaneLines> {
     match questions {
         Some(draft) => {
-            let (mut lines, title_index) = head(&listed.entry, has_badge_column);
+            let (mut lines, title_index) = head(&listed.details, has_badge_column);
             lines.extend(question_lines(draft));
             Arc::new(PaneLines::wrap(lines, title_index, width))
         }
@@ -258,7 +277,7 @@ fn draw_lines_in_view(frame: &mut Frame, area: Rect, text: &PaneLines, scroll: u
     );
 }
 
-fn pane_block(entry: &Entry, area: Rect) -> (Block<'static>, Option<Rect>) {
+fn pane_block(entry: &PromptDetails, area: Rect) -> (Block<'static>, Option<Rect>) {
     let pane_title = Line::from(vec![
         Span::raw(" "),
         kind_span(entry),

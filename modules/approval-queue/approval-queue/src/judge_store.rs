@@ -8,13 +8,14 @@ use std::{
 };
 
 use anyhow::{Context, Result, ensure};
+use command_center_api::ReadStatus;
 
 use crate::{
     entry_id::is_id,
     folder_files::{create_private_folders, files_of},
     judge_slots::{JudgeSlot, take_free_slot},
     judge_state::{JudgeState, Judgment},
-    side_files::{SideFile, SideFiles},
+    side_files::SideFiles,
 };
 
 pub const JUDGE_SLOTS: usize = 2;
@@ -65,39 +66,38 @@ impl JudgeStore {
     }
 
     pub(crate) fn judgment_of(&self, id: &str) -> Option<Judgment> {
+        self.read(id).0
+    }
+
+    pub(crate) fn read(&self, id: &str) -> (Option<Judgment>, ReadStatus) {
         if !is_id(id) {
-            return None;
+            return (None, ReadStatus::Initial);
         }
         match fs::read(self.judgments.path_of(id)) {
-            Err(error) if error.kind() == ErrorKind::NotFound => None,
-            read => Some(
-                read.ok()
-                    .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-                    .unwrap_or(Judgment {
+            Err(error) if error.kind() == ErrorKind::NotFound => (None, ReadStatus::Initial),
+            read => match read
+                .ok()
+                .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            {
+                Some(judgment) => (Some(judgment), ReadStatus::Published),
+                None => (
+                    Some(Judgment {
                         state: JudgeState::NotJudged,
                         at: 0,
                     }),
-            ),
+                    ReadStatus::Degraded,
+                ),
+            },
         }
     }
 
-    pub(crate) fn approvals(&self) -> Result<BTreeMap<String, bool>> {
+    pub(crate) fn retained(&self) -> Result<BTreeMap<String, Judgment>> {
         Ok(files_of(self.judgments_folder())?
             .iter()
             .filter_map(|path| path.file_name()?.to_str())
             .filter(|id| is_id(id))
-            .map(|id| {
-                let approved = matches!(
-                    self.judgment_of(id).map(|j| j.state),
-                    Some(JudgeState::ApprovedByJudge(_))
-                );
-                (id.to_owned(), approved)
-            })
+            .filter_map(|id| Some((id.to_owned(), self.judgment_of(id)?)))
             .collect())
-    }
-
-    pub(crate) fn judgment_file(&self, id: &str) -> SideFile {
-        self.judgments.of_entry(id)
     }
 
     pub(crate) fn take_slot(&self) -> Option<JudgeSlot> {

@@ -45,13 +45,13 @@ pub fn prompt_with(id: &str, state: JudgeState) -> ListedEntry {
 
 pub fn noted_state(entries: Vec<ListedEntry>) -> ListState {
     let mut state = ListState::default();
-    state.refresh(entries, Instant::now());
+    state.refresh(crate::list_screen::prompts(entries), Instant::now());
     state.note_effects(NOW);
     state
 }
 
 pub fn renote(state: &mut ListState, entries: Vec<ListedEntry>, at: u64) {
-    state.refresh(entries, Instant::now());
+    state.refresh(crate::list_screen::prompts(entries), Instant::now());
     state.note_effects(NOW + at);
 }
 

@@ -1,17 +1,18 @@
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime};
 
 use anyhow::Result;
+use command_center_api::Update;
 use ratatui::{Terminal, backend::Backend};
 
 use crate::{
     command_center_page::CommandCenterPage, command_center_view, list_clock::ListClock,
-    list_state::ListState, queue_folder::QueueFolder, queue_units,
+    list_state::ListState,
 };
 
 pub fn list_pass<B>(
     terminal: &mut Terminal<B>,
     page: CommandCenterPage,
-    queue: &QueueFolder,
+    update: Option<Update>,
     state: &mut ListState,
     clock: &mut ListClock,
     mut now: impl FnMut() -> Instant,
@@ -24,38 +25,34 @@ where
     let start = now();
     let wall_now = wall_clock();
     let effects_millis = clock.effects_millis(start);
+    let mut have_entries = state.effects().has_baseline();
+    if let Some(update) = update {
+        if update.interrupted
+            || state
+                .selected()
+                .is_some_and(|p| update.changed_prompts.contains(p.target.id()))
+        {
+            state.cancel_held_answer(start);
+        }
+        if let Some(snapshot) = update.snapshot {
+            have_entries |= !snapshot.stale;
+            state.apply_snapshot(snapshot, start);
+        }
+        state.note_approvals(update.notices, effects_millis);
+        for (id, judgment) in update.departures {
+            state.note_judgment_of_left_entry(&id, &judgment, effects_millis);
+            if state.draft_entry_that_left() == Some(&id) {
+                state.show_judgment_of_left_draft(Some(judgment));
+            }
+        }
+    }
     if clock.is_read_due(start) {
-        let wall_epoch = wall_now
-            .duration_since(UNIX_EPOCH)
-            .map_or(0, |since| since.as_secs());
-        let cleanup = queue.remove_leftovers();
-        queue.prune_notifications(wall_epoch)?;
-        state.refresh_queue(queue.waiting()?, queue.notifications(wall_epoch)?, start);
-        let refresh_error = match queue.judge_approvals() {
-            Ok(approvals) => {
-                state.note_approvals(approvals, effects_millis);
-                cleanup
-                    .err()
-                    .map(|error| format!("Queue cleanup failed: {error:#}"))
-            }
-            Err(error) => Some(format!("Cannot read judge approvals: {error:#}")),
-        };
-        state.show_refresh_error(refresh_error);
-        for id in state.entries_that_left() {
-            if let Some(judgment) = queue.judgment_of(&id) {
-                state.note_judgment_of_left_entry(&id, &judgment, effects_millis);
-            }
-        }
-        state.show_mute(queue.pings_muted_until());
-        state.refresh_sessions(queue)?;
-        state.show_queue_stopped(queue_units::is_stopped());
-        if let Some(id) = state.draft_entry_that_left().map(str::to_owned) {
-            state.show_judgment_of_left_draft(queue.judgment_of(&id));
-        }
         clock.note_read(now());
     }
     state.update_pressed_look(start);
-    state.note_effects(effects_millis);
+    if have_entries {
+        state.note_effects(effects_millis);
+    }
     let mut drawn_pane = None;
     terminal.draw(|frame| {
         drawn_pane = command_center_view::draw(frame, page, state, wall_now, effects_millis);

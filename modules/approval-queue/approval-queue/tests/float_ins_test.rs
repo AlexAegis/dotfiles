@@ -170,6 +170,13 @@ fn should_swap_the_event_of_the_prompt_for_the_decision_of_the_owner() {
         renote(
             &mut state,
             vec![prompt_with("1-1", judged(Verdict::Capped))],
+            900,
+        );
+        assert!(stack(&buffer_at(&state, 900)).concat().contains("SAFE"));
+        state.confirm_answer("1-1");
+        renote(
+            &mut state,
+            vec![prompt_with("1-1", judged(Verdict::Capped))],
             1_000,
         );
         let swapped = stack(&buffer_at(&state, 1_000 + LANDED));
@@ -188,6 +195,7 @@ fn should_add_no_event_for_a_decision_on_a_prompt_whose_event_left() {
     );
     let pressed_at = Instant::now() + Duration::from_secs(5);
     assert!(answer_without_release(&mut state, Key::Character('a'), pressed_at).is_some());
+    state.confirm_answer("1-1");
     let at = FLOAT_IN_LIFETIME_MILLIS + 100;
     renote(
         &mut state,
@@ -224,4 +232,31 @@ fn should_keep_at_most_5_events_with_the_oldest_at_the_top() {
     assert!(!float_ins.animates(2_000 + 400));
     float_ins.discard_old(1_000 + FLOAT_IN_LIFETIME_MILLIS);
     assert_eq!(float_ins.shown(0).count(), 1);
+}
+
+#[test]
+fn should_keep_burst_approvals_visible_for_full_lifetime_before_queued_overflow() {
+    let mut float_ins = FloatIns::default();
+    for index in 1..=10 {
+        float_ins.add(&format!("{index}-1"), Badge::ApprovedByJudge, 1_000);
+    }
+    let ids = |items: &FloatIns, at: u64| -> Vec<String> {
+        items.shown(at).map(|item| item.entry_id.clone()).collect()
+    };
+    assert_eq!(ids(&float_ins, 1_000), ["1-1", "2-1", "3-1", "4-1", "5-1"]);
+    let mut t = 1_000;
+    while t < 1_000 + FLOAT_IN_LIFETIME_MILLIS {
+        float_ins.discard_old(t);
+        let _ = float_ins.take_landing_sounds(t);
+        assert_eq!(
+            ids(&float_ins, t),
+            ["1-1", "2-1", "3-1", "4-1", "5-1"],
+            "at {t}"
+        );
+        t += 30;
+    }
+    let next = 1_000 + FLOAT_IN_LIFETIME_MILLIS;
+    float_ins.discard_old(next);
+    assert_eq!(ids(&float_ins, next), ["6-1", "7-1", "8-1", "9-1", "10-1"]);
+    assert!(float_ins.animates(next));
 }

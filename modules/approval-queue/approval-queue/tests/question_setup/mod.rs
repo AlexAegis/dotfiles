@@ -6,14 +6,41 @@
 use std::time::{Duration, Instant};
 
 use approval_queue::{
-    action::Action,
+    action::{Action, Response},
     answer::{Answer, Answers},
     entry::Entry,
     key::Key,
     list_state::ListState,
     listed_entry::ListedEntry,
 };
+use command_center_api::Selection;
 use serde_json::{Value, json};
+
+pub fn answered(state: &ListState, id: &str, answer: Response) -> Action {
+    let target = state
+        .entries()
+        .iter()
+        .find(|p| p.target.id() == id)
+        .unwrap()
+        .target
+        .clone();
+    Action::Answer { target, answer }
+}
+
+pub fn chosen(indices: &[usize], message: Option<&str>) -> Response {
+    Response::Allow {
+        answers: Some(
+            indices
+                .iter()
+                .map(|&i| Selection {
+                    choices: vec![i],
+                    typed: None,
+                })
+                .collect(),
+        ),
+        message: message.map(str::to_owned),
+    }
+}
 
 pub fn entry(tool: &str, input: &Value) -> Entry {
     Entry {
@@ -70,6 +97,11 @@ pub fn state_with(entries: Vec<Entry>) -> (ListState, Instant) {
         .map(|(index, entry)| ListedEntry {
             id: format!("1-{index}"),
             entry,
+        })
+        .map(|listed| {
+            listed
+                .prompt(command_center_api::ReadStatus::Initial)
+                .unwrap()
         })
         .collect();
     state.refresh(listed, start);

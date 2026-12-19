@@ -9,7 +9,7 @@ use std::{
 };
 
 use approval_queue::{
-    alert_settings::{AlertSettings, CadencePreset},
+    alert_settings::{AlertSettings, CadencePreset, SettingsFile},
     entry::Entry,
     queue_folder::QueueFolder,
 };

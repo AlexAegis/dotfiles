@@ -13,12 +13,11 @@ use crate::{
     entry_pane::draw_pane,
     entry_row::{draw_entry, draw_notification},
     entry_text::{SESSION_START, age, folder_name},
-    judge_deadlines::millis_of,
     list_clock::DrawClocks,
     list_state::{DrawnPane, ListState},
-    queue_folder,
     queue_item::QueueItemRef,
-    session_state::{Activity, ListedSession},
+    review::millis_of,
+    session::{Activity, ListedSession},
 };
 
 const KEYS: &str =
@@ -109,7 +108,7 @@ fn draw_list(
 ) {
     let mute = state
         .pings_muted_until()
-        .and_then(|until| queue_folder::muted_minutes(until, now));
+        .and_then(|until| command_center_api::muted_minutes(until, now));
     let count = state.item_count();
     let mut block = Block::bordered().title(format!(" approval-queue: {count} waiting "));
     // A stopped queue sends no pings, so the border leaves out the mute

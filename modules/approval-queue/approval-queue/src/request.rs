@@ -9,7 +9,7 @@ use crate::question_input::array_questions;
 pub const MAX_REQUEST_BYTES: usize = 65_536;
 pub const VERSION: u32 = 1;
 /// Longest title of a request, in characters.
-pub const MAX_TITLE_CHARACTERS: usize = 144;
+pub use command_center_api::MAX_TITLE_CHARACTERS;
 
 /// One permission prompt of a harness session, as the hook of the harness
 /// sends it.

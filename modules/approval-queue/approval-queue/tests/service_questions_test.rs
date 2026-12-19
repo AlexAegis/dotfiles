@@ -5,7 +5,7 @@ mod question_setup;
 use std::{fs, os::fd::OwnedFd, thread, time::Duration};
 
 use approval_queue::{
-    action::Action, key::Key, list_state::ListState, listed_entry::ListedEntry,
+    CommandCenter, action::Action, key::Key, list_state::ListState, listed_entry::ListedEntry,
     queue_folder::QueueFolder,
 };
 use end_to_end_setup::{LINE_WAIT, ServedHook, USER};
@@ -123,10 +123,11 @@ fn should_preserve_commas_and_option_order_from_list_to_client() {
         json!({"One?":["a, b"],"Several?":["x, y","z","own, text"]}),
         json!({"One?":"a, b","Several?":"x, y, z, own, text"}),
     ] {
-        let (runtime, queue, hook, entry) = prompt(&line);
+        let (runtime, queue, hook, _) = prompt(&line);
+        let window = CommandCenter::new(queue).open_window().unwrap();
         let mut state = ListState::default();
         let mut time = hook.connected;
-        state.refresh(vec![entry], time);
+        state.apply_snapshot(window.receive(LINE_WAIT).unwrap().snapshot.unwrap(), time);
         time += Duration::from_secs(2);
         for key in ['1', '\n', '2', '1', 't'] {
             state.press(
@@ -141,12 +142,16 @@ fn should_preserve_commas_and_option_order_from_list_to_client() {
         type_text(&mut state, "own, text", time);
         state.press(Key::Enter, time);
         time += Duration::from_secs(2);
-        let Some(Action::Answer { id, answer }) =
+        let Some(Action::Answer { target, answer }) =
             answer_without_release(&mut state, Key::Enter, time)
         else {
             panic!("missing list answer")
         };
-        queue.answer(&id, &answer).unwrap();
+        window.submit(answer.command(target)).unwrap();
+        assert_eq!(
+            window.close(LINE_WAIT)[0].outcome,
+            command_center_api::Outcome::Recorded
+        );
         assert_eq!(reply(hook), json!({"behavior":"allow","answers":expected}));
         check_cleanup(&runtime);
         line.as_object_mut().unwrap().remove("answer_format");
@@ -155,21 +160,29 @@ fn should_preserve_commas_and_option_order_from_list_to_client() {
 
 #[test]
 fn should_decline_without_answers() {
-    let (runtime, queue, hook, entry) = prompt(&request());
+    let (runtime, queue, hook, _) = prompt(&request());
+    let window = CommandCenter::new(queue).open_window().unwrap();
     let mut state = ListState::default();
-    state.refresh(vec![entry], hook.connected);
+    state.apply_snapshot(
+        window.receive(LINE_WAIT).unwrap().snapshot.unwrap(),
+        hook.connected,
+    );
     let time = hook.connected + Duration::from_secs(2);
     state.press(Key::Character('m'), time);
     type_text(&mut state, "revise", time);
     state.press(Key::Enter, time);
-    let Some(Action::Answer { id, answer }) = answer_without_release(
+    let Some(Action::Answer { target, answer }) = answer_without_release(
         &mut state,
         Key::Character('d'),
         time + Duration::from_secs(2),
     ) else {
         panic!("missing decline")
     };
-    queue.answer(&id, &answer).unwrap();
+    window.submit(answer.command(target)).unwrap();
+    assert_eq!(
+        window.close(LINE_WAIT)[0].outcome,
+        command_center_api::Outcome::Recorded
+    );
     assert_eq!(reply(hook), json!({"behavior":"deny","message":"revise"}));
     check_cleanup(&runtime);
 }

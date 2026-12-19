@@ -141,7 +141,7 @@ impl Answer {
                     && questions.iter().all(|question| {
                         values
                             .get(&question.question)
-                            .is_some_and(|parts| question.accepts(parts))
+                            .is_some_and(|parts| question_accepts(question, parts))
                     })
             }
             (AnswerFormat::Joined, Some(Answers::Joined(values)), Some(questions)) => {
@@ -154,4 +154,15 @@ impl Answer {
         ensure!(valid, "Answers do not match the request");
         Ok(())
     }
+}
+
+fn question_accepts(question: &command_center_api::question::Question, values: &[String]) -> bool {
+    let Some((_, marked)) = values.split_last() else {
+        return false;
+    };
+    let mut options = question.options.iter();
+    (question.multi_select || marked.is_empty())
+        && marked
+            .iter()
+            .all(|label| options.any(|option| option.label == *label))
 }

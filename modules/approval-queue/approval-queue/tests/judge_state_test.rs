@@ -1,6 +1,6 @@
 use approval_queue::{
     judge_lines::{GivenVerdict, JudgeLine, ServiceLine, Verdict},
-    judge_state::{JudgeEvent, JudgeState, JudgeStep, Judgment},
+    judge_state::{JudgeEvent, JudgeState, JudgeStep, JudgeTransition, Judgment},
 };
 use serde_json::json;
 
@@ -75,24 +75,24 @@ fn should_send_go_at_a_slot_and_skip_after_the_slot_wait() {
 }
 
 #[test]
-fn should_count_each_message_as_a_flash_in_review() {
-    for judging in [false, true] {
-        assert_eq!(
-            review(judging, 1).next(&JudgeEvent::Line(JudgeLine::Message)),
-            Some(step(review(judging, 2), None))
-        );
-    }
+fn should_count_each_message_only_after_go() {
+    let message = JudgeEvent::Line(JudgeLine::Message);
+    assert_eq!(review(false, 0).next(&message), None);
+    assert_eq!(
+        review(true, 1).next(&message),
+        Some(step(review(true, 2), None))
+    );
 }
 
 #[test]
-fn should_take_the_verdict_in_review() {
-    for judging in [false, true] {
-        for verdict in [Verdict::Capped, Verdict::Suspicious, Verdict::Dangerous] {
-            assert_eq!(
-                review(judging, 0).next(&JudgeEvent::Line(JudgeLine::Verdict(given(verdict)))),
-                Some(step(JudgeState::Judged(given(verdict)), None))
-            );
-        }
+fn should_take_the_verdict_only_after_go() {
+    for verdict in [Verdict::Capped, Verdict::Suspicious, Verdict::Dangerous] {
+        let event = JudgeEvent::Line(JudgeLine::Verdict(given(verdict)));
+        assert_eq!(review(false, 0).next(&event), None);
+        assert_eq!(
+            review(true, 0).next(&event),
+            Some(step(JudgeState::Judged(given(verdict)), None))
+        );
     }
 }
 

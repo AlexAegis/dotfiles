@@ -3,6 +3,44 @@ use std::{env, fs, process::Command};
 use super::{ListLoop, assert_shows, entry, queue};
 
 #[test]
+fn should_take_the_first_snapshot_as_baseline_after_an_empty_poll() {
+    use super::{CommandCenterPage, GivenVerdict, JudgeState, Judgment, Verdict, list_pass};
+    use std::time::SystemTime;
+    let (_runtime, queue) = queue();
+    let waiting = queue.add(&entry("Bash")).unwrap();
+    queue
+        .set_judgment(
+            waiting.id(),
+            &Judgment {
+                state: JudgeState::Judged(GivenVerdict {
+                    verdict: Verdict::Dangerous,
+                    reason: String::new(),
+                    summary: String::new(),
+                }),
+                at: 1,
+            },
+        )
+        .unwrap();
+    let mut list = ListLoop::new();
+    list_pass(
+        &mut list.terminal,
+        CommandCenterPage::Queue,
+        None,
+        &mut list.state,
+        &mut list.list_clock,
+        || list.moving_clock.tick(),
+        SystemTime::now,
+    )
+    .unwrap();
+    for millis in [500, 1000, 1500] {
+        list.moving_clock.now.set(list.moving_clock.after(millis));
+        list.pass(&queue);
+        assert_eq!(list.state.effects().float_ins().shown(millis).count(), 0);
+        assert_eq!(list.state.take_sounds(), []);
+    }
+}
+
+#[test]
 fn should_show_refresh_errors_only_in_the_footer_until_recovery() {
     const CHILD: &str = "TEST_QUEUE_REFRESH_ERRORS";
     if env::var_os(CHILD).is_none() {

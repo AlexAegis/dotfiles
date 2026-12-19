@@ -98,6 +98,8 @@ fn should_show_the_answer_in_place_of_the_age() {
         let (mut state, later) = state_with(vec![push()]);
         state.press(Key::Character(key), later);
         assert!(state.due_answer(later + SAME_KEY_WINDOW).is_some());
+        assert_shows(&screen(&state, 5), "  pending││");
+        state.confirm_answer("1-1");
         assert_shows(&screen(&state, 5), &format!("  {shown}││"));
     }
 }

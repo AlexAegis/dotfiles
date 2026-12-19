@@ -5,7 +5,7 @@ use std::time::{Duration, Instant, UNIX_EPOCH};
 
 use approval_queue::{
     action::Action,
-    answer::Answer,
+    action::Response as Answer,
     buttons::AnswerButton,
     judge_lines::{GivenVerdict, Verdict},
     judge_state::{JudgeState, Judgment},
@@ -55,7 +55,7 @@ fn in_review(messages: u32) -> JudgeState {
 fn refreshed(listed: Vec<ListedEntry>) -> (ListState, Instant) {
     let start = Instant::now();
     let mut state = ListState::default();
-    state.refresh(listed, start);
+    state.refresh(list_screen::prompts(listed), start);
     (state, start + Duration::from_secs(5))
 }
 
@@ -79,11 +79,12 @@ fn quiet_keys() -> [(char, Action); 4] {
 }
 
 #[test]
-fn should_take_both_answer_keys_throughout_an_opencode_review() {
+fn should_take_both_answer_keys_throughout_a_legacy_opencode_review() {
     for state in [JudgeState::Waiting, in_review(0), dangerous()] {
         for (key, answer) in [('a', Answer::ALLOW), ('d', Answer::Deny { message: None })] {
             let mut listed = with_state(state.clone());
             listed.entry.host = "opencode".into();
+            listed.entry.mode = "default".into();
             listed.entry.tool = "OpenCode: shell (host)".into();
             let (mut list, later) = refreshed(vec![listed]);
             draw_at(&mut list, 0, later);
@@ -176,6 +177,47 @@ fn should_take_a_at_once_when_approve_turns_active_after_a_dangerous_verdict() {
 }
 
 #[test]
+fn should_reject_an_approval_queued_before_the_button_became_active() {
+    for key in [Key::Character('a'), Key::Enter] {
+        let (mut list, later) = refreshed(vec![with_state(dangerous())]);
+        draw_at(&mut list, 9_999, later);
+        list.note_keys_queued_since(later);
+        draw_at(&mut list, 10_000, later + Duration::from_millis(1));
+        assert_eq!(
+            answer_without_release(&mut list, key, later + Duration::from_secs(2)),
+            None
+        );
+        assert_eq!(list.answer_of("1-1"), None);
+    }
+}
+
+#[test]
+fn should_keep_a_decline_across_the_end_of_the_approval_delay() {
+    let (mut list, later) = refreshed(vec![with_state(dangerous())]);
+    draw_at(&mut list, 9_600, later);
+    list.press(Key::Character('d'), later);
+    let fire = later + Duration::from_millis(700);
+    draw_at(&mut list, 10_300, fire);
+    assert!(is_answer(
+        list.due_answer(fire).as_ref(),
+        &Answer::Deny { message: None }
+    ));
+}
+
+#[test]
+fn should_require_a_new_gesture_even_when_a_read_error_recovers_before_release() {
+    use command_center_api::ReadStatus;
+    let listed = with_state(JudgeState::NotJudged);
+    let (mut list, later) = refreshed(vec![listed.clone()]);
+    list.press(Key::Character('a'), later);
+    for status in [ReadStatus::Degraded, ReadStatus::Initial] {
+        list.refresh(vec![listed.clone().prompt(status).unwrap()], later);
+    }
+    assert_eq!(list.due_answer(later + Duration::from_secs(1)), None);
+    assert_eq!(list.answer_of("1-1"), None);
+}
+
+#[test]
 fn should_start_the_quiet_time_of_q_s_and_u_when_approve_turns_active() {
     for (key, action) in quiet_keys() {
         let (mut list, later) = refreshed(vec![with_state(dangerous())]);
@@ -214,7 +256,10 @@ fn should_take_d_during_the_fill_of_a_dangerous_verdict() {
 fn should_take_a_at_once_after_a_change_of_the_judge_state_of_the_selected_entry() {
     let (mut list, later) = refreshed(vec![with_state(JudgeState::Waiting)]);
     assert_eq!(list.press(Key::Character('d'), later), None);
-    list.refresh(vec![with_state(JudgeState::NoJudge)], later);
+    list.refresh(
+        list_screen::prompts(vec![with_state(JudgeState::NoJudge)]),
+        later,
+    );
     let approved = answer_without_release(
         &mut list,
         Key::Character('a'),
@@ -227,7 +272,10 @@ fn should_take_a_at_once_after_a_change_of_the_judge_state_of_the_selected_entry
 fn should_start_the_quiet_time_of_q_s_and_u_when_the_judge_state_of_the_selected_entry_changes() {
     for (key, action) in quiet_keys() {
         let (mut list, later) = refreshed(vec![with_state(JudgeState::Waiting)]);
-        list.refresh(vec![with_state(JudgeState::NoJudge)], later);
+        list.refresh(
+            list_screen::prompts(vec![with_state(JudgeState::NoJudge)]),
+            later,
+        );
         let early = later + Duration::from_millis(900);
         assert_eq!(list.press(Key::Character(key), early), None, "{key}");
         assert_eq!(list.notice(), Some(NOT_QUIET), "{key}");
@@ -244,7 +292,7 @@ fn should_keep_the_quiet_time_of_q_at_a_message_of_the_judge() {
         state: in_review(1),
         at: VERDICT_AT + 500,
     });
-    list.refresh(vec![listed], later);
+    list.refresh(list_screen::prompts(vec![listed]), later);
     let early = later + Duration::from_millis(100);
     assert_eq!(list.press(Key::Character('q'), early), Some(Action::Quit));
 }
@@ -261,7 +309,7 @@ fn draft_on_dangerous() -> (ListState, Instant) {
 #[test]
 fn should_keep_the_draft_and_show_that_the_judge_declined_when_its_entry_left_declined() {
     let (mut list, later) = draft_on_dangerous();
-    list.refresh(vec![with_state(declined())], later);
+    list.refresh(list_screen::prompts(vec![with_state(declined())]), later);
     list.refresh(Vec::new(), later + Duration::from_millis(250));
     assert_eq!(list.message(), Some("wait"));
     assert_eq!(

@@ -4,33 +4,21 @@ use anyhow::Result;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    display_text::user_text,
     request::VERSION,
     session_state::{MAX_SECONDS_AHEAD, latest_sent_at},
 };
 
 mod parse;
 pub(crate) mod store;
-pub(crate) mod view;
 
 pub const MAX_BODY_BYTES: usize = 8_192;
 pub const TOMBSTONE_TTL_SECS: u64 = 60;
 pub const LOCAL_DISMISS_TTL_SECS: u64 = 86_400;
 pub const MAX_TTL_SECS: u64 = 86_400;
 
-/// Content shown for an active notification.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct NotificationContent {
-    pub host: String,
-    pub title: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub body: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub session: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub folder: Option<String>,
-}
-
+pub use command_center_api::notification::{
+    ActiveNotification, ListedNotification, NotificationContent,
+};
 /// How an active notification report specifies its lifetime.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ReportedLifetime {
@@ -186,33 +174,6 @@ impl NotificationOutcome {
             NotificationStatus::DismissedLocally { .. } => Self::Kept,
         }
     }
-}
-
-/// Active notification fields exposed to the command center and tray.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ActiveNotification {
-    pub user: String,
-    pub user_is_verified: bool,
-    pub created_at: u64,
-    pub created_at_millis: u64,
-    pub incident_sent_at: u64,
-    pub content: NotificationContent,
-}
-
-impl ActiveNotification {
-    /// The name of the user on one line, after `?` when unverified.
-    #[must_use]
-    pub fn user_text(&self) -> String {
-        user_text(&self.user, self.user_is_verified)
-    }
-}
-
-/// Active notification paired with its storage key and sender-chosen ID.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ListedNotification {
-    pub key: String,
-    pub id: String,
-    pub notification: ActiveNotification,
 }
 
 impl StoredNotification {

@@ -14,8 +14,8 @@ hook of a session -> /run/approval-queue/request.sock -> approval-queue@.service
 - systemd starts one `approval-queue-serve` process for each connection to the
   socket, at most 64 at a time and 48 for one user. The process reads one
   request line, stores it as an entry and waits.
-- The list shows the entries. An answer becomes an answer file. The process of
-  that entry replies with it and ends.
+- The [backend](design.md#backend-and-clients) supplies the list with snapshots
+  and records decisions. The service replies with the first answer and ends.
 - When the hook closes its connection, the entry leaves the queue. The prompt
   got its answer in the terminal, or its session ended.
 - Of the home folders, the process sees only the folder of its binary. Of
@@ -104,7 +104,7 @@ right one.
     inside). `d` or Enter on the focused `Dismiss` button dismisses it locally
     with the same key-release and focus-loss rules as prompt answers. `a` and
     `m` show a notice instead.
-  - The command of a `Bash` call has the colors of a shell script.
+  - Shell commands have the colors of a shell script.
   - The content of a `Write` call has the colors of the language that the
     extension of its file names, from the default syntaxes of `syntect`. A
     TypeScript file has the colors of JavaScript. The content of a file with
@@ -120,8 +120,8 @@ right one.
     content with a line above 4096 bytes has no colors. After 250 ms, the lines
     that follow have none. The list keeps the lines of the last prompt that it
     drew, so it colors a long script one time and not at each draw.
-- The list reads the files of the queue again 250 ms after its last read
-  ended. While something moves, the list draws every 30 ms: a press, the fill
+- The backend reads the queue 250 ms after its last read and after a command.
+  While something moves, the list draws every 30 ms: a press, the fill
   of `Decline`, a review, a pending title and each motion of
   [Motion](#motion). While only the border of a focused button moves, it draws
   every 80 ms.
@@ -443,9 +443,9 @@ sounds of the freedesktop theme through `canberra-gtk-play`:
 | small    | `audio-volume-change` |
 | large    | `dialog-warning`      |
 
-- The list sends each sound to `sounds.socket` in the queue folder when the
-  float-in lands. A list that sees the landing 1 second late or later sends
-  none.
+- When a float-in lands, the list requests a sound. The backend sends it to
+  `sounds.socket` in the queue folder. A list that sees the landing 1 second
+  late or later requests none.
 - The service starts the player and does not wait for it. It plays the same
   sound of a prompt one time in 2 seconds, so two open lists give one sound.
 - One sound plays at a time. A sound that comes while another plays is
@@ -549,8 +549,8 @@ Lines of the hook after the request, each at most 2048 bytes with the newline:
 
 - `reason`: at most 200 characters. `summary`: at most 400 characters.
   Neither has a character of the Unicode categories Cc and Cf.
-- For a nonblank `Bash` command from `claude-code` in `auto` mode, `go` can
-  include `safe_approval`: 32 random lowercase hexadecimal digits. Only a
+- For a delegated shell request, `go` can include `safe_approval`: 32 random
+  lowercase hexadecimal digits. Only a
   `safe` verdict echoes that field:
   `{"judge":"verdict","verdict":"safe","reason":"","summary":"","safe_approval":"<token>"}`.
   Without a token, send `capped` for `safe`.
@@ -575,11 +575,20 @@ approval once. If it wins, `{"judge":"approved"}` is the entire reply. An
 earlier answer wins even if the judge disagrees. A storage error returns the
 prompt to the owner as `capped`. No approval changes a permission rule.
 
-For `host: "opencode"`, the service sends `{"judge":"go","manual_decline":true}`
-when a slot is free. The verdict is advisory. Both buttons stay active until
-the owner answers. No verdict starts a countdown or answers the prompt.
+The service offers one-time approval in these cases:
 
-States in the list and button behavior for other hosts:
+- `claude-code`: a nonblank `Bash` command in `auto` mode.
+- `opencode`: a bound `OpenCode: shell (sandbox)` request in `safe-once`
+  mode. The action must be `aegis_hook_ask`. The sole resource must match
+  the full nonblank command. Execution must specify a sandbox and an absolute
+  working directory. The connector checks the native call and execution plan.
+
+For `opencode`, `go` includes `manual_decline: true` even with a token.
+Rejection can affect other requests in the same message. `review` uses the
+same controls as `safe-once` without a token. Legacy `default` reviews keep
+both buttons active until the owner answers.
+
+States and controls for new reviews. Fills apply only to timed declines:
 
 | State                   | Until                                       | Approve             | Decline                               |
 | ----------------------- | ------------------------------------------- | ------------------- | ------------------------------------- |
@@ -598,8 +607,8 @@ States in the list and button behavior for other hosts:
 - A prompt without a judge, such as one of a hook before the judge, has the
   state `none` after the 2 seconds, with active buttons.
 
-Deadlines for other hosts, from the time of the verdict, even when no list is
-open:
+Deadlines for single-request declines (`claude-code`), from the verdict time,
+even when no list is open:
 
 - `dangerous`: the service declines the prompt after 12.5 seconds.
 - `suspicious` in the auto modes: the service declines it after 65 seconds.
@@ -751,16 +760,18 @@ Dismissed payload (`"state":"dismissed"`): `version`, `kind`, `state`, `id`,
 
 ## Files
 
-`$XDG_RUNTIME_DIR/approval-queue`, for the owner only. An `<id>` is the time of
-the add in nanoseconds since 1970 and the process ID, so the IDs sort by age. A
-process gives a locked file its final name only after it took the lock and
-wrote the content, so no reader takes the new file for the leftover of a
-process that ended. A temporary file without a lock goes only after 60 seconds:
-its process takes the lock right after it creates the file.
+`$XDG_RUNTIME_DIR/approval-queue`, for the owner only. A prompt `<id>` is the
+add time in nanoseconds since 1970, the process ID and `-2`. A list `<id>` has
+no `-2`. IDs sort by age. A process gives a locked file its final name only
+after it took the lock and wrote the content, so no reader takes the new file
+for the leftover of a process that ended. A temporary file without a lock goes
+only after 60 seconds: its process takes the lock right after it creates the
+file.
 
 - `entries/<id>.json`: one waiting prompt. Its service process keeps a lock on
-  the file. The list and `approval-queue-notify` remove an entry file that no
-  process locks.
+  the file. The backend removes an unlocked entry under its decision lock.
+- `decisions/<id>`: the [decision lock](design.md#decision-lock) for judgment
+  updates, answer validation, linking and removal of the entry.
 - `titles/<id>`: the later title of that entry, when its hook sent one. The
   service process removes it with the entry.
 - `title-calls/<id>`: `pending` while the hook of that entry writes its title,
@@ -813,12 +824,19 @@ exists.
 
 - The build uses the target folder `$XDG_CACHE_HOME/approval-queue/target`, so
   the module folder gets no `target` folder.
-- The units and the `aegis_command_center` script start the programs by
-  absolute path. The install step puts the bin folder on `PATH` only so that
-  cargo prints no warning about it.
+- The installer builds and checks all three programs in a staging folder.
+  If the queue is busy, finish pending prompts, close the windows and run
+  `pont -fx approval-queue` again.
+- The installer stops the notifier and socket, moves `bin` to `bin.previous`
+  and checks for new requests and running programs before switching folders.
+  It restores the previous set on failure when the queue is idle. After an
+  interruption, rerun the installer. It resumes startup with the published
+  set. During a rollback, `bin.rollback` keeps that set until the last
+  check for running programs passes. If only the backup exists, the
+  installer restores it.
 
-Update the service, list and notifier together. Reopen all lists before sending
-`open` reports. An older reader can remove a state file it cannot parse.
+Reopen the list after the update before sending `open` reports. An older
+reader can remove a state file it cannot parse.
 
 A session needs the hook of its harness to send its prompts. For Claude Code,
 that is `approval-queue.ts` of the `ai-prompts` module.
@@ -860,7 +878,7 @@ service process of each waiting prompt and the tray program. No new prompt comes
 to the queue. Each waiting prompt stays in the terminal of its session. An
 open list stays open. While the socket is gone, the lower border of the list
 shows `queue stopped`. With no prompt, the right part shows the first command
-below. The list looks for the socket file and does not connect: each
+below. The backend looks for the socket file and does not connect: each
 connection starts a service process. A socket file that a crash of the user
 manager left behind counts as a running queue.
 
@@ -916,17 +934,20 @@ The second command waits. The command center shows its request. An answer there
 prints the reply and ends the command. The third command reports an idle session
 without a reply. Send `"state":"ended"` to clear it. The fourth and fifth
 commands send and remotely dismiss a notification using millisecond timestamps.
-`cargo test` in `approval-queue` tests the request form, the files of the
+
+In `approval-queue`,
+`cargo build --locked --no-default-features --bin approval-queue-serve`
+builds the service alone. `cargo test --locked -p command_center_backend`
+exercises the [window contract](design.md#window-contract) without a desktop.
+`cargo test --locked --workspace` tests the request form, the files of the
 queue, whole connections, the keys of the list and what the list draws. The
-tests give the list its terminal events directly. Ten tests run the list in a
-pseudo terminal through `setsid`, without a controlling terminal, so a change
-of the window size sends no SIGWINCH. They run a service process for each
-connection of a stand-in hook. Seven of them answer the query of the list for
-key releases. Six of these send keys in the form of the keyboard protocol of
-kitty. Three of the six send the key sequences of `ghostty`: a held Enter as
-repeated presses, and a release of Enter 20 ms before the focus loss. One
-ignores the push of the flags and holds `a`. An eighth holds `a` without the
-protocol. No test covers the bracketed paste and focus reporting modes of a real
+tests send events directly or run the list in a pseudo terminal through
+`setsid`. Without a controlling terminal, a resize sends no SIGWINCH.
+The terminal tests run a service process for each connection of a stand-in
+hook. They check automatic approval in two windows, key holds with and without
+the kitty keyboard protocol and key sequences from `ghostty`: repeated presses
+of Enter and a release of Enter 20 ms before focus loss.
+No test covers the bracketed paste and focus reporting modes of a real
 terminal. The tests of `approval-queue-notify` run it with stand-ins for
 `busctl` and `systemd-run`. The tests of the sounds start a stand-in for
 `canberra-gtk-play`, so no test plays a sound. The tests of the tray run it on a

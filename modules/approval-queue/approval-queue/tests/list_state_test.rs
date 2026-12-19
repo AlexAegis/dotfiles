@@ -3,7 +3,9 @@ mod list_state_setup;
 
 use std::time::Instant;
 
-use approval_queue::{action::Action, answer::Answer, key::Key, list_state::SAME_KEY_WINDOW};
+use approval_queue::{
+    action::Action, action::Response as Answer, key::Key, list_state::SAME_KEY_WINDOW,
+};
 use key_taps::answer_without_release;
 use list_state_setup::{assert_answers, entries, milliseconds, selected_id, state_with, typed};
 

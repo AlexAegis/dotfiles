@@ -4,7 +4,6 @@ use std::{thread, time::Duration};
 
 use approval_queue::{
     answer::Answer,
-    button_looks::ButtonLooks,
     judge_state::{JudgeState, Judgment},
     outcome::Outcome,
 };
@@ -42,10 +41,10 @@ fn should_leave_an_opencode_permission_to_the_owner_even_after_a_dangerous_verdi
         queue.advance_to(70_000);
         hook.no_line_for(SILENCE);
         let listed = queue.waiting();
-        assert_eq!(
-            ButtonLooks::of(&listed[0].entry, START + 70_000),
-            ButtonLooks::default()
-        );
+        let actions = listed[0].entry.actions();
+        assert!(actions.can_approve(START + 70_000));
+        assert!(actions.decline);
+        assert!(actions.deadline.is_none());
         queue.folder.answer(&listed[0].id, &Answer::ALLOW).unwrap();
         assert_eq!(hook.line(), r#"{"behavior":"allow"}"#);
         assert_eq!(hook.outcome(), Outcome::Answered(Answer::ALLOW));
@@ -87,20 +86,19 @@ fn should_give_the_prompt_of_a_hook_without_a_judge_active_buttons_after_2_secon
                 at: START,
             })
         );
-        assert_ne!(
-            ButtonLooks::of(&listed[0].entry, START),
-            ButtonLooks::default()
-        );
+        let waiting_actions = listed[0].entry.actions();
+        assert!(!waiting_actions.can_approve(START));
+        assert!(!waiting_actions.decline);
         queue.advance_to(1_999);
         thread::sleep(SILENCE);
         assert_eq!(judge_state_of_first(&queue), Some(JudgeState::Waiting));
         queue.advance_to(2_000);
         queue.wait_until(|queue| judge_state_of_first(queue) == Some(JudgeState::NoJudge));
         let listed = queue.waiting();
-        assert_eq!(
-            ButtonLooks::of(&listed[0].entry, START + 2_000),
-            ButtonLooks::default()
-        );
+        let active_actions = listed[0].entry.actions();
+        assert!(active_actions.can_approve(START + 2_000));
+        assert!(active_actions.decline);
+        assert!(active_actions.deadline.is_none());
         queue.folder.answer(&listed[0].id, &Answer::ALLOW).unwrap();
         assert_eq!(hook.line(), r#"{"behavior":"allow"}"#);
     });

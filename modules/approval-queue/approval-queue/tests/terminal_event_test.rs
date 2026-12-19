@@ -2,7 +2,7 @@ use std::time::{Duration, Instant};
 
 use approval_queue::{
     action::Action,
-    answer::Answer,
+    action::Response as Answer,
     entry::Entry,
     list_state::{ListState, SAME_KEY_WINDOW},
     listed_entry::ListedEntry,
@@ -11,7 +11,7 @@ use approval_queue::{
 use ratatui::crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
 use serde_json::Map;
 
-fn listed(id: &str) -> ListedEntry {
+fn listed(id: &str) -> command_center_api::Prompt {
     ListedEntry {
         id: id.to_owned(),
         entry: Entry {
@@ -32,6 +32,8 @@ fn listed(id: &str) -> ListedEntry {
             judge: None,
         },
     }
+    .prompt(command_center_api::ReadStatus::Initial)
+    .unwrap()
 }
 
 fn list_with_2_entries_and_a_time_after_its_quiet_time() -> (ListState, Instant) {
@@ -60,7 +62,7 @@ fn should_answer_on_a_plain_key() {
     assert_eq!(
         answer_after_press(&mut state, plain('a'), now),
         Some(Action::Answer {
-            id: "1-1".to_owned(),
+            target: listed("1-1").target,
             answer: Answer::ALLOW
         })
     );
@@ -179,7 +181,7 @@ fn should_quit_only_1_second_after_the_window_got_the_focus_but_answer_without_a
     assert_eq!(
         answer_after_press(&mut state, plain('a'), now + Duration::from_millis(1)),
         Some(Action::Answer {
-            id: "1-1".to_owned(),
+            target: listed("1-1").target,
             answer: Answer::ALLOW
         })
     );
@@ -220,7 +222,7 @@ fn should_take_no_key_into_an_open_message_right_after_the_window_got_the_focus(
     assert_eq!(
         answer_after_press(&mut state, plain('d'), now + Duration::from_millis(3500)),
         Some(Action::Answer {
-            id: "1-1".to_owned(),
+            target: listed("1-1").target,
             answer: Answer::Deny {
                 message: Some("xy".to_owned())
             }

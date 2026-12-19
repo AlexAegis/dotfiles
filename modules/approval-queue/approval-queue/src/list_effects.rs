@@ -1,22 +1,18 @@
-use std::{
-    collections::{BTreeMap, BTreeSet, HashMap},
-    mem,
-};
+use std::{collections::HashMap, mem};
 
 use crate::{
-    answer::Answer,
+    Prompt,
+    action::Response,
     effects::{FLASH_MILLIS, TITLE_WAVE_MILLIS},
     float_in_sound::SoundRequest,
     float_ins::FloatIns,
-    judge_state::{JudgeState, Judgment},
-    listed_entry::ListedEntry,
+    review::{JudgeState, Judgment},
     verdict_badge::{Badge, BadgeChange, BadgeFrame},
 };
 
 #[derive(Debug, Default)]
 pub struct ListEffects {
     noted: Option<HashMap<String, Noted>>,
-    noted_approvals: BTreeSet<String>,
     float_ins: FloatIns,
     badge_changes: HashMap<String, BadgeChange>,
     title_pops: HashMap<String, u64>,
@@ -33,29 +29,46 @@ struct Noted {
 }
 
 impl ListEffects {
-    pub(crate) fn note_approvals(&mut self, judgments: BTreeMap<String, bool>, now_millis: u64) {
-        self.noted_approvals.retain(|id| judgments.contains_key(id));
-        for (id, approved) in judgments {
-            if approved && self.noted_approvals.insert(id.clone()) {
-                self.float_ins.add(&id, Badge::ApprovedByJudge, now_millis);
-            }
+    pub(crate) fn has_baseline(&self) -> bool {
+        self.noted.is_some()
+    }
+
+    pub(crate) fn note_approvals(&mut self, approvals: Vec<String>, now_millis: u64) {
+        for id in approvals {
+            self.float_ins.add(&id, Badge::ApprovedByJudge, now_millis);
         }
     }
 
     pub fn note(
         &mut self,
-        entries: &[ListedEntry],
-        answered: &HashMap<String, Answer>,
+        entries: &[Prompt],
+        answered: &HashMap<String, Response>,
         now_millis: u64,
     ) {
         let before = self.noted.take();
         let mut noted = HashMap::new();
         for listed in entries {
-            let now = noted_of(listed, answered.get(&listed.id));
+            let now = noted_of(listed, answered.get(listed.target.id()));
             if let Some(before) = &before {
-                self.start_effects(&listed.id, before.get(&listed.id), &now, now_millis);
+                self.start_effects(
+                    listed.target.id(),
+                    before.get(listed.target.id()),
+                    &now,
+                    now_millis,
+                );
             }
-            noted.insert(listed.id.clone(), now);
+            noted.insert(listed.target.id().to_owned(), now);
+        }
+        for (id, answer) in answered {
+            if !noted.contains_key(id)
+                && before.as_ref().is_some_and(|prior| prior.contains_key(id))
+            {
+                let event = match answer {
+                    Response::Allow { .. } => Badge::Approved,
+                    Response::Deny { .. } => Badge::DeclinedByOwner,
+                };
+                self.float_ins.update(id, event, now_millis);
+            }
         }
         self.badge_changes.retain(|id, _| noted.contains_key(id));
         self.title_pops.retain(|id, _| noted.contains_key(id));
@@ -67,13 +80,13 @@ impl ListEffects {
     }
 
     #[must_use]
-    pub fn entries_that_left(&self, entries: &[ListedEntry]) -> Vec<String> {
+    pub fn entries_that_left(&self, entries: &[Prompt]) -> Vec<String> {
         let Some(noted) = &self.noted else {
             return Vec::new();
         };
         noted
             .keys()
-            .filter(|id| !entries.iter().any(|listed| listed.id == **id))
+            .filter(|id| !entries.iter().any(|listed| listed.target.id() == **id))
             .cloned()
             .collect()
     }
@@ -114,19 +127,26 @@ impl ListEffects {
     }
 
     #[must_use]
-    pub fn animates(&self, entries: &[ListedEntry], now_millis: u64) -> bool {
+    pub fn animates(&self, entries: &[Prompt], now_millis: u64) -> bool {
         self.float_ins.animates(now_millis)
             || entries.iter().any(|listed| {
-                listed.entry.title_pending
+                listed.details.title_pending
                     || matches!(
-                        Judgment::state_of(listed.entry.judge.as_ref()),
+                        Judgment::state_of(listed.details.judge.as_ref()),
                         JudgeState::InReview { judging: true, .. }
                     )
-                    || self.title_wave_elapsed(&listed.id, now_millis).is_some()
-                    || self.message_flash_elapsed(&listed.id, now_millis).is_some()
-                    || self.badge_changes.get(&listed.id).is_some_and(|change| {
-                        BadgeFrame::at(change.after, Some(change), now_millis).moves()
-                    })
+                    || self
+                        .title_wave_elapsed(listed.target.id(), now_millis)
+                        .is_some()
+                    || self
+                        .message_flash_elapsed(listed.target.id(), now_millis)
+                        .is_some()
+                    || self
+                        .badge_changes
+                        .get(listed.target.id())
+                        .is_some_and(|change| {
+                            BadgeFrame::at(change.after, Some(change), now_millis).moves()
+                        })
             })
     }
 
@@ -169,15 +189,15 @@ impl ListEffects {
     }
 }
 
-fn noted_of(listed: &ListedEntry, answer: Option<&Answer>) -> Noted {
-    let messages = match Judgment::state_of(listed.entry.judge.as_ref()) {
+fn noted_of(listed: &Prompt, answer: Option<&Response>) -> Noted {
+    let messages = match Judgment::state_of(listed.details.judge.as_ref()) {
         JudgeState::InReview { messages, .. } => Some(*messages),
         _ => None,
     };
     Noted {
-        verdict: Badge::verdict_of(&listed.entry),
-        event: Badge::event_of(&listed.entry, answer),
-        title: listed.entry.title.clone(),
+        verdict: Badge::verdict_of(&listed.details),
+        event: Badge::event_of(&listed.details, answer),
+        title: listed.details.title.clone(),
         messages,
     }
 }

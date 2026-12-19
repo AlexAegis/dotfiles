@@ -2,10 +2,9 @@
 
 use std::collections::BTreeSet;
 
-use crate::{
-    answer::{Answers, MAX_MESSAGE_CHARS},
-    question::Question,
-    request::AnswerFormat,
+use command_center_api::{
+    Selection,
+    question::{MAX_MESSAGE_CHARS, Question},
 };
 
 /// What the owner marked for one question: options, and an own answer.
@@ -23,8 +22,8 @@ pub enum Step {
     Refused(&'static str),
     /// The next question shows.
     Next,
-    /// Each question has its answer, by the text of the question.
-    Finished(Answers),
+    /// Choices and typed text in question order.
+    Finished(Vec<Selection>),
 }
 
 const NOTHING_MARKED: &str = "Mark an option with its number first, or give an own answer with t";
@@ -38,22 +37,19 @@ const ANSWER_TOO_LONG: &str =
 pub struct QuestionDraft {
     id: String,
     questions: Vec<Question>,
-    format: AnswerFormat,
     index: usize,
     marks: Vec<Marks>,
     text: Option<String>,
 }
 
 impl QuestionDraft {
-    /// Starts at the first question. The entry has at least one, as
-    /// `questions_of` reads them.
+    /// Starts at the first question of a nonempty form.
     #[must_use]
-    pub fn new(id: String, questions: Vec<Question>, format: AnswerFormat) -> Self {
+    pub fn new(id: String, questions: Vec<Question>) -> Self {
         let marks = vec![Marks::default(); questions.len()];
         Self {
             id,
             questions,
-            format,
             index: 0,
             marks,
             text: None,
@@ -149,19 +145,15 @@ impl QuestionDraft {
             self.index += 1;
             return Step::Next;
         }
-        let answers = self
-            .questions
-            .iter()
-            .enumerate()
-            .filter_map(|(index, question)| Some((question.question.clone(), self.answer(index)?)));
-        Step::Finished(match self.format {
-            AnswerFormat::Joined => Answers::Joined(
-                answers
-                    .map(|(key, parts)| (key, parts.join(", ")))
-                    .collect(),
-            ),
-            AnswerFormat::Arrays => Answers::Arrays(answers.collect()),
-        })
+        Step::Finished(
+            self.marks
+                .iter()
+                .map(|marks| Selection {
+                    choices: marks.picked.iter().copied().collect(),
+                    typed: marks.own.clone(),
+                })
+                .collect(),
+        )
     }
 
     /// Goes back to the question before. Returns false at the first one.

@@ -166,6 +166,7 @@ fn should_grey_answered_opencode_buttons_and_restore_them_if_storage_fails() {
             messages: 1,
         });
         listed.entry.host = "opencode".into();
+        listed.entry.mode = "default".into();
         let (mut state, now) = list_screen::shown_state_with(vec![listed.clone()]);
         let answer = key_taps::answer_without_release(&mut state, Key::Character(key), now);
         assert!(answer.is_some());
@@ -183,6 +184,23 @@ fn should_grey_answered_opencode_buttons_and_restore_them_if_storage_fails() {
             key_taps::answer_without_release(&mut state, Key::Character(key), retry),
             answer
         );
+    }
+}
+
+#[test]
+fn should_grey_answered_review_buttons_for_both_connectors() {
+    for (host, mode) in [("opencode", "review"), ("claude-code", "default")] {
+        let mut listed = with_state(JudgeState::Judged(given(Verdict::Capped)));
+        listed.entry.host = host.into();
+        listed.entry.mode = mode.into();
+        let (mut state, now) = list_screen::shown_state_with(vec![listed]);
+        let answer = key_taps::answer_without_release(&mut state, Key::Character('a'), now);
+        assert!(answer.is_some());
+        state.update_pressed_look(now + Duration::from_secs(2));
+        let answered = buffer_after(&state, 6_000);
+        for name in ["Approve", "Decline"] {
+            assert_eq!(backgrounds_of_row(&answered, name), [Color::Gray; 9]);
+        }
     }
 }
 

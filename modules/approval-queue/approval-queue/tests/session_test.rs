@@ -8,6 +8,7 @@ use std::{
 };
 
 use anyhow::Result;
+use approval_queue::session_state::SessionTransition;
 use approval_queue::{
     log_text,
     queue_folder::{MAX_SESSIONS_OF_USER, QueueFolder},

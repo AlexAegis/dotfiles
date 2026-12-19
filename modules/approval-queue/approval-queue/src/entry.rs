@@ -36,10 +36,6 @@ pub struct Entry {
 }
 
 impl Entry {
-    pub(crate) fn review_is_advisory(&self) -> bool {
-        self.host == "opencode"
-    }
-
     #[must_use]
     pub fn of(request: Request, received: u64, user_is_verified: bool) -> Self {
         Self {

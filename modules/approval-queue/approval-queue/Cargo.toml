@@ -1,10 +1,23 @@
-[package]
-name = "approval-queue"
+[workspace]
+members = ["crates/*"]
+default-members = [".", "crates/*"]
+resolver = "3"
+
+[workspace.package]
 version = "0.1.0"
 edition = "2024"
 publish = false
 
-[dependencies]
+[package]
+name = "approval-queue"
+description = "Socket service, terminal window and tray launchers"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[workspace.dependencies]
+command_center_api = { path = "crates/command_center_api" }
+command_center_backend = { path = "crates/command_center_backend" }
 anyhow = "1.0.104"
 ksni = { version = "0.3.7", default-features = false, features = ["async-io", "blocking"] }
 ping_throttle = { git = "https://github.com/AlexAegis/ping_throttle" }
@@ -27,16 +40,277 @@ serde_json = "1.0.154"
 syntect = { version = "5.3.0", default-features = false, features = ["default-syntaxes", "regex-fancy", "parsing"] }
 tachyonfx = { version = "=0.25.2", default-features = false, features = ["std"] }
 
-[lints.rust]
+tempfile = "3.27.0"
+
+[workspace.lints.rust]
 unsafe_code = "forbid"
 
-[lints.clippy]
+[workspace.lints.clippy]
 pedantic = { level = "warn", priority = -1 }
-# The library only serves the binaries of this package
 missing_errors_doc = "allow"
 
+[lints]
+workspace = true
+
+[features]
+default = ["tui", "tray"]
+tui = ["dep:command_center_tui"]
+tray = ["dep:command_center_tray"]
+
+[[bin]]
+name = "aegis_command_center"
+required-features = ["tui"]
+
+[[bin]]
+name = "approval-queue-notify"
+required-features = ["tray"]
+
+[dependencies]
+command_center_backend.workspace = true
+command_center_tui = { path = "crates/command_center_tui", optional = true }
+command_center_tray = { path = "crates/command_center_tray", optional = true }
+
 [dev-dependencies]
-rustix = { version = "1.1.6", features = ["fs", "pty", "termios"] }
-tempfile = "3.27.0"
+anyhow.workspace = true
+command_center_api.workspace = true
+command_center_backend = { workspace = true, features = ["test-support"] }
+ratatui.workspace = true
+serde_json.workspace = true
+rustix = { workspace = true, features = ["fs", "pty", "termios"] }
+tempfile.workspace = true
+ping_throttle.workspace = true
+serde.workspace = true
 # The stand-in for the desktop service that takes tray icons, in the tests
 zbus = { version = "5.19.0", default-features = false, features = ["async-io", "blocking-api"] }
+
+[[test]]
+name = "button_effects_test"
+required-features = ["tui"]
+
+[[test]]
+name = "button_keys_test"
+required-features = ["tui"]
+
+[[test]]
+name = "button_looks_test"
+required-features = ["tui"]
+
+[[test]]
+name = "buttons_test"
+required-features = ["tui"]
+
+[[test]]
+name = "command_center_page_test"
+required-features = ["tui"]
+
+[[test]]
+name = "command_center_view_test"
+required-features = ["tui"]
+
+[[test]]
+name = "command_center_window_test"
+required-features = ["tui", "tray"]
+
+[[test]]
+name = "entry_pane_layout_test"
+required-features = ["tui"]
+
+[[test]]
+name = "entry_pane_test"
+required-features = ["tui"]
+
+[[test]]
+name = "entry_row_test"
+required-features = ["tui"]
+
+[[test]]
+name = "entry_text_test"
+required-features = ["tui"]
+
+[[test]]
+name = "float_in_sounds_test"
+required-features = ["tui", "tray"]
+
+[[test]]
+name = "float_ins_test"
+required-features = ["tui"]
+
+[[test]]
+name = "held_answer_cancel_test"
+required-features = ["tui"]
+
+[[test]]
+name = "held_answer_end_to_end_test"
+required-features = ["tui"]
+
+[[test]]
+name = "held_answer_proof_test"
+required-features = ["tui"]
+
+[[test]]
+name = "held_answer_test"
+required-features = ["tui"]
+
+[[test]]
+name = "held_key_end_to_end_test"
+required-features = ["tui"]
+
+[[test]]
+name = "held_keys_test"
+required-features = ["tui"]
+
+[[test]]
+name = "hidden_buttons_test"
+required-features = ["tui"]
+
+[[test]]
+name = "highlight_test"
+required-features = ["tui"]
+
+[[test]]
+name = "input_wait_test"
+required-features = ["tui"]
+
+[[test]]
+name = "judge_end_to_end_test"
+required-features = ["tui"]
+
+[[test]]
+name = "judge_keys_test"
+required-features = ["tui"]
+
+[[test]]
+name = "judge_list_test"
+required-features = ["tui"]
+
+[[test]]
+name = "key_backlog_test"
+required-features = ["tui"]
+
+[[test]]
+name = "key_down_test"
+required-features = ["tui"]
+
+[[test]]
+name = "key_release_end_to_end_test"
+required-features = ["tui"]
+
+[[test]]
+name = "key_release_flags_test"
+required-features = ["tui"]
+
+[[test]]
+name = "key_routing_test"
+required-features = ["tui"]
+
+[[test]]
+name = "large_entry_draw_test"
+required-features = ["tui"]
+
+[[test]]
+name = "list_actions_test"
+required-features = ["tui"]
+
+[[test]]
+name = "list_clock_test"
+required-features = ["tui"]
+
+[[test]]
+name = "list_effects_test"
+required-features = ["tui"]
+
+[[test]]
+name = "list_input_test"
+required-features = ["tui"]
+
+[[test]]
+name = "list_pass_test"
+required-features = ["tui"]
+
+[[test]]
+name = "list_state_test"
+required-features = ["tui"]
+
+[[test]]
+name = "list_view_test"
+required-features = ["tui"]
+
+[[test]]
+name = "notification_end_to_end_test"
+required-features = ["tui"]
+
+[[test]]
+name = "notification_list_keys_test"
+required-features = ["tui"]
+
+[[test]]
+name = "notification_list_render_test"
+required-features = ["tui"]
+
+[[test]]
+name = "notify_test"
+required-features = ["tui", "tray"]
+
+[[test]]
+name = "pane_text_test"
+required-features = ["tui"]
+
+[[test]]
+name = "question_answer_test"
+required-features = ["tui"]
+
+[[test]]
+name = "question_test"
+required-features = ["tui"]
+
+[[test]]
+name = "queue_change_test"
+required-features = ["tui"]
+
+[[test]]
+name = "queue_folder_test"
+required-features = ["tui"]
+
+[[test]]
+name = "review_effects_test"
+required-features = ["tui"]
+
+[[test]]
+name = "service_questions_test"
+required-features = ["tui"]
+
+[[test]]
+name = "session_groups_test"
+required-features = ["tui"]
+
+[[test]]
+name = "sound_player_test"
+required-features = ["tray"]
+
+[[test]]
+name = "terminal_event_test"
+required-features = ["tui"]
+
+[[test]]
+name = "terminal_key_test"
+required-features = ["tui"]
+
+[[test]]
+name = "title_effects_test"
+required-features = ["tui"]
+
+[[test]]
+name = "tray_bus_test"
+required-features = ["tray"]
+
+[[test]]
+name = "tray_icons_test"
+required-features = ["tray"]
+
+[[test]]
+name = "typed_text_test"
+required-features = ["tui"]
+
+[[test]]
+name = "verdict_badge_test"
+required-features = ["tui"]

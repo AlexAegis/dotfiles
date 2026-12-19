@@ -93,6 +93,31 @@ fn should_respect_notification_kind_width_and_show_dismissed_status() {
 }
 
 #[test]
+fn should_disable_dismissal_until_a_fresh_snapshot_arrives() {
+    let mut state = ListState::default();
+    let start = Instant::now();
+    for (stale, face) in [(true, Color::Gray), (false, Color::Cyan)] {
+        state.apply_snapshot(
+            command_center_api::Snapshot {
+                notifications: vec![notification("n1", RECEIVED)],
+                stale,
+                ..Default::default()
+            },
+            start,
+        );
+        let colors = colors_of(&state, "Dismiss");
+        assert_eq!(colors.len(), 1);
+        assert_eq!(colors[0].1, face);
+        if stale {
+            let later = after(start, 1_500);
+            state.note_keys_queued_since(later);
+            assert!(take_event(&mut state, press('d'), later).is_none());
+            assert!(state.due_answer(after(later, 1_000)).is_none());
+        }
+    }
+}
+
+#[test]
 fn should_show_dismiss_button_when_pane_fits_and_legend_when_narrow() {
     let mut state = ListState::default();
     state.refresh_queue(
@@ -155,11 +180,12 @@ fn should_preserve_fake_clock_ttl_notifications_in_list_pass_until_expiry() {
     let mut state = ListState::default();
     let start = Instant::now();
     let mut clock = ListClock::default();
+    let mut feed = approval_queue::Feed::default();
 
     list_pass(
         &mut terminal,
         CommandCenterPage::Queue,
-        &queue,
+        Some(feed.refresh(&queue, UNIX_EPOCH + Duration::from_secs(1025), false)),
         &mut state,
         &mut clock,
         || start,
@@ -173,7 +199,7 @@ fn should_preserve_fake_clock_ttl_notifications_in_list_pass_until_expiry() {
     list_pass(
         &mut terminal,
         CommandCenterPage::Queue,
-        &queue,
+        Some(feed.refresh(&queue, UNIX_EPOCH + Duration::from_secs(1030), false)),
         &mut state,
         &mut clock,
         || later,

@@ -1,9 +1,8 @@
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
-use super::ListState;
-use crate::{action::Action, key::Key};
+use super::{ListState, SAME_KEY_WINDOW};
+use crate::key::Key;
 
-pub const SAME_KEY_WINDOW: Duration = Duration::from_millis(700);
 const QUEUE_CHANGED: &str = "Queue changed: press again";
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -24,27 +23,6 @@ impl ListState {
     #[must_use]
     pub fn wants_key_release_flags(&self) -> bool {
         self.key_releases != KeyReleases::NotReported && !self.takes_text()
-    }
-
-    pub fn repeat(&mut self, key: Key, now: Instant) -> Option<Action> {
-        self.note_proof_of_key_releases(now);
-        if self.takes_text() || !is_answer_key(&key) {
-            return self.press(key, now);
-        }
-        self.note_repeat_of_held_key(&key, now);
-        None
-    }
-
-    pub fn release(&mut self, key: &Key, now: Instant) {
-        self.note_proof_of_key_releases(now);
-        self.note_release_of_held_key(key, now);
-    }
-
-    pub fn lose_focus(&mut self, now: Instant) {
-        self.keys_down.clear();
-        if self.key_releases != KeyReleases::NotReported {
-            self.cancel_held_answer(now);
-        }
     }
 
     pub(super) fn takes_text(&self) -> bool {
@@ -96,7 +74,7 @@ impl ListState {
         matches!(key, Key::Character('1'..='9' | 't'))
             && self
                 .selected()
-                .is_some_and(|listed| !self.answered.contains_key(&listed.id))
+                .is_some_and(|listed| !self.answered.contains_key(listed.target.id()))
             && self.question_draft().is_some()
     }
 
@@ -112,7 +90,7 @@ impl ListState {
         is_again
     }
 
-    fn note_proof_of_key_releases(&mut self, now: Instant) {
+    pub(super) fn note_proof_of_key_releases(&mut self, now: Instant) {
         if !self.wants_key_release_flags() {
             return;
         }

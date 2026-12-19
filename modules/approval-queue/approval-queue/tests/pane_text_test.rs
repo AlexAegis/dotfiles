@@ -74,14 +74,16 @@ fn should_give_the_rows_of_the_title_line_after_the_wrapped_lines_before_it() {
 #[test]
 fn should_build_the_text_of_the_pane_again_only_after_a_change_of_the_entry_or_the_width() {
     let cache = PaneTextCache::default();
-    let mut listed = push();
+    let mut listed = push()
+        .prompt(command_center_api::ReadStatus::Initial)
+        .unwrap();
     let first = cache.detail_of(&listed, false, 60);
     assert!(Arc::ptr_eq(&first, &cache.detail_of(&listed, false, 60)));
     let wider = cache.detail_of(&listed, false, 80);
     assert!(!Arc::ptr_eq(&first, &wider));
     let column = cache.detail_of(&listed, true, 80);
     assert!(!Arc::ptr_eq(&wider, &column));
-    listed.entry.title = Some("Push one commit".to_owned());
+    listed.details.title = Some("Push one commit".to_owned());
     let titled = cache.detail_of(&listed, true, 80);
     assert!(!Arc::ptr_eq(&column, &titled));
     assert!(Arc::ptr_eq(&titled, &cache.detail_of(&listed, true, 80)));

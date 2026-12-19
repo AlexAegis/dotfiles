@@ -1,4 +1,4 @@
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::SystemTime;
 
 use crate::{
     answer::Answer,
@@ -9,23 +9,29 @@ use crate::{
 pub const DANGEROUS_DECLINE_MILLIS: u64 = 12_500;
 pub const SUSPICIOUS_DECLINE_MILLIS: u64 = 65_000;
 pub const SUSPICIOUS_FILL_FROM_MILLIS: u64 = 60_000;
-pub const AUTO_MODES: [&str; 2] = ["auto", "bypassPermissions"];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct DeclineDeadline {
-    pub fill_from: u64,
-    pub at: u64,
+pub enum TimedDecline {
+    Never,
+    Dangerous,
+    DangerousOrSuspicious,
 }
 
-impl DeclineDeadline {
-    #[must_use]
-    pub fn of(judgment: &Judgment, mode: &str) -> Option<Self> {
+pub use command_center_api::review::DeclineDeadline;
+pub trait DeadlinePolicy: Sized {
+    fn of(judgment: &Judgment, policy: TimedDecline) -> Option<Self>;
+}
+impl DeadlinePolicy for DeclineDeadline {
+    fn of(judgment: &Judgment, policy: TimedDecline) -> Option<Self> {
+        if policy == TimedDecline::Never {
+            return None;
+        }
         let JudgeState::Judged(given) = &judgment.state else {
             return None;
         };
         let (fill_from, at) = match given.verdict {
             Verdict::Dangerous => (0, DANGEROUS_DECLINE_MILLIS),
-            Verdict::Suspicious if AUTO_MODES.contains(&mode) => {
+            Verdict::Suspicious if policy == TimedDecline::DangerousOrSuspicious => {
                 (SUSPICIOUS_FILL_FROM_MILLIS, SUSPICIOUS_DECLINE_MILLIS)
             }
             Verdict::Suspicious | Verdict::Capped | Verdict::Safe => return None,
@@ -34,15 +40,6 @@ impl DeclineDeadline {
             fill_from: judgment.at.saturating_add(fill_from),
             at: judgment.at.saturating_add(at),
         })
-    }
-
-    #[must_use]
-    pub fn filled_per_mille(self, now: u64) -> Option<u16> {
-        if now < self.fill_from || now >= self.at {
-            return None;
-        }
-        let filled = (now - self.fill_from) * 1000 / (self.at - self.fill_from);
-        u16::try_from(filled).ok()
     }
 }
 
@@ -58,13 +55,7 @@ pub fn judge_decline(reason: &str) -> Answer {
     }
 }
 
-#[must_use]
-pub fn millis_of(time: SystemTime) -> u64 {
-    time.duration_since(UNIX_EPOCH).map_or(0, |since| {
-        u64::try_from(since.as_millis()).unwrap_or(u64::MAX)
-    })
-}
-
+pub use command_center_api::review::millis_of;
 #[must_use]
 pub fn system_millis() -> u64 {
     millis_of(SystemTime::now())

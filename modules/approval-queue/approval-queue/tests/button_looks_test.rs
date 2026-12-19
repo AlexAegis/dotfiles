@@ -40,7 +40,10 @@ fn should_keep_both_buttons_active_without_a_judge_and_after_a_verdict_without_a
         judge: None,
         ..push().entry
     };
-    assert_eq!(ButtonLooks::of(&without_field, AT), looks(ACTIVE, ACTIVE));
+    assert_eq!(
+        ButtonLooks::of(without_field.actions(), AT),
+        looks(ACTIVE, ACTIVE)
+    );
     for state in [
         JudgeState::NoJudge,
         JudgeState::NotJudged,
@@ -50,7 +53,7 @@ fn should_keep_both_buttons_active_without_a_judge_and_after_a_verdict_without_a
             let entry = judged(state.clone(), mode, false);
             for after in [0, 10_000, 100_000] {
                 assert_eq!(
-                    ButtonLooks::of(&entry, AT + after),
+                    ButtonLooks::of(entry.actions(), AT + after),
                     looks(ACTIVE, ACTIVE),
                     "{state:?} {mode}"
                 );
@@ -59,18 +62,33 @@ fn should_keep_both_buttons_active_without_a_judge_and_after_a_verdict_without_a
     }
     let suspicious = judged(verdict(Verdict::Suspicious), "default", false);
     assert_eq!(
-        ButtonLooks::of(&suspicious, AT + 64_000),
+        ButtonLooks::of(suspicious.actions(), AT + 64_000),
         looks(ACTIVE, ACTIVE)
     );
 }
 
 #[test]
 fn should_show_no_decline_countdown_for_an_advisory_verdict() {
-    for mode in ["default", "auto", "bypassPermissions"] {
+    for mode in [
+        "default",
+        "auto",
+        "bypassPermissions",
+        "unknown",
+        "review",
+        "safe-once",
+    ] {
         for (word, after) in [(Verdict::Dangerous, 6_000), (Verdict::Suspicious, 62_500)] {
             let mut entry = judged(verdict(word), mode, false);
             entry.host = "opencode".into();
-            assert_eq!(ButtonLooks::of(&entry, AT + after), ButtonLooks::default());
+            let approve = if mode != "default" && word == Verdict::Dangerous {
+                GREY
+            } else {
+                ACTIVE
+            };
+            assert_eq!(
+                ButtonLooks::of(entry.actions(), AT + after),
+                looks(approve, ACTIVE)
+            );
         }
     }
 }
@@ -89,7 +107,11 @@ fn should_grey_both_buttons_while_waiting_and_in_review() {
         },
     ] {
         let entry = judged(state.clone(), "auto", false);
-        assert_eq!(ButtonLooks::of(&entry, AT), looks(GREY, GREY), "{state:?}");
+        assert_eq!(
+            ButtonLooks::of(entry.actions(), AT),
+            looks(GREY, GREY),
+            "{state:?}"
+        );
     }
     let declined = judged(
         JudgeState::DeclinedByJudge(GivenVerdict {
@@ -100,7 +122,7 @@ fn should_grey_both_buttons_while_waiting_and_in_review() {
         "auto",
         false,
     );
-    assert_eq!(ButtonLooks::of(&declined, AT), looks(GREY, GREY));
+    assert_eq!(ButtonLooks::of(declined.actions(), AT), looks(GREY, GREY));
 }
 
 #[test]
@@ -110,11 +132,11 @@ fn should_keep_decline_active_in_the_review_of_a_list_only_prompt() {
         messages: 0,
     };
     assert_eq!(
-        ButtonLooks::of(&judged(review, "default", true), AT),
+        ButtonLooks::of(judged(review, "default", true).actions(), AT),
         looks(GREY, ACTIVE)
     );
     assert_eq!(
-        ButtonLooks::of(&judged(JudgeState::Waiting, "default", true), AT),
+        ButtonLooks::of(judged(JudgeState::Waiting, "default", true).actions(), AT),
         looks(GREY, GREY)
     );
 }
@@ -131,7 +153,7 @@ fn should_grey_approve_for_10_seconds_and_fill_decline_for_12_5_seconds_after_a_
         (12_499, looks(ACTIVE, ButtonLook::Filling(999))),
         (12_500, looks(ACTIVE, ACTIVE)),
     ] {
-        let shown = ButtonLooks::of(&entry, AT + after);
+        let shown = ButtonLooks::of(entry.actions(), AT + after);
         assert_eq!(shown, expected, "{after}");
         assert_eq!(shown.fills(), after < 12_500, "{after}");
     }
@@ -149,7 +171,7 @@ fn should_fill_decline_from_60_to_65_seconds_after_a_suspicious_verdict_in_auto_
             (65_000, ACTIVE),
         ] {
             assert_eq!(
-                ButtonLooks::of(&entry, AT + after),
+                ButtonLooks::of(entry.actions(), AT + after),
                 looks(ACTIVE, decline),
                 "{mode} {after}"
             );

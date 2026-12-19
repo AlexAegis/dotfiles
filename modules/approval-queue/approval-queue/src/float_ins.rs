@@ -146,12 +146,7 @@ impl FloatIns {
     }
 
     fn would_hide_approval(&self) -> bool {
-        self.items.len() == MAX_FLOAT_INS
-            && self.items[0].event == Badge::ApprovedByJudge
-            && self
-                .landings
-                .iter()
-                .any(|(id, _)| *id == self.items[0].entry_id)
+        self.items.len() == MAX_FLOAT_INS && self.items[0].event == Badge::ApprovedByJudge
     }
 
     pub fn shown(&self, now_millis: u64) -> impl Iterator<Item = &FloatIn> {

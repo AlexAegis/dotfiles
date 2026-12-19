@@ -4,23 +4,20 @@ use std::{
 };
 
 use crate::{
+    Prompt,
     action::Action,
-    answer::Answer,
+    action::Response,
     button_looks::ButtonLooks,
     buttons::{AnswerButton, AnswerButtons, PaneButton},
-    judge_state::JudgeState,
     key::Key,
     list_effects::ListEffects,
-    listed_entry::ListedEntry,
     message_draft::MessageDraft,
     notification::ListedNotification,
     pane_text::PaneTextCache,
-    question::questions_of,
     question_draft::QuestionDraft,
-    queue_folder::QueueFolder,
     queue_item::ItemId,
-    session_groups::SessionGroups,
-    session_state::ListedSession,
+    review::JudgeState,
+    session::ListedSession,
 };
 
 mod answer_keys;
@@ -32,10 +29,10 @@ mod key_down;
 mod key_routing;
 
 use answer_keys::KeyReleases;
-pub use answer_keys::SAME_KEY_WINDOW;
 use held_answer::HeldAnswer;
 pub use held_answer::KEY_RELEASE_GRACE;
 use key_down::KeysDown;
+pub use key_down::SAME_KEY_WINDOW;
 
 const QUIET_TIME: Duration = Duration::from_secs(1);
 const NOT_QUIET: &str = "Too early. Press the key after 1 second without a key.";
@@ -61,7 +58,7 @@ pub struct DrawnPane {
 /// selected item and the text that the owner types.
 #[derive(Debug, Default)]
 pub struct ListState {
-    entries: Vec<ListedEntry>,
+    entries: Vec<Prompt>,
     notifications: Vec<ListedNotification>,
     order: Vec<ItemId>,
     selected: Option<ItemId>,
@@ -69,7 +66,9 @@ pub struct ListState {
     /// The end of the quiet time after the window got the focus. An open
     /// message takes no key before it.
     focus_quiet_from: Option<Instant>,
-    answered: HashMap<String, Answer>,
+    answered: HashMap<String, Response>,
+    recorded: HashMap<String, Response>,
+    approve_active_since: Option<Instant>,
     dismissed_pending: HashMap<String, u64>,
     /// The message field while it is open.
     draft: Option<MessageDraft>,
@@ -83,7 +82,7 @@ pub struct ListState {
     refresh_error: Option<String>,
     pings_muted_until: Option<SystemTime>,
     sessions: Vec<ListedSession>,
-    session_groups: SessionGroups,
+    pub(crate) stale: bool,
     queue_stopped: bool,
     buttons: AnswerButtons,
     buttons_drawn: bool,
@@ -104,7 +103,7 @@ pub struct ListState {
 
 impl ListState {
     /// Takes the current prompt entries of the queue without notifications.
-    pub fn refresh(&mut self, entries: Vec<ListedEntry>, now: Instant) {
+    pub fn refresh(&mut self, entries: Vec<Prompt>, now: Instant) {
         self.refresh_queue(entries, Vec::new(), now);
     }
 
@@ -177,9 +176,14 @@ impl ListState {
         self.notice = Some(reason.to_owned());
     }
 
-    pub(crate) fn refresh_sessions(&mut self, queue: &QueueFolder) -> anyhow::Result<()> {
-        self.sessions = queue.session_rows(&mut self.session_groups)?;
-        Ok(())
+    pub fn confirm_answer(&mut self, id: &str) {
+        if let Some(answer) = self.answered.get(id) {
+            self.recorded.insert(id.into(), answer.clone());
+        }
+    }
+
+    pub(crate) fn recorded_answer(&self, id: &str) -> Option<&Response> {
+        self.recorded.get(id)
     }
 
     /// Takes the sessions that reported a state, for the part below the
@@ -232,14 +236,34 @@ impl ListState {
     }
 
     #[must_use]
-    pub fn entries(&self) -> &[ListedEntry] {
+    pub fn entries(&self) -> &[Prompt] {
         &self.entries
+    }
+
+    #[must_use]
+    pub fn selected(&self) -> Option<&Prompt> {
+        let ItemId::Prompt(id) = self.selected.as_ref()? else {
+            return None;
+        };
+        self.entries.iter().find(|listed| listed.target.id() == id)
+    }
+
+    #[must_use]
+    pub fn selected_notification(&self) -> Option<&ListedNotification> {
+        let ItemId::Notification(key) = self.selected.as_ref()? else {
+            return None;
+        };
+        self.notification_of(key)
+    }
+
+    fn notification_of(&self, key: &str) -> Option<&ListedNotification> {
+        self.notifications.iter().find(|listed| listed.key == key)
     }
 
     /// The answer that the owner gave to the entry and that its service
     /// process did not take yet.
     #[must_use]
-    pub fn answer_of(&self, id: &str) -> Option<&Answer> {
+    pub fn answer_of(&self, id: &str) -> Option<&Response> {
         self.answered.get(id)
     }
 
@@ -248,12 +272,11 @@ impl ListState {
     #[must_use]
     pub fn question_draft(&self) -> Option<QuestionDraft> {
         let listed = self.selected()?;
-        match self.questions.get(&listed.id) {
+        match self.questions.get(listed.target.id()) {
             Some(draft) => Some(draft.clone()),
             None => Some(QuestionDraft::new(
-                listed.id.clone(),
-                questions_of(&listed.entry)?,
-                listed.entry.answer_format,
+                listed.target.id().to_owned(),
+                listed.details.questions.clone()?,
             )),
         }
     }
@@ -277,14 +300,14 @@ impl ListState {
         self.draft
             .as_ref()
             .zip(self.selected())
-            .is_some_and(|(draft, listed)| listed.id == draft.id)
+            .is_some_and(|(draft, listed)| listed.target.id() == draft.id)
     }
 
     /// The message that the next answer to the selected entry gets.
     #[must_use]
     pub fn kept_message(&self) -> Option<&str> {
         let selected = self.selected()?;
-        self.messages.get(&selected.id).map(String::as_str)
+        self.messages.get(selected.target.id()).map(String::as_str)
     }
 
     #[must_use]
@@ -373,7 +396,7 @@ impl ListState {
 
     /// The selected entry when it has no answer. Else sets the notice.
     fn unanswered(&mut self) -> Option<String> {
-        let selected = self.selected().map(|listed| listed.id.clone());
+        let selected = self.selected().map(|listed| listed.target.id().to_owned());
         let refusal = match &selected {
             None => NO_PROMPT,
             Some(id) if self.answered.contains_key(id) => ANSWERED,
@@ -383,12 +406,12 @@ impl ListState {
         None
     }
 
-    fn record(&mut self, id: String, answer: Answer) -> Action {
-        self.answered.insert(id.clone(), answer.clone());
-        Action::Answer { id, answer }
+    fn record(&mut self, target: command_center_api::Target, answer: Response) -> Action {
+        self.answered.insert(target.id().into(), answer.clone());
+        Action::Answer { target, answer }
     }
 }
 
-fn contains(entries: &[ListedEntry], id: &str) -> bool {
-    entries.iter().any(|listed| listed.id == id)
+fn contains(entries: &[Prompt], id: &str) -> bool {
+    entries.iter().any(|listed| listed.target.id() == id)
 }

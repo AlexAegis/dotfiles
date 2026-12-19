@@ -4,12 +4,13 @@ use std::{
     ffi::OsStr,
     fmt::{self, Display, Formatter},
     fs::{self, File},
-    io::{self, BufReader, ErrorKind},
+    io::{BufReader, ErrorKind},
     path::{Path, PathBuf},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 use anyhow::{Context, Result, ensure};
+use command_center_api::ReadStatus;
 
 use crate::{
     answer::Answer,
@@ -29,13 +30,16 @@ use crate::{
     session_groups::SessionGroups,
     session_state::{ListedSession, SessionReport, SessionState},
     session_store::SessionStore,
-    side_files::{SideFile, SideFiles},
-    waiting_entry::WaitingEntry,
+    side_files::SideFiles,
 };
+mod decisions;
+#[cfg(feature = "test-support")]
 pub use crate::{
     notification::store::{MAX_ACTIVE_NOTIFICATIONS, MAX_TOMBSTONES},
     session_store::MAX_SESSIONS_OF_USER,
 };
+#[cfg(feature = "test-support")]
+pub use decisions::WaitingEntry;
 
 /// The folders through which the service processes and the lists share the
 /// waiting prompts, active notifications and reported sessions: one file for
@@ -43,6 +47,7 @@ pub use crate::{
 #[derive(Debug, Clone)]
 pub struct QueueFolder {
     entries: PathBuf,
+    decisions: PathBuf,
     answers: PathBuf,
     titles: SideFiles,
     title_calls: SideFiles,
@@ -75,6 +80,7 @@ impl QueueFolder {
         let root = runtime_folder.join("approval-queue");
         Self {
             entries: root.join("entries"),
+            decisions: root.join("decisions"),
             answers: root.join("answers"),
             titles: SideFiles::in_folder(root.join("titles")),
             title_calls: SideFiles::in_folder(root.join("title-calls")),
@@ -92,6 +98,7 @@ impl QueueFolder {
     pub fn create(&self) -> Result<()> {
         create_private_folders(&[
             &self.entries,
+            &self.decisions,
             &self.answers,
             self.titles.folder(),
             self.title_calls.folder(),
@@ -102,29 +109,12 @@ impl QueueFolder {
         self.notification_store.create()
     }
 
-    /// Stores the entry of the calling service process. The entry leaves the
-    /// queue when the returned value drops, or when the process ends.
-    pub fn add(&self, entry: &Entry) -> Result<WaitingEntry> {
-        let id = new_id()?;
-        let path = self.entry_path(&id);
-        let lock = store_by_rename(&path, &serde_json::to_vec(entry)?)
-            .with_context(|| format!("Entry {} not stored", path.display()))?;
-        Ok(WaitingEntry {
-            _answer_file: SideFile::at(self.answer_path(&id)),
-            _side_files: vec![self.titles.of_entry(&id), self.title_calls.of_entry(&id)],
-            judgment_file: self.judge_store.judgment_file(&id),
-            id,
-            path,
-            _lock: lock,
-        })
-    }
-
     /// Marks a list as open until the returned value drops, or until the
     /// process of the list ends.
     pub fn open_list(&self) -> Result<OpenList> {
         let id = new_id()?;
         let path = self.lists.join(&id);
-        let lock = store_by_rename(&path, &[])
+        let lock = store_by_link(&path, &[])
             .with_context(|| format!("Mark {} of the list not stored", path.display()))?;
         Ok(OpenList { path, _lock: lock })
     }
@@ -140,40 +130,52 @@ impl QueueFolder {
     }
 
     /// Waiting entries, oldest first. Removes entries of stopped services.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn waiting(&self) -> Result<Vec<ListedEntry>> {
+        Ok(self.scan()?.into_iter().map(|(listed, _)| listed).collect())
+    }
+
+    pub(crate) fn scan(&self) -> Result<Vec<(ListedEntry, ReadStatus)>> {
         let mut listed = Vec::new();
         for path in files_of(&self.entries)? {
-            let Some(file) = locked(&path) else {
+            let Some(file) = self.live_entry(&path)? else {
                 continue;
             };
-            let id = entry_id(&path);
-            let entry: serde_json::Result<Entry> = serde_json::from_reader(BufReader::new(&file));
-            if let (Some(id), Ok(mut entry)) = (id, entry) {
-                if let Some(title) = self.later_title(id) {
-                    entry.title = Some(title);
+            let id = entry_id(&path).context("Invalid prompt ID")?;
+            let mut entry: Entry = match serde_json::from_reader(BufReader::new(file)) {
+                Ok(entry) => entry,
+                Err(_) if !self.decisions.join(id).try_exists()? => continue,
+                Err(error) => {
+                    return Err(error).with_context(|| format!("Unreadable prompt: {id}"));
                 }
-                entry.title_pending =
-                    self.title_calls.read(id).as_deref() == Some(TITLE_CALL_PENDING);
-                if let Some(judgment) = self.judge_store.judgment_of(id) {
-                    entry.judge = Some(judgment);
-                }
-                listed.push(ListedEntry {
+            };
+            if let Some(title) = self.later_title(id) {
+                entry.title = Some(title);
+            }
+            entry.title_pending = self.title_calls.read(id).as_deref() == Some(TITLE_CALL_PENDING);
+            let status = self.read_review(id, &mut entry);
+            listed.push((
+                ListedEntry {
                     id: id.to_owned(),
                     entry,
-                });
-            }
+                },
+                status,
+            ));
         }
-        listed.sort_by(|a, b| a.id.cmp(&b.id));
+        listed.sort_by(|a, b| a.0.id.cmp(&b.0.id));
         Ok(listed)
     }
 
     /// Waiting IDs, oldest first. Skips entry content and removes entries of stopped services.
     pub fn waiting_ids(&self) -> Result<Vec<String>> {
-        let mut ids: Vec<String> = files_of(&self.entries)?
-            .iter()
-            .filter(|path| locked(path).is_some())
-            .filter_map(|path| entry_id(path).map(str::to_owned))
-            .collect();
+        let mut ids = Vec::new();
+        for path in files_of(&self.entries)? {
+            if self.live_entry(&path)?.is_some()
+                && let Some(id) = entry_id(&path)
+            {
+                ids.push(id.to_owned());
+            }
+        }
         ids.sort();
         Ok(ids)
     }
@@ -199,6 +201,10 @@ impl QueueFolder {
         &self.sound_socket
     }
 
+    pub(crate) fn mute_pings(&self, now: SystemTime, duration: Duration) -> Result<()> {
+        self.mute_pings_until(now.checked_add(duration).context("Mute too long")?)
+    }
+
     /// Mutes the pings until the time. A later call replaces the time.
     pub fn mute_pings_until(&self, until: SystemTime) -> Result<()> {
         let seconds = until
@@ -211,6 +217,7 @@ impl QueueFolder {
     }
 
     pub fn unmute_pings(&self) -> Result<()> {
+        let _writer = crate::locked_files::writer(&self.mute)?;
         folder_files::remove_if_present(&self.mute)
             .with_context(|| format!("Mute {} not removed", self.mute.display()))
     }
@@ -248,16 +255,26 @@ impl QueueFolder {
     }
 
     pub fn set_judgment(&self, id: &str, judgment: &Judgment) -> Result<()> {
+        let _decision = self.lock_live(id)?;
         self.judge_store.store(id, judgment)
     }
 
+    #[cfg(feature = "test-support")]
     #[must_use]
     pub fn judgment_of(&self, id: &str) -> Option<Judgment> {
         self.judge_store.judgment_of(id)
     }
 
-    pub(crate) fn judge_approvals(&self) -> Result<BTreeMap<String, bool>> {
-        self.judge_store.approvals()
+    pub(crate) fn read_review(&self, id: &str, entry: &mut Entry) -> ReadStatus {
+        let (judgment, status) = self.judge_store.read(id);
+        if judgment.is_some() {
+            entry.judge = judgment;
+        }
+        status
+    }
+
+    pub(crate) fn retained(&self) -> Result<BTreeMap<String, Judgment>> {
+        self.judge_store.retained()
     }
 
     #[must_use]
@@ -273,6 +290,7 @@ impl QueueFolder {
         Some(title)
     }
 
+    #[cfg(feature = "test-support")]
     pub fn report_session(
         &self,
         report: &SessionReport,
@@ -293,6 +311,7 @@ impl QueueFolder {
     }
 
     /// One row per live session, with `OpenCode` reports grouped by root and user.
+    #[cfg(feature = "test-support")]
     pub fn sessions(&self) -> Result<Vec<ListedSession>> {
         self.session_rows(&mut SessionGroups::default())
     }
@@ -302,6 +321,7 @@ impl QueueFolder {
     }
 
     /// Removes the state file only if no report changed it after the read.
+    #[cfg(feature = "test-support")]
     pub fn forget_session(&self, session: &str, read: Option<&SessionState>) {
         self.session_store.forget(session, read);
     }
@@ -337,24 +357,6 @@ impl QueueFolder {
         self.notification_store.prune(now)
     }
 
-    /// Stores the first answer for the service process of the entry.
-    pub fn answer(&self, id: &str, answer: &Answer) -> Result<()> {
-        ensure!(is_id(id), "Entry ID {id:?} has another form");
-        answer.check()?;
-        self.check_answer(id, answer)?;
-        let path = self.answer_path(id);
-        match store_by_link(&path, &serde_json::to_vec(answer)?) {
-            Err(error)
-                if error
-                    .downcast_ref::<io::Error>()
-                    .is_some_and(|error| error.kind() == ErrorKind::AlreadyExists) =>
-            {
-                Err(AnswerExists.into())
-            }
-            stored => stored.with_context(|| format!("Answer {} not stored", path.display())),
-        }
-    }
-
     fn check_answer(&self, id: &str, answer: &Answer) -> Result<()> {
         let file = match File::open(self.entry_path(id)) {
             Ok(file) => file,
@@ -381,6 +383,8 @@ impl QueueFolder {
     }
 
     pub fn remove_leftovers(&self) -> Result<()> {
+        fs::read_dir(&self.entries).context("Cannot check waiting prompts")?;
+        let decisions = self.collect_decisions();
         let mut folders = vec![
             (self.answers.as_path(), Duration::ZERO),
             (self.titles.folder(), Duration::ZERO),
@@ -390,7 +394,8 @@ impl QueueFolder {
         if self.risks_of_older_services.is_dir() {
             folders.push((&self.risks_of_older_services, Duration::ZERO));
         }
-        folder_files::remove_leftovers(&folders, &self.entries)
+        let leftovers = folder_files::remove_leftovers(&folders, &self.entries, &self.decisions);
+        decisions.and(leftovers)
     }
 
     fn entry_path(&self, id: &str) -> PathBuf {
@@ -408,13 +413,4 @@ fn entry_id(path: &Path) -> Option<&str> {
         .and_then(id_in_file_name)
 }
 
-/// The minutes that a mute until `until` still lasts at `now`, a part of a
-/// minute as a whole one. `None` when the mute is over.
-#[must_use]
-pub fn muted_minutes(until: SystemTime, now: SystemTime) -> Option<u64> {
-    let left = until
-        .duration_since(now)
-        .ok()
-        .filter(|left| !left.is_zero())?;
-    Some(u64::try_from(left.as_millis().div_ceil(60_000)).unwrap_or(u64::MAX))
-}
+pub use command_center_api::muted_minutes;

@@ -149,7 +149,7 @@ pub fn long_command() -> ListedEntry {
 pub fn state_with(entries: Vec<ListedEntry>) -> (ListState, Instant) {
     let start = Instant::now();
     let mut state = ListState::default();
-    state.refresh(entries, start);
+    state.refresh(prompts(entries), start);
     (state, start + Duration::from_secs(5))
 }
 
@@ -255,4 +255,31 @@ pub fn question_prompt() -> ListedEntry {
     );
     prompt.entry.title = Some("Which library?".to_owned());
     prompt
+}
+
+pub fn prompts(entries: Vec<ListedEntry>) -> Vec<command_center_api::Prompt> {
+    entries
+        .into_iter()
+        .map(|listed| {
+            listed
+                .prompt(command_center_api::ReadStatus::Initial)
+                .unwrap()
+        })
+        .collect()
+}
+
+pub fn approved(id: &str) -> approval_queue::action::Action {
+    use approval_queue::action::{Action, Response};
+    let listed = match id {
+        "1-1" => push(),
+        "1-2" => listed(id, "agent", "Bash", &json!({ "command": "ls" }), None),
+        _ => panic!("Unexpected approval: {id}"),
+    };
+    Action::Answer {
+        target: listed
+            .prompt(command_center_api::ReadStatus::Initial)
+            .unwrap()
+            .target,
+        answer: Response::ALLOW,
+    }
 }

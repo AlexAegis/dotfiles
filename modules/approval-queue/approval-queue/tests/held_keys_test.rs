@@ -5,7 +5,7 @@ use std::time::{Duration, Instant, UNIX_EPOCH};
 
 use approval_queue::{
     action::Action,
-    answer::Answer,
+    action::Response as Answer,
     button_effects::{BUTTON_FLASH_MILLIS, REFUSAL_SHAKE_MILLIS, REFUSAL_SHAKE_STEP_MILLIS},
     buttons::AnswerButton,
     judge_state::JudgeState,
@@ -45,12 +45,7 @@ fn second() -> ListedEntry {
     listed("1-2", "agent", "Bash", &json!({ "command": "ls" }), None)
 }
 
-fn approved(id: &str) -> Action {
-    Action::Answer {
-        id: id.to_owned(),
-        answer: Answer::ALLOW,
-    }
-}
+use list_screen::approved;
 
 fn face_at(state: &mut ListState, now: Instant) -> (String, Vec<Color>) {
     state.update_pressed_look(now);
@@ -129,7 +124,7 @@ fn should_end_a_held_pressed_look_when_the_window_loses_the_focus() {
 fn should_answer_nothing_for_a_held_key_whose_prompt_left_and_nothing_at_its_repeats() {
     let (mut state, later) = with_key_releases(vec![push(), second()]);
     assert_eq!(take_event(&mut state, press('a'), later), None);
-    state.refresh(vec![second()], later);
+    state.refresh(list_screen::prompts(vec![second()]), later);
     for event in [
         repeat('a'),
         repeat('d'),
@@ -161,7 +156,7 @@ fn should_take_the_repeats_of_the_other_keys_as_presses() {
     let down = key_event(KeyCode::Down, KeyEventKind::Repeat);
     take_event(&mut state, down, later);
     assert_eq!(
-        state.selected().map(|listed| listed.id.as_str()),
+        state.selected().map(|listed| listed.target.id()),
         Some("1-2")
     );
     take_event(&mut state, press('m'), later);
@@ -175,7 +170,7 @@ fn should_take_the_repeats_of_the_other_keys_as_presses() {
 fn should_take_presses_of_the_same_key_within_0_7_seconds_as_one_hold_without_key_releases() {
     let (mut state, later) = shown_state_with(vec![push(), second()]);
     assert_eq!(take_event(&mut state, press('a'), later), None);
-    state.refresh(vec![second()], later);
+    state.refresh(list_screen::prompts(vec![second()]), later);
     let repeated = later + Duration::from_millis(600);
     for at in [later + Duration::from_millis(300), repeated] {
         assert_eq!(take_event(&mut state, press('a'), at), None);
@@ -196,7 +191,7 @@ fn should_take_presses_of_the_same_key_within_0_7_seconds_as_one_hold_without_ke
     );
     let (mut state, later) = shown_state_with(vec![push(), second()]);
     take_event(&mut state, press('a'), later);
-    state.refresh(vec![second()], later);
+    state.refresh(list_screen::prompts(vec![second()]), later);
     let declined_at = later + Duration::from_millis(1);
     assert_eq!(take_event(&mut state, press('d'), declined_at), None);
     assert_eq!(state.take_fired_answer(), None);
@@ -218,7 +213,10 @@ fn should_answer_the_same_key_again_right_after_its_release_with_key_releases() 
         state.due_answer(later + KEY_RELEASE_GRACE),
         Some(approved("1-1"))
     );
-    state.refresh(vec![second()], later + KEY_RELEASE_GRACE);
+    state.refresh(
+        list_screen::prompts(vec![second()]),
+        later + KEY_RELEASE_GRACE,
+    );
     let again = later + Duration::from_millis(100);
     assert_eq!(take_event(&mut state, press('a'), again), None);
     take_event(&mut state, release('a'), again);

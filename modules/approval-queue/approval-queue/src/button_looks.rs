@@ -1,12 +1,5 @@
-use crate::{
-    buttons::AnswerButton,
-    entry::Entry,
-    judge_deadlines::DeclineDeadline,
-    judge_lines::Verdict,
-    judge_state::{JudgeState, Judgment},
-};
-
-pub const DANGEROUS_APPROVE_GREY_MILLIS: u64 = 10_000;
+use crate::pane_button::AnswerButton;
+use command_center_api::Actions;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum ButtonLook {
@@ -36,32 +29,20 @@ impl ButtonLooks {
     };
 
     #[must_use]
-    pub fn of(entry: &Entry, now: u64) -> Self {
-        let Some(judgment) = &entry.judge else {
-            return Self::default();
-        };
-        match &judgment.state {
-            JudgeState::NoJudge | JudgeState::NotJudged => Self::default(),
-            JudgeState::DeclinedByJudge(_) | JudgeState::ApprovedByJudge(_) => Self::GREY,
-            _ if entry.review_is_advisory() => Self::default(),
-            JudgeState::Waiting => Self::GREY,
-            JudgeState::InReview { .. } => Self {
-                decline: if entry.list_only {
-                    ButtonLook::Active
-                } else {
-                    ButtonLook::Grey
-                },
-                ..Self::GREY
+    pub fn of(actions: Actions, now: u64) -> Self {
+        Self {
+            approve: if actions.can_approve(now) {
+                ButtonLook::Active
+            } else {
+                ButtonLook::Grey
             },
-            JudgeState::Judged(given) => Self {
-                approve: if given.verdict == Verdict::Dangerous
-                    && now < judgment.at.saturating_add(DANGEROUS_APPROVE_GREY_MILLIS)
-                {
-                    ButtonLook::Grey
-                } else {
-                    ButtonLook::Active
-                },
-                decline: decline_look(judgment, &entry.mode, now),
+            decline: if actions.decline {
+                actions
+                    .deadline
+                    .and_then(|deadline| deadline.filled_per_mille(now))
+                    .map_or(ButtonLook::Active, ButtonLook::Filling)
+            } else {
+                ButtonLook::Grey
             },
         }
     }
@@ -78,10 +59,4 @@ impl ButtonLooks {
     pub fn fills(self) -> bool {
         matches!(self.decline, ButtonLook::Filling(_))
     }
-}
-
-fn decline_look(judgment: &Judgment, mode: &str, now: u64) -> ButtonLook {
-    DeclineDeadline::of(judgment, mode)
-        .and_then(|deadline| deadline.filled_per_mille(now))
-        .map_or(ButtonLook::Active, ButtonLook::Filling)
 }

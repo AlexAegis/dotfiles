@@ -13,7 +13,8 @@ use crate::{
     locked_files::store_by_rename,
     process_tree::process_folder,
     session_state::{
-        Change, ListedSession, SessionReport, SessionState, is_session_id, latest_sent_at,
+        Change, ListedSession, SessionReport, SessionState, SessionTransition, is_session_id,
+        latest_sent_at,
     },
 };
 
@@ -151,6 +152,7 @@ impl SessionStore {
         Ok(scan)
     }
 
+    #[cfg(feature = "test-support")]
     pub(crate) fn forget(&self, session: &str, read: Option<&SessionState>) {
         if let Ok(_lock) = self.lock()
             && let Ok(path) = self.path_of(session)

@@ -15,10 +15,10 @@ use approval_queue::{
 };
 use effects_screen::{prompt_with, rows};
 use key_events::{
-    ANSWER_CANCELLED, ENTRY_LEFT, NOT_QUIET, after, approved, enter, press, release, repeat,
-    second, two_prompts, with_flags, with_key_releases,
+    ANSWER_CANCELLED, ENTRY_LEFT, NOT_QUIET, after, enter, press, release, repeat, second,
+    two_prompts, with_flags, with_key_releases,
 };
-use list_screen::{buffer_of, push, state_with};
+use list_screen::{approved, buffer_of, push, state_with};
 use ratatui::{
     crossterm::event::{Event, KeyEventKind},
     layout::Rect,
@@ -83,7 +83,7 @@ fn should_fire_the_released_answer_first_and_then_move_at_a_press_of_j() {
     );
     assert_eq!(state.take_fired_answer(), Some(approved("1-1")));
     assert_eq!(
-        state.selected().map(|listed| listed.id.as_str()),
+        state.selected().map(|listed| listed.target.id()),
         Some("1-2")
     );
     assert_eq!(state.due_answer(after(released, 1_000)), None);
@@ -105,7 +105,7 @@ fn should_answer_once_at_an_enter_within_the_grace_and_hold_the_next_prompt_afte
         after(released, 40),
     );
     assert_eq!(state.due_answer(after(released, 1_000)), None);
-    state.refresh(vec![second()], after(released, 1_000));
+    state.refresh(list_screen::prompts(vec![second()]), after(released, 1_000));
     let next = after(released, 1_100);
     take_event(&mut state, enter(KeyEventKind::Press), next);
     take_event(&mut state, enter(KeyEventKind::Release), next);
@@ -115,7 +115,7 @@ fn should_answer_once_at_an_enter_within_the_grace_and_hold_the_next_prompt_afte
     );
 
     let (mut state, released) = released_enter(two_prompts());
-    state.refresh(vec![second()], after(released, 10));
+    state.refresh(list_screen::prompts(vec![second()]), after(released, 10));
     take_event(&mut state, enter(KeyEventKind::Press), after(released, 20));
     assert_eq!(state.take_fired_answer(), None);
     assert_eq!(state.notice(), Some(ENTRY_LEFT));
@@ -160,17 +160,17 @@ fn should_keep_the_sunken_look_until_the_answer_fires_while_no_release_is_proven
 fn should_answer_nothing_at_the_release_when_the_prompt_left_or_lost_the_selection() {
     let (mut state, later) = with_key_releases(two_prompts());
     take_event(&mut state, press('a'), later);
-    state.refresh(vec![second()], later);
+    state.refresh(list_screen::prompts(vec![second()]), later);
     take_event(&mut state, release('a'), later);
     assert_eq!(state.due_answer(later + KEY_RELEASE_GRACE), None);
     assert_eq!(state.notice(), Some(ENTRY_LEFT));
 
     let (mut state, later) = with_key_releases(two_prompts());
     take_event(&mut state, press('a'), later);
-    state.refresh(vec![second()], later);
-    state.refresh(two_prompts(), later);
+    state.refresh(list_screen::prompts(vec![second()]), later);
+    state.refresh(list_screen::prompts(two_prompts()), later);
     assert_eq!(
-        state.selected().map(|listed| listed.id.as_str()),
+        state.selected().map(|listed| listed.target.id()),
         Some("1-2")
     );
     take_event(&mut state, release('a'), later);
@@ -187,7 +187,10 @@ fn should_answer_nothing_at_the_release_when_the_prompt_left_or_lost_the_selecti
 fn should_shake_and_answer_nothing_at_the_release_when_the_button_went_grey() {
     let (mut state, later) = with_key_releases(vec![prompt_with("1-1", JudgeState::NoJudge)]);
     take_event(&mut state, press('a'), later);
-    state.refresh(vec![prompt_with("1-1", JudgeState::Waiting)], later);
+    state.refresh(
+        list_screen::prompts(vec![prompt_with("1-1", JudgeState::Waiting)]),
+        later,
+    );
     take_event(&mut state, release('a'), later);
     let fired = later + KEY_RELEASE_GRACE;
     assert_eq!(state.due_answer(fired), None);

@@ -6,6 +6,7 @@ use std::{
 };
 
 use anyhow::{Context, Result, bail, ensure};
+use command_center_api::EntryKind;
 use serde_json::json;
 
 use crate::{
@@ -18,10 +19,10 @@ use crate::{
     notification::{NotificationOutcome, NotificationReport},
     outcome::Outcome,
     process_tree::{is_at_or_above, process_folder},
+    question::kind_of,
     queue_folder::QueueFolder,
     request::{MAX_REQUEST_BYTES, Request, TitleUpdate},
     session_state::{SessionReport, SessionState},
-    tray_view::EntryKind,
 };
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
@@ -131,7 +132,7 @@ impl Service<'_> {
             }
             let reading = clock();
             send(stream, review.tick(reading));
-            match review.decline_at_deadline(reading) {
+            match review.decline_until(reading, &|| (Instant::now() < deadline).then(clock)) {
                 Ok(Some(LinkedAnswer::OfJudge(answer))) => {
                     if review.is_judgment_stored_after_retry() {
                         waiting.keep_judgment();
@@ -200,7 +201,13 @@ impl Service<'_> {
                     if Instant::now() >= deadline {
                         return Ok(());
                     }
-                    send(stream, review.take_line(parsed, reading));
+                    send(
+                        stream,
+                        review.take_line_until(parsed, reading, &|| {
+                            let now = clock();
+                            (Instant::now() < deadline).then_some(now)
+                        }),
+                    );
                     if review.approved() {
                         return Ok(());
                     }
@@ -292,7 +299,7 @@ impl Service<'_> {
         let request = Request::parse(line)?;
         self.check_user(&request.user, sender_is_own_user)?;
         let mut entry = Entry::of(request, now()?, sender_is_own_user);
-        if EntryKind::of_tool(&entry.tool) == EntryKind::Permission {
+        if kind_of(&entry.tool) == EntryKind::Permission {
             entry.judge = Some(Judgment {
                 state: JudgeState::Waiting,
                 at: now_millis,

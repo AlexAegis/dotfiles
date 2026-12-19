@@ -89,5 +89,9 @@ impl SoundPlayer {
 
 #[must_use]
 pub fn arguments_of(sound: FloatInSound) -> [&'static str; 4] {
-    ["--id", sound.event_id(), "--description", DESCRIPTION]
+    let event = match sound {
+        FloatInSound::Click => "audio-volume-change",
+        FloatInSound::Thud => "dialog-warning",
+    };
+    ["--id", event, "--description", DESCRIPTION]
 }

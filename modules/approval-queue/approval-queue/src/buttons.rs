@@ -30,49 +30,9 @@ pub(crate) const GREY_TEXT: Color = Color::DarkGray;
 pub(crate) const GREY_FACE: Color = Color::Gray;
 const DECLINE_FILL: Color = Color::LightRed;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum AnswerButton {
-    Approve,
-    Decline,
-}
-
-impl AnswerButton {
-    #[must_use]
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Approve => "Approve",
-            Self::Decline => "Decline",
-        }
-    }
-}
-
-/// Every interactive button shown in the command-center detail pane.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PaneButton {
-    Approve,
-    Decline,
-    Dismiss,
-}
-
-impl From<AnswerButton> for PaneButton {
-    fn from(button: AnswerButton) -> Self {
-        match button {
-            AnswerButton::Approve => Self::Approve,
-            AnswerButton::Decline => Self::Decline,
-        }
-    }
-}
+pub use crate::pane_button::{AnswerButton, PaneButton};
 
 impl PaneButton {
-    #[must_use]
-    pub fn as_answer(self) -> Option<AnswerButton> {
-        match self {
-            Self::Approve => Some(AnswerButton::Approve),
-            Self::Decline => Some(AnswerButton::Decline),
-            Self::Dismiss => None,
-        }
-    }
-
     fn label(self) -> (&'static str, &'static str) {
         match self {
             Self::Approve => ("A", "pprove"),
@@ -246,17 +206,17 @@ impl AnswerButtons {
         }
     }
 
-    pub(crate) fn draw_dismiss(&self, frame: &mut Frame, area: Rect, now_millis: u64) {
+    pub(crate) fn draw_dismiss(
+        &self,
+        frame: &mut Frame,
+        area: Rect,
+        look: ButtonLook,
+        now_millis: u64,
+    ) {
         let [dismiss_area] = Layout::horizontal([Constraint::Length(BUTTON_WIDTH)])
             .flex(Flex::End)
             .areas(area);
-        self.draw_pane_button(
-            frame,
-            dismiss_area,
-            PaneButton::Dismiss,
-            ButtonLook::Active,
-            now_millis,
-        );
+        self.draw_pane_button(frame, dismiss_area, PaneButton::Dismiss, look, now_millis);
     }
 
     fn draw_pane_button(

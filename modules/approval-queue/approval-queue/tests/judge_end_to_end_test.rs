@@ -7,6 +7,7 @@ use std::{
 
 use approval_queue::queue_folder::QueueFolder;
 use end_to_end_setup::{ListInTerminal, ServedHook, permission_request};
+use serde_json::{Value, json};
 use tempfile::TempDir;
 
 const BURST: usize = 8;
@@ -101,6 +102,53 @@ fn should_show_the_review_and_the_verdict_in_the_list_and_send_the_decline_of_th
     assert_eq!(hook.line(), r#"{"behavior":"deny"}"#);
     hook.leave();
     list.close();
+}
+
+#[test]
+fn should_report_a_one_time_approval_to_two_independent_windows() {
+    let runtime = TempDir::new().unwrap();
+    let queue = QueueFolder::in_runtime_folder(runtime.path());
+    queue.create().unwrap();
+    let mut hook = ServedHook::connect(runtime.path());
+    hook.send(
+        &json!({
+            "version":1, "host":"opencode", "user":end_to_end_setup::USER, "session":"s1",
+            "folder":"/project", "mode":"safe-once", "tool":"OpenCode: shell (sandbox)",
+            "input":{
+                "action":"aegis_hook_ask", "resources":["pwd"], "arguments":{"command":"pwd"},
+                "execution":{"mode":"sandbox", "cwd":"/project"}
+            },
+            "reason":"Check-folder", "list_only":false
+        })
+        .to_string(),
+    );
+    hook.send(r#"{"judge":"started"}"#);
+    assert_eq!(hook.line(), r#"{"judge":"accepted"}"#);
+    let go: Value = serde_json::from_str(&hook.line()).unwrap();
+    assert_eq!(go["manual_decline"], true);
+    let mut first = ListInTerminal::open(runtime.path());
+    let mut second = ListInTerminal::open(runtime.path());
+    for window in [&mut first, &mut second] {
+        window.wait_for_text("Check-folder");
+    }
+    hook.send(
+        &json!({
+            "judge":"verdict", "verdict":"safe", "reason":"Read only", "summary":"Print folder",
+            "safe_approval":go["safe_approval"].as_str().unwrap()
+        })
+        .to_string(),
+    );
+    assert_eq!(hook.line(), r#"{"judge":"approved"}"#);
+    hook.leave();
+    for window in [&mut first, &mut second] {
+        window.wait_for_text("APPROVED");
+        window.wait_for_text("waits");
+    }
+    first.close();
+    assert!(queue.has_open_list().unwrap());
+    second.press("q");
+    second.wait_for_exit();
+    assert!(!queue.has_open_list().unwrap());
 }
 
 fn load_average() -> String {

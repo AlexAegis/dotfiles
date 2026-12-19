@@ -10,9 +10,7 @@ use approval_queue::{
     question::questions_of,
     question_draft::{QuestionDraft, Step},
 };
-use question_setup::{
-    allow, answers, asked, entry, press, question, state_with, two_questions, type_text,
-};
+use question_setup::{allow, asked, entry, press, question, state_with, two_questions, type_text};
 use serde_json::{Value, json};
 
 #[test]
@@ -70,11 +68,7 @@ fn should_read_no_questions_that_the_list_cannot_answer() {
 const TOO_EARLY: &str = "Too early. Press the key after 1 second without a key.";
 
 fn draft_of(entry: &Entry) -> QuestionDraft {
-    QuestionDraft::new(
-        "1-0".to_owned(),
-        questions_of(entry).unwrap(),
-        entry.answer_format,
-    )
+    QuestionDraft::new("1-0".to_owned(), questions_of(entry).unwrap())
 }
 
 #[test]
@@ -111,10 +105,16 @@ fn should_answer_a_question_with_several_answers_by_its_marked_options_in_their_
     assert_eq!(draft.own_answer(), Some("own"));
     assert_eq!(
         draft.go_on(),
-        Step::Finished(answers(&[
-            ("Which library?", "date-fns"),
-            ("Which features?", "zones, ranges, own"),
-        ]))
+        Step::Finished(vec![
+            command_center_api::Selection {
+                choices: vec![0],
+                typed: None
+            },
+            command_center_api::Selection {
+                choices: vec![0, 2],
+                typed: Some("own".into())
+            },
+        ])
     );
 }
 
@@ -261,9 +261,13 @@ fn should_keep_the_marks_of_each_prompt_and_drop_them_when_the_prompt_leaves() {
     let first = state.question_draft().unwrap();
     assert_eq!(first.id(), "1-0");
     assert_eq!(first.position(), (2, 2));
-    let both = ["1-0", "1-1"].map(|id| ListedEntry {
-        id: id.to_owned(),
-        entry: two_questions(),
+    let both = ["1-0", "1-1"].map(|id| {
+        ListedEntry {
+            id: id.to_owned(),
+            entry: two_questions(),
+        }
+        .prompt(command_center_api::ReadStatus::Initial)
+        .unwrap()
     });
     state.refresh(both[1..].to_vec(), time);
     state.refresh(both.to_vec(), time);

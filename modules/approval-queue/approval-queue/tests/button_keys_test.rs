@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use approval_queue::{
     action::Action,
-    answer::Answer,
+    action::Response as Answer,
     buttons::AnswerButton,
     key::Key,
     list_state::{ListState, SAME_KEY_WINDOW},
@@ -18,8 +18,8 @@ const NOT_QUIET: &str = "Too early. Press the key after 1 second without a key."
 
 fn answer_of(action: Option<Action>) -> Option<Answer> {
     match action {
-        Some(Action::Answer { id, answer }) => {
-            assert_eq!(id, "1-1");
+        Some(Action::Answer { target, answer }) => {
+            assert_eq!(target.id(), "1-1");
             Some(answer)
         }
         Some(other) => panic!("{other:?} is no answer"),
@@ -32,7 +32,7 @@ fn after_quiet_time(now: Instant) -> Instant {
 }
 
 fn selected_id(state: &ListState) -> Option<&str> {
-    state.selected().map(|listed| listed.id.as_str())
+    state.selected().map(|listed| listed.target.id())
 }
 
 #[test]
@@ -111,9 +111,12 @@ fn should_move_the_focus_to_approve_when_the_selected_prompt_leaves() {
     let third = listed("1-3", "agent", "Bash", &json!({ "command": "ls" }), None);
     let (mut state, later) = shown_state_with(vec![push(), second.clone()]);
     state.press(Key::Right, later);
-    state.refresh(vec![push(), second.clone(), third], later);
+    state.refresh(
+        list_screen::prompts(vec![push(), second.clone(), third]),
+        later,
+    );
     assert_eq!(state.focused_button(), Some(AnswerButton::Decline));
-    state.refresh(vec![second], later);
+    state.refresh(list_screen::prompts(vec![second]), later);
     assert_eq!(selected_id(&state), Some("1-2"));
     assert_eq!(state.focused_button(), Some(AnswerButton::Approve));
 }
@@ -170,7 +173,7 @@ fn should_end_the_pressed_look_when_the_answer_fires_and_at_another_selection() 
     assert_eq!(state.pressed_button(), None);
     let (mut state, later) = shown_state_with(vec![push(), second.clone()]);
     state.press(Key::Character('a'), later);
-    state.refresh(vec![second], later);
+    state.refresh(list_screen::prompts(vec![second]), later);
     state.update_pressed_look(later);
     assert_eq!(state.pressed_button(), None);
 }

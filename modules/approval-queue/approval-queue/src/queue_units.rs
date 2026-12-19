@@ -22,10 +22,8 @@ pub const UNITS: [&str; 3] = [
 /// stop.
 pub const REQUEST_SOCKET: &str = "/run/approval-queue/request.sock";
 
-/// The command that starts the queue again after a stop. It names the
-/// socket too, because the socket can stop while the tray program runs.
-pub const START_COMMAND: &str =
-    "systemctl --user start approval-queue.socket approval-queue-notify.service";
+#[cfg(feature = "test-support")]
+pub use command_center_api::START_COMMAND;
 
 /// Whether the socket of the queue is gone.
 #[must_use]

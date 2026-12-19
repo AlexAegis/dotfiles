@@ -46,6 +46,19 @@ fn should_end_the_slot_wait_after_30_seconds_also_after_a_step_back_of_the_wall_
 }
 
 #[test]
+fn should_not_offer_a_new_grant_when_the_slot_wait_has_expired() {
+    let judged = judged("auto", false);
+    let mut review = judged.review();
+    review.take_line(Some(JudgeLine::Started), at(100));
+    assert_eq!(
+        review.tick(at(30_100)),
+        [ServiceLine::Skip, ServiceLine::TitleCallWanted]
+    );
+    assert!(!review.holds_slot());
+    assert_eq!(stored(&judged), JudgeState::NotJudged);
+}
+
+#[test]
 fn should_end_the_review_125_seconds_after_go_also_after_a_step_back_of_the_wall_clock() {
     let judged = judged("default", false);
     let mut review = judging(&judged);

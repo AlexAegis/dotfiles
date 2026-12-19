@@ -2,7 +2,7 @@ use std::time::{Duration, Instant};
 
 use crate::{
     button_effects::{BUTTON_FLASH_MILLIS, REFUSAL_SHAKE_MILLIS, shake_offset},
-    buttons::PaneButton,
+    pane_button::PaneButton,
     queue_item::ItemId,
 };
 

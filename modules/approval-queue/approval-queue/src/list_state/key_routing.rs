@@ -1,12 +1,14 @@
 use std::time::{Duration, Instant};
 
 use super::{
-    ListState, NOT_QUIET, contains,
+    KeyReleases, ListState, NOT_QUIET,
+    answer_keys::is_answer_key,
+    contains,
     held_answer::{PressOfHeldKeys, grey_notice},
 };
 use crate::{
     action::Action,
-    answer::Answer,
+    action::Response,
     button_press::ButtonPress,
     buttons::{AnswerButton, PaneButton},
     key::Key,
@@ -27,6 +29,27 @@ const NOTIFICATION_DISMISSED: &str = "The notification is already dismissed";
 const DISMISS_SAME_KEY_AGAIN: &str = "No dismissal: the same key came again within 0.7 seconds";
 
 impl ListState {
+    pub fn repeat(&mut self, key: Key, now: Instant) -> Option<Action> {
+        self.note_proof_of_key_releases(now);
+        if self.takes_text() || !is_answer_key(&key) {
+            return self.press(key, now);
+        }
+        self.note_repeat_of_held_key(&key, now);
+        None
+    }
+
+    pub fn release(&mut self, key: &Key, now: Instant) {
+        self.note_proof_of_key_releases(now);
+        self.note_release_of_held_key(key, now);
+    }
+
+    pub fn lose_focus(&mut self, now: Instant) {
+        self.keys_down.clear();
+        if self.key_releases != KeyReleases::NotReported {
+            self.cancel_held_answer(now);
+        }
+    }
+
     pub fn press(&mut self, key: Key, now: Instant) -> Option<Action> {
         let held_cancel_notice = self
             .is_held_key_down()
@@ -186,11 +209,11 @@ impl ListState {
         }
         let message = self.messages.get(&id).cloned();
         let answer = match button {
-            AnswerButton::Approve => Answer::Allow {
+            AnswerButton::Approve => Response::Allow {
                 answers: None,
                 message,
             },
-            AnswerButton::Decline => Answer::Deny { message },
+            AnswerButton::Decline => Response::Deny { message },
         };
         self.hold(id, answer, Some(button), key, now);
     }
@@ -287,7 +310,7 @@ impl ListState {
                     }
                     Step::Next => {}
                     Step::Finished(answers) => {
-                        let answer = Answer::Allow {
+                        let answer = Response::Allow {
                             answers: Some(answers),
                             message: self.messages.get(&id).cloned(),
                         };

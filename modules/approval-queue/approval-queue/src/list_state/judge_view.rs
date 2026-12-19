@@ -2,24 +2,13 @@ use std::time::Instant;
 
 use super::{ListState, contains};
 use crate::{
+    Prompt,
     button_looks::ButtonLooks,
     buttons::AnswerButton,
-    judge_state::{JudgeState, Judgment},
-    listed_entry::ListedEntry,
+    review::{JudgeState, Judgment},
 };
 
 impl ListState {
-    #[must_use]
-    pub fn animates(&self) -> bool {
-        self.pressed_pane_button().is_some()
-            || self.held_answer.is_some()
-            || self.effects_animate()
-            || (self.buttons_drawn
-                && self
-                    .selected()
-                    .is_some_and(|listed| self.button_looks(listed, self.drawn_at_millis).fills()))
-    }
-
     #[must_use]
     pub fn draft_entry_that_left(&self) -> Option<&str> {
         self.draft
@@ -56,7 +45,7 @@ impl ListState {
     pub(super) fn start_quiet_time_at_new_active_button(&mut self, now: Instant) {
         let drawn = self.selected().map(|listed| {
             (
-                listed.id.clone(),
+                listed.target.id().to_owned(),
                 self.button_looks(listed, self.drawn_at_millis),
             )
         });
@@ -64,6 +53,11 @@ impl ListState {
             && id_before == id
             && turns_active(*before, *after)
         {
+            if !before.of_button(AnswerButton::Approve).takes_press()
+                && after.of_button(AnswerButton::Approve).takes_press()
+            {
+                self.approve_active_since = Some(now);
+            }
             self.start_quiet_time(now);
         }
         self.drawn_looks = drawn;
@@ -71,7 +65,10 @@ impl ListState {
 
     pub(super) fn note_draft_judgment(&mut self) {
         if let Some(draft) = &self.draft
-            && let Some(listed) = self.entries.iter().find(|listed| listed.id == draft.id)
+            && let Some(listed) = self
+                .entries
+                .iter()
+                .find(|listed| listed.target.id() == draft.id)
         {
             self.draft_judgment = Some((draft.id.clone(), judge_state_of(listed).clone()));
         }
@@ -86,26 +83,28 @@ impl ListState {
             })
     }
 
-    pub(crate) fn button_looks(&self, listed: &ListedEntry, at: u64) -> ButtonLooks {
-        if listed.entry.review_is_advisory() && self.answered.contains_key(&listed.id) {
+    pub(crate) fn button_looks(&self, listed: &Prompt, at: u64) -> ButtonLooks {
+        if self.stale
+            || (listed.details.judge.is_some() && self.answered.contains_key(listed.target.id()))
+        {
             ButtonLooks::GREY
         } else {
-            ButtonLooks::of(&listed.entry, at)
+            ButtonLooks::of(listed.details.actions, at)
         }
     }
 
     pub(super) fn looks_of(&self, id: &str) -> ButtonLooks {
         self.entries
             .iter()
-            .find(|listed| listed.id == id)
+            .find(|listed| listed.target.id() == id)
             .map_or_else(ButtonLooks::default, |listed| {
                 self.button_looks(listed, self.drawn_at_millis)
             })
     }
 }
 
-fn judge_state_of(listed: &ListedEntry) -> &JudgeState {
-    Judgment::state_of(listed.entry.judge.as_ref())
+fn judge_state_of(listed: &Prompt) -> &JudgeState {
+    Judgment::state_of(listed.details.judge.as_ref())
 }
 
 fn turns_active(before: ButtonLooks, after: ButtonLooks) -> bool {

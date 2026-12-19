@@ -4,21 +4,27 @@ mod list_screen;
 use std::collections::HashMap;
 
 use approval_queue::{
-    answer::Answer,
+    action::Response as Answer,
     effects::{FLASH_MILLIS, SLIDE_IN_MILLIS, TITLE_WAVE_MILLIS},
     float_in_sound::FloatInSound,
     float_ins::{FLOAT_IN_LANDING_MILLIS, FLOAT_IN_SLIDE_MILLIS, FLOAT_IN_SWAP_MILLIS},
     judge_lines::Verdict,
     judge_state::JudgeState,
     list_effects::ListEffects,
-    listed_entry::ListedEntry,
     verdict_badge::{Badge, BadgeFrame},
 };
-use effects_screen::{given, in_review, judged, prompt_with};
+use command_center_api::{Prompt, ReadStatus};
+use effects_screen::{given, in_review, judged};
+
+fn prompt_with(id: &str, state: JudgeState) -> Prompt {
+    effects_screen::prompt_with(id, state)
+        .prompt(ReadStatus::Initial)
+        .unwrap()
+}
 
 const AT: u64 = 1_000_000;
 
-fn noted(before: &[ListedEntry], after: &[ListedEntry]) -> ListEffects {
+fn noted(before: &[Prompt], after: &[Prompt]) -> ListEffects {
     let mut effects = ListEffects::default();
     effects.note(before, &HashMap::new(), AT - 1_000);
     effects.note(after, &HashMap::new(), AT);
@@ -81,14 +87,14 @@ fn should_float_in_the_decline_of_the_judge_that_it_reads_for_a_prompt_that_left
     assert_eq!(effects.entries_that_left(&dangerous), Vec::<String>::new());
     assert_eq!(effects.entries_that_left(&[]), ["1-1"]);
     let left_at = AT + 12_500;
-    let not_declined = prompt_with("1-1", judged(Verdict::Dangerous)).entry.judge;
+    let not_declined = prompt_with("1-1", judged(Verdict::Dangerous)).details.judge;
     effects.note_judgment_of_left_entry("1-1", &not_declined.unwrap(), left_at);
     assert_eq!(effects.float_ins().shown(left_at).count(), 0);
     let declined = prompt_with(
         "1-1",
         JudgeState::DeclinedByJudge(given(Verdict::Dangerous)),
     );
-    effects.note_judgment_of_left_entry("1-1", declined.entry.judge.as_ref().unwrap(), left_at);
+    effects.note_judgment_of_left_entry("1-1", declined.details.judge.as_ref().unwrap(), left_at);
     effects.note(&[], &HashMap::new(), left_at);
     let shown: Vec<Badge> = effects
         .float_ins()
@@ -111,7 +117,11 @@ fn should_float_in_no_second_decline_of_the_judge_that_the_list_saw_before_the_p
     let mut effects = noted(&[prompt_with("1-1", judged(Verdict::Dangerous))], &declined);
     assert_eq!(effects.float_ins().shown(AT).count(), 1);
     let left_at = AT + 20_000;
-    effects.note_judgment_of_left_entry("1-1", declined[0].entry.judge.as_ref().unwrap(), left_at);
+    effects.note_judgment_of_left_entry(
+        "1-1",
+        declined[0].details.judge.as_ref().unwrap(),
+        left_at,
+    );
     assert_eq!(effects.float_ins().shown(left_at).count(), 0);
 }
 
@@ -131,10 +141,10 @@ fn should_flash_once_for_each_new_message_count() {
 #[test]
 fn should_pop_a_title_that_changed_and_animate_a_pending_one() {
     let mut before = prompt_with("1-1", JudgeState::NoJudge);
-    before.entry.title_pending = true;
+    before.details.title_pending = true;
     let mut after = before.clone();
-    after.entry.title = Some("Push one commit".to_owned());
-    after.entry.title_pending = false;
+    after.details.title = Some("Push one commit".to_owned());
+    after.details.title_pending = false;
     let effects = noted(std::slice::from_ref(&before), std::slice::from_ref(&after));
     assert_eq!(effects.title_wave_elapsed("1-1", AT), Some(0));
     assert_eq!(

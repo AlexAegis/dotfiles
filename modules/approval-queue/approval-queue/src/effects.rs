@@ -5,7 +5,7 @@ use ratatui::{
 };
 use tachyonfx::{Effect, Interpolation, Motion, SimpleRng, fx};
 
-use crate::judge_state::{JudgeState, Judgment};
+use crate::review::{JudgeState, Judgment};
 
 pub const SLIDE_IN_MILLIS: u64 = 300;
 pub const SLIDE_OUT_MILLIS: u64 = 200;

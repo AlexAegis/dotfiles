@@ -3,15 +3,15 @@ mod list_screen;
 
 use approval_queue::{
     action::Action,
-    answer::Answer,
+    action::Response as Answer,
     list_state::{KEY_RELEASE_GRACE, ListState},
     terminal_event::take_event,
 };
 use key_events::{
-    ANSWER_CANCELLED, after, approved, ctrl_c, enter, escape, press, release, repeat, two_prompts,
+    ANSWER_CANCELLED, after, ctrl_c, enter, escape, press, release, repeat, two_prompts,
     with_key_releases,
 };
-use list_screen::{push, question_prompt, shown_state_with};
+use list_screen::{approved, push, question_prompt, shown_state_with};
 use ratatui::crossterm::event::{Event, KeyEventKind};
 
 fn answers_nothing_later(state: &mut ListState, at: std::time::Instant) -> bool {
@@ -30,7 +30,7 @@ fn should_cancel_at_another_key_while_the_answer_key_is_down_and_let_that_key_ac
     assert_eq!(state.notice(), Some(ANSWER_CANCELLED));
     assert_eq!(state.take_fired_answer(), None);
     assert_eq!(
-        state.selected().map(|listed| listed.id.as_str()),
+        state.selected().map(|listed| listed.target.id()),
         Some("1-2")
     );
     take_event(&mut state, release('a'), after(later, 200));
@@ -130,7 +130,10 @@ fn should_fire_the_answer_first_at_ctrl_c_after_the_release_and_while_no_release
     assert_eq!(
         state.take_fired_answer(),
         Some(Action::Answer {
-            id: "1-1".to_owned(),
+            target: list_screen::push()
+                .prompt(command_center_api::ReadStatus::Initial)
+                .unwrap()
+                .target,
             answer: Answer::Deny { message: None },
         })
     );

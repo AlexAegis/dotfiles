@@ -1,13 +1,9 @@
 use std::time::{Duration, Instant};
 
-use super::{
-    ListState,
-    answer_keys::{SAME_KEY_WINDOW, is_answer_key},
-    contains,
-};
+use super::{ListState, SAME_KEY_WINDOW, answer_keys::is_answer_key};
 use crate::{
     action::Action,
-    answer::Answer,
+    action::Response,
     button_press::ButtonPress,
     buttons::{AnswerButton, PaneButton},
     key::Key,
@@ -30,8 +26,8 @@ const NOTIFICATION_DISMISSED_ELSEWHERE: &str =
 #[derive(Debug)]
 enum PendingAction {
     Answer {
-        id: String,
-        answer: Answer,
+        target: command_center_api::Target,
+        answer: Response,
         button: Option<AnswerButton>,
     },
     DismissNotification {
@@ -61,6 +57,7 @@ enum FireRefusal {
     EntryLeft,
     SelectionMoved,
     AnsweredElsewhere,
+    Changed,
     Grey(AnswerButton),
     NotificationLeft,
     NotificationSelectionMoved,
@@ -113,21 +110,47 @@ impl ListState {
     pub(super) fn hold(
         &mut self,
         id: String,
-        answer: Answer,
+        answer: Response,
         button: Option<AnswerButton>,
         key: Key,
         now: Instant,
     ) {
+        let Some(target) = self.selected().map(|prompt| prompt.target.clone()) else {
+            return;
+        };
+        if button != Some(AnswerButton::Decline)
+            && self
+                .approve_active_since
+                .is_some_and(|active| self.earliest_arrival(now) < active)
+        {
+            self.report("Approve became available: press again");
+            return;
+        }
+        if self.stale
+            || target.id() != id
+            || (button.is_none()
+                && !self
+                    .looks_of(&id)
+                    .of_button(AnswerButton::Approve)
+                    .takes_press())
+        {
+            self.report("Action unavailable");
+            return;
+        }
         if let Some(button) = button
             && self.buttons_drawn
         {
             self.buttons.press(
-                ButtonPress::taken(ItemId::Prompt(id.clone()), button.into(), now),
+                ButtonPress::taken(ItemId::Prompt(id), button.into(), now),
                 now,
             );
         }
         self.held_answer = Some(HeldAnswer {
-            pending: PendingAction::Answer { id, answer, button },
+            pending: PendingAction::Answer {
+                target,
+                answer,
+                button,
+            },
             key,
             last_press: now,
             released_at: None,
@@ -141,6 +164,10 @@ impl ListState {
         key: Key,
         now: Instant,
     ) {
+        if self.stale {
+            self.report("Queue unavailable");
+            return;
+        }
         if self.buttons_drawn {
             self.buttons.press(
                 ButtonPress::taken(
@@ -233,7 +260,7 @@ impl ListState {
         }
     }
 
-    pub(super) fn cancel_held_answer(&mut self, now: Instant) {
+    pub(crate) fn cancel_held_answer(&mut self, now: Instant) {
         if let Some(held) = self.held_answer.take() {
             self.buttons.cancel_held_press();
             self.update_pressed_look(now);
@@ -266,7 +293,7 @@ impl ListState {
             self.buttons.fire_held_press(now);
             self.update_pressed_look(now);
             return Some(match held.pending {
-                PendingAction::Answer { id, answer, .. } => self.record(id, answer),
+                PendingAction::Answer { target, answer, .. } => self.record(target, answer),
                 PendingAction::DismissNotification {
                     key,
                     incident_sent_at,
@@ -284,12 +311,17 @@ impl ListState {
             FireRefusal::EntryLeft => ENTRY_LEFT.to_owned(),
             FireRefusal::SelectionMoved => SELECTION_MOVED.to_owned(),
             FireRefusal::AnsweredElsewhere => ANSWERED_ELSEWHERE.to_owned(),
+            FireRefusal::Changed => "No answer: the prompt changed".to_owned(),
             FireRefusal::Grey(button) => {
                 if self.buttons_drawn
-                    && let PendingAction::Answer { id, .. } = &held.pending
+                    && let PendingAction::Answer { target, .. } = &held.pending
                 {
                     self.buttons.press(
-                        ButtonPress::refused(ItemId::Prompt(id.clone()), button.into(), now),
+                        ButtonPress::refused(
+                            ItemId::Prompt(target.id().into()),
+                            button.into(),
+                            now,
+                        ),
                         now,
                     );
                 }
@@ -307,12 +339,16 @@ impl ListState {
     }
 
     fn fire_refusal(&self, held: &HeldAnswer) -> Option<FireRefusal> {
+        if self.stale {
+            return Some(FireRefusal::Changed);
+        }
         match &held.pending {
-            PendingAction::Answer { id, button, .. } => {
-                if !contains(&self.entries, id) {
+            PendingAction::Answer { target, button, .. } => {
+                let id = target.id();
+                let Some(prompt) = self.entries.iter().find(|p| p.target.id() == id) else {
                     return Some(FireRefusal::EntryLeft);
-                }
-                if self.selected.as_ref() != Some(&ItemId::Prompt(id.clone())) {
+                };
+                if self.selected.as_ref() != Some(&ItemId::Prompt(id.to_owned())) {
                     return Some(FireRefusal::SelectionMoved);
                 }
                 if self.answered.contains_key(id) {
@@ -321,6 +357,7 @@ impl ListState {
                 button
                     .filter(|button| !self.looks_of(id).of_button(*button).takes_press())
                     .map(FireRefusal::Grey)
+                    .or_else(|| (&prompt.target != target).then_some(FireRefusal::Changed))
             }
             PendingAction::DismissNotification {
                 key,

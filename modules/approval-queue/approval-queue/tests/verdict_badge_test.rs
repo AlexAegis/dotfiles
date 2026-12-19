@@ -173,6 +173,18 @@ fn should_keep_the_verdict_on_the_badge_and_swap_the_float_in_at_the_decision_of
         renote(&mut state, suspicious(), 0);
         let pressed_at = Instant::now() + Duration::from_secs(5);
         assert!(answer_without_release(&mut state, Key::Character(key), pressed_at).is_some());
+        renote(&mut state, suspicious(), 900);
+        assert_eq!(
+            state
+                .effects()
+                .float_ins()
+                .shown(NOW + 900)
+                .next()
+                .unwrap()
+                .event,
+            Badge::Suspicious
+        );
+        state.confirm_answer("1-1");
         renote(&mut state, suspicious(), 1_000);
         for after in [
             1_000,

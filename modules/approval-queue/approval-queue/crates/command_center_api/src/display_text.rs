@@ -58,7 +58,7 @@ fn is_invisible(character: char) -> bool {
         )
 }
 
-pub(crate) const SESSION_START: usize = 8;
+pub const SESSION_START: usize = 8;
 
 /// The name of a user on one line, after `?` when the service could not
 /// compare it with the sender of its line. The mark is first, so a short
@@ -73,7 +73,8 @@ pub fn user_text(name: &str, is_verified: bool) -> String {
     }
 }
 
-pub(crate) fn folder_name(folder: &str) -> String {
+#[must_use]
+pub fn folder_name(folder: &str) -> String {
     let name = folder
         .trim_end_matches('/')
         .rsplit('/')
@@ -83,7 +84,8 @@ pub(crate) fn folder_name(folder: &str) -> String {
     visible_line(name)
 }
 
-pub(crate) fn age(seconds: u64) -> String {
+#[must_use]
+pub fn age(seconds: u64) -> String {
     match seconds {
         0..60 => format!("{seconds}s"),
         60..3600 => format!("{}m", seconds / 60),

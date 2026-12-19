@@ -256,6 +256,7 @@ fn should_keep_the_displayed_idle_start_when_the_original_server_leaves() {
     let mut terminal = Terminal::new(TestBackend::new(120, 30)).unwrap();
     let mut state = ListState::default();
     let mut clock = ListClock::default();
+    let mut feed = approval_queue::Feed::default();
     let start = Instant::now();
     for (server, activity, period, now) in
         [(1, "idle", 1, 10), (2, "idle", 2, 50), (1, "ended", 3, 70)]
@@ -267,7 +268,7 @@ fn should_keep_the_displayed_idle_start_when_the_original_server_leaves() {
         list_pass(
             &mut terminal,
             CommandCenterPage::Queue,
-            &queue,
+            Some(feed.refresh(&queue, UNIX_EPOCH + time, false)),
             &mut state,
             &mut clock,
             || start + time,

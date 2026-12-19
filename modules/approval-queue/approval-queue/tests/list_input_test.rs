@@ -14,8 +14,8 @@ use approval_queue::{
     list_state::{ListState, SAME_KEY_WINDOW},
     terminal_event::take_event,
 };
-use key_events::{after, approved, ctrl_c, press, release, two_prompts, with_key_releases};
-use list_screen::shown_state_with;
+use key_events::{after, ctrl_c, press, release, two_prompts, with_key_releases};
+use list_screen::{approved, shown_state_with};
 use ratatui::crossterm::event::Event;
 
 const LOOP_WAIT: Duration = Duration::from_millis(30);
