@@ -1,0 +1,74 @@
+#!/bin/sh
+# shellcheck source-path=SCRIPTDIR
+set -eu
+
+installed_library=$(dirname -- "$0")/../libexec/aegis-forgejo
+if [ ! -d "$installed_library" ] || [ ! -x "$installed_library" ]; then
+	printf 'aegis-forgejo: missing %s\n' "$installed_library" >&2
+	exit 1
+fi
+aegis_forgejo_library_dir=$(CDPATH='' cd -- "$installed_library" && pwd)
+# shellcheck source=library.sh
+. "$aegis_forgejo_library_dir/library.sh"
+
+fail_usage() {
+	printf '%s\n' 'Usage: aegis-forgejo configure [--check]' \
+		'       aegis-forgejo service' \
+		'       aegis-forgejo status' >&2
+	exit 2
+}
+
+require_root() {
+	[ "$aegis_forgejo_effective_uid" = 0 ] || [ -n "$aegis_forgejo_root_dir" ] ||
+		aegis_forgejo_fail "$1 needs root"
+}
+
+configure() {
+	for needed_file in "$aegis_forgejo_template_file" \
+		"$aegis_forgejo_example_file"; do
+		[ -r "$needed_file" ] || aegis_forgejo_fail "missing $needed_file"
+	done
+	"$aegis_forgejo_library_dir/instance-file.sh" || exit 1
+	aegis_forgejo_load_instance || exit 1
+	systemd-tmpfiles --create "$aegis_forgejo_tmpfiles_file" ||
+		aegis_forgejo_fail "cannot apply $aegis_forgejo_tmpfiles_file"
+	"$aegis_forgejo_library_dir/secrets.sh" || exit 1
+	"$aegis_forgejo_library_dir/render-app-ini.sh" || exit 1
+	"$aegis_forgejo_library_dir/hosts-line.sh" || exit 1
+}
+
+check_configuration() {
+	check_fault_count=0
+	"$aegis_forgejo_library_dir/render-app-ini.sh" --check ||
+		check_fault_count=$((check_fault_count + 1))
+	"$aegis_forgejo_library_dir/secrets.sh" --check ||
+		check_fault_count=$((check_fault_count + 1))
+	[ "$check_fault_count" -eq 0 ]
+}
+
+command_name=${1:-}
+[ "$#" -eq 0 ] || shift
+case "$command_name $*" in
+	'configure ')
+		require_root configure
+		aegis_forgejo_take_lock || exit 1
+		configure
+		;;
+	'configure --check')
+		require_root 'configure --check'
+		check_configuration
+		;;
+	'service ')
+		require_root service
+		aegis_forgejo_take_lock || exit 1
+		check_configuration ||
+			aegis_forgejo_fail \
+				'service refused: run aegis-forgejo configure first'
+		"$aegis_forgejo_library_dir/service.sh"
+		;;
+	'status ')
+		require_root status
+		"$aegis_forgejo_library_dir/status.sh"
+		;;
+	*) fail_usage ;;
+esac

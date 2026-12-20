@@ -1,0 +1,2 @@
+# shellcheck shell=sh
+! pacman -Q forgejo >/dev/null 2>&1

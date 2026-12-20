@@ -1,0 +1,99 @@
+#!/bin/sh
+# shellcheck source-path=SCRIPTDIR
+
+# shellcheck source=forgejo-helpers.sh
+. "$(dirname -- "$0")/forgejo-helpers.sh"
+
+test_root=$scratch/test-root
+root_bin=$scratch/root-bin
+path_names='^aegis_forgejo_[a-z_]*_(dir|file|binary|manifest|ini)='
+mkdir -p "$root_bin" || exit 1
+cat >"$root_bin/id" <<'EOF' || exit 1
+#!/bin/sh
+[ "$*" != -u ] || {
+	printf '0\n'
+	exit 0
+}
+exec /usr/bin/id "$@"
+EOF
+chmod +x "$root_bin/id" || exit 1
+
+cat >"$scratch/print-paths.sh" <<'EOF' || exit 1
+. "$1"
+set | grep '^aegis_forgejo_'
+EOF
+
+print_paths() {
+	env "$@" sh "$scratch/print-paths.sh" "$forgejo_resources/paths.sh"
+}
+
+value_of() {
+	printf '%s\n' "$1" | sed -n "s/^aegis_forgejo_$2=//p" | tr -d "'"
+}
+
+test_user_gets_the_test_root() {
+	paths=$(print_paths "AEGIS_FORGEJO_TEST_ROOT=$test_root" \
+		AEGIS_FORGEJO_TEST_HEALTH_WAIT_SECONDS=7) || exit 1
+	prefixed_paths=$(printf '%s\n' "$paths" | grep -E "$path_names" |
+		grep -v '^aegis_forgejo_root_dir=')
+	path_count=$(printf '%s\n' "$prefixed_paths" | grep -c . || true)
+	outside_count=$(printf '%s\n' "$prefixed_paths" |
+		grep -cvF -- "$test_root/" || true)
+	if [ "$path_count" -ge 15 ] && [ "$outside_count" -eq 0 ] &&
+		[ "$(value_of "$paths" root_dir)" = "$test_root" ]; then
+		pass "a user with a test root gets each of the $path_count paths below it"
+	else
+		fail "a user with a test root gets each path below it \
+($outside_count of $path_count paths are outside)"
+	fi
+	expect 'a user with a test root owns the files' test \
+		"$(value_of "$paths" admin_user):$(value_of "$paths" service_user)" = \
+		"$(id -un):$(id -un)"
+	expect 'a user with a test root gets the test limit' test \
+		"$(value_of "$paths" health_wait_seconds)" = 7
+}
+
+assert_real_paths() {
+	if [ "$(value_of "$2" root_dir)" = '' ] &&
+		[ "$(value_of "$2" app_ini)" = /etc/forgejo/app.ini ] &&
+		[ "$(value_of "$2" secrets_dir)" = /etc/forgejo/secrets ] &&
+		[ "$(value_of "$2" instance_file)" = /etc/aegis-forgejo/instance.env ] &&
+		[ "$(value_of "$2" lock_file)" = /run/aegis-forgejo.lock ] &&
+		[ "$(value_of "$2" state_dir)" = /var/lib/aegis-forgejo ] &&
+		[ "$(value_of "$2" work_dir)" = /var/lib/forgejo ] &&
+		[ "$(value_of "$2" hosts_file)" = /etc/hosts ] &&
+		[ "$(value_of "$2" binary)" = /usr/bin/forgejo ] &&
+		[ "$(value_of "$2" share_dir)" = /usr/local/share/aegis-forgejo ] &&
+		[ "$(value_of "$2" admin_user)" = root ] &&
+		[ "$(value_of "$2" service_user)" = forgejo ] &&
+		[ "$(value_of "$2" service_group)" = forgejo ] &&
+		[ "$(value_of "$2" health_wait_seconds)" = 120 ] &&
+		! printf '%s\n' "$2" | grep -qF -- "$test_root"; then
+		pass "$1"
+	else
+		fail "$1"
+		printf '%s\n' "$2" | sed 's/^/    /'
+	fi
+}
+
+test_root_ignores_the_overrides() {
+	paths=$(print_paths "PATH=$root_bin:$PATH" \
+		"AEGIS_FORGEJO_TEST_ROOT=$test_root" \
+		AEGIS_FORGEJO_TEST_HEALTH_WAIT_SECONDS=7) || exit 1
+	expect 'the stubbed id reports the effective user root' test \
+		"$(value_of "$paths" effective_uid)" = 0
+	assert_real_paths \
+		'root gets the real paths and limits with the overrides set' "$paths"
+}
+
+test_user_without_a_test_root_gets_the_real_paths() {
+	paths=$(print_paths -u AEGIS_FORGEJO_TEST_ROOT \
+		AEGIS_FORGEJO_TEST_HEALTH_WAIT_SECONDS=7) || exit 1
+	assert_real_paths \
+		'a user without a test root gets the real paths and limits' "$paths"
+}
+
+test_user_gets_the_test_root
+test_root_ignores_the_overrides
+test_user_without_a_test_root_gets_the_real_paths
+finish_tests

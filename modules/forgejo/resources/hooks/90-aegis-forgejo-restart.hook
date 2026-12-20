@@ -1,0 +1,9 @@
+[Trigger]
+Operation = Upgrade
+Type = Package
+Target = forgejo
+
+[Action]
+Description = Restarting Forgejo when it runs...
+When = PostTransaction
+Exec = /usr/bin/systemctl try-restart forgejo.service

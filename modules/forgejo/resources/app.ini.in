@@ -1,0 +1,37 @@
+RUN_USER = @RUN_USER@
+WORK_PATH = @WORK_PATH@
+
+[server]
+HTTP_ADDR = 127.0.0.1
+HTTP_PORT = @HTTP_PORT@
+DOMAIN = @HOST_NAME@
+ROOT_URL = http://@HOST_NAME@:@HTTP_PORT@/
+DISABLE_SSH = true
+LFS_START_SERVER = true
+LFS_JWT_SECRET_URI = file:@SECRETS_DIR@/lfs_jwt_secret
+
+[database]
+DB_TYPE = sqlite3
+
+[security]
+INSTALL_LOCK = true
+SECRET_KEY_URI = file:@SECRETS_DIR@/secret_key
+INTERNAL_TOKEN_URI = file:@SECRETS_DIR@/internal_token
+
+[oauth2]
+JWT_SECRET_URI = file:@SECRETS_DIR@/jwt_secret
+
+[service]
+DISABLE_REGISTRATION = true
+REQUIRE_SIGNIN_VIEW = true
+
+[actions]
+ENABLED = false
+
+[cron.update_checker]
+ENABLED = false
+
+[log]
+MODE = file
+LEVEL = Info
+ROOT_PATH = @LOG_PATH@

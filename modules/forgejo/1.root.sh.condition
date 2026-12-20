@@ -1,0 +1,2 @@
+# shellcheck shell=sh
+! sh ./resources/manifest.sh check
