@@ -7,8 +7,10 @@ MAKEFLAGS += -j1 # explicitly run on a single thread
 SHELL := /bin/sh
 
 all_tests := $(basename $(wildcard test/*.test.sh))
+forgejo_tests := $(filter test/forgejo%,$(all_tests))
+non_forgejo_tests := $(filter-out test/forgejo%,$(all_tests))
 
-.PHONY: lint format format-check test $(all_tests) rust-crates lint-rust format-check-rust test-rust clean
+.PHONY: lint format format-check test test-forgejo test-non-forgejo $(all_tests) rust-crates lint-rust format-check-rust test-rust clean
 
 # Prints the shell files, one on each line: the tracked files with a shell
 # extension, and the ones whose first line runs sh, bash, dash or ksh. Symlinks
@@ -47,6 +49,14 @@ format-check:
 test: $(all_tests)
 	@[ -n "$(all_tests)" ] || { echo 'No tests listed' >&2; exit 1; }
 	@echo "Success, all tests passed."
+
+test-forgejo: $(forgejo_tests)
+	@[ -n "$(forgejo_tests)" ] || { echo 'No Forgejo tests listed' >&2; exit 1; }
+	@echo "Success, all Forgejo tests passed."
+
+test-non-forgejo: $(non_forgejo_tests)
+	@[ -n "$(non_forgejo_tests)" ] || { echo 'No non-Forgejo tests listed' >&2; exit 1; }
+	@echo "Success, all non-Forgejo tests passed."
 
 $(all_tests): %.test: %.test.sh
 	@$(SHELL) $<

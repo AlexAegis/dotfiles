@@ -5,6 +5,7 @@ on:
     branches: [master]
   pull_request:
     branches: [master]
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -40,7 +41,59 @@ jobs:
         run: git submodule update --init --depth 1 modules/pont
       - name: Test
         if: ${{ !cancelled() }}
-        run: make test
+        run: make test-non-forgejo
+  forgejo-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+      - name: Check Forgejo paths
+        id: changes
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          if [ "$EVENT_NAME" != 'pull_request' ]; then
+            echo 'run=true' >>"$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if ! git rev-parse --verify --quiet HEAD^1 >/dev/null ||
+            ! git rev-parse --verify --quiet HEAD^2 >/dev/null; then
+            echo 'run=true' >>"$GITHUB_OUTPUT"
+            exit 0
+          fi
+          diff_file=$(mktemp)
+          trap 'rm -f -- "$diff_file"' EXIT
+          git diff -z --no-renames --name-only HEAD^1 HEAD >"$diff_file"
+          rc=0
+          grep -zEq '^(modules/forgejo(/|$)|test/forgejo|Makefile$|\.github/workflows/lint\.yml$)' "$diff_file" || rc=$?
+          case $rc in
+            0) echo 'run=true' >>"$GITHUB_OUTPUT" ;;
+            1) echo 'run=false' >>"$GITHUB_OUTPUT" ;;
+            *) exit "$rc" ;;
+          esac
+      - name: Install the newest Forgejo release for the tests
+        if: ${{ steps.changes.outputs.run == 'true' }}
+        run: |
+          releases=https://codeberg.org/api/v1/repos/forgejo/forgejo/releases
+          tag=$(curl --fail --silent --show-error --location \
+            "$releases?draft=false&pre-release=false&limit=50" |
+            jq --raw-output '.[] | select((.draft or .prerelease) | not) | .tag_name' |
+            grep -Ex 'v[0-9]+\.[0-9]+\.[0-9]+' | sort -V | tail -n 1)
+          [ -n "$tag" ]
+          binary="forgejo-${tag#v}-linux-amd64"
+          download=$(mktemp -d)
+          trap 'rm -rf -- "${download:?}"' EXIT
+          cd "$download"
+          curl --fail --silent --show-error --location --remote-name-all \
+            "https://codeberg.org/forgejo/forgejo/releases/download/$tag/$binary" \
+            "https://codeberg.org/forgejo/forgejo/releases/download/$tag/$binary.sha256"
+          sha256sum --check "$binary.sha256"
+          sudo install -m 0755 "$binary" /usr/local/bin/forgejo
+          forgejo --version
+      - name: Test Forgejo
+        if: ${{ steps.changes.outputs.run == 'true' }}
+        run: make test-forgejo
   cargo-test:
     runs-on: ubuntu-latest
     env:
