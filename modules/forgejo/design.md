@@ -2,183 +2,187 @@
 
 ## Goal
 
-One Forgejo instance on one machine, as the system service of the Arch package
-`forgejo`. The module owns the configuration of the instance and no part of
-the package: the unit, the user and the data folder stay as packaged.
+Run one local Forgejo instance using the Arch `forgejo` package, systemd unit,
+service user and data directory as packaged. This module manages only the
+instance configuration and management scripts.
 
-Out of scope: access from other machines, TLS, SSH access and Forgejo Actions.
+Out of scope: remote access, TLS, SSH and Forgejo Actions.
 
 ## Layout
 
-- Step files: one call each, without a guard. The condition files of steps 0
-  and 1 only skip work that is done.
-- `resources/aegis-forgejo`: the command. It parses the arguments, takes the
-  lock and runs the jobs.
-- One script for each job: `instance-file.sh`, `secrets.sh`,
-  `render-app-ini.sh`, `hosts-line.sh`, `service.sh`, `status.sh`.
-  `secrets.sh`, `render-app-ini.sh` and `hosts-line.sh` also have a `--check`
-  form that changes nothing.
-- Sourced files: `library.sh` (loads the other sourced files), `paths.sh`
-  (each path and limit), `messages.sh` (the one form of an error message),
-  `pending-file.sh` (a new file next to its target, then a rename),
-  `instance.sh` (the only loader and validator of the instance values) and
+- Step scripts (`0.root.pacman.sh` through `3.root.systemctl.sh`,
+  `r2.root.sh`): single-command entrypoints with no inline guards. Condition
+  scripts for steps 0 and 1 skip already-complete work.
+- `resources/aegis-forgejo`: CLI dispatcher that parses arguments, acquires the
+  lock and invokes task scripts.
+- Task scripts: `instance-file.sh`, `secrets.sh`, `render-app-ini.sh`,
+  `hosts-line.sh`, `service.sh` and `status.sh`. `secrets.sh`,
+  `render-app-ini.sh` and `hosts-line.sh` accept `--check` for read-only
+  verification.
+- Shared helpers: `library.sh` (sources the rest), `paths.sh` (paths and
+  timeouts), `messages.sh` (error formatting), `pending-file.sh` (atomic temp
+  file and rename), `instance.sh` (`instance.env` parser and validator) and
   `lock.sh`.
-- Lists: `manifest` (installed files, read only by `manifest.sh`) and `units`
-  (system units, read by `service.sh`, `status.sh` and `remove.sh`).
-- `manifest.sh` and `remove.sh` run from the module folder. The other scripts
-  run from their installed place.
+- Data lists: `manifest` (installed files, read exclusively by `manifest.sh`)
+  and `units` (managed systemd units, read by `service.sh`, `status.sh` and
+  `remove.sh`).
+- `resources/manifest.sh` (invoked by `1.root.sh`, `1.root.sh.condition` and
+  `remove.sh`) and `resources/remove.sh` (invoked by `r2.root.sh`) run from
+  `resources/` and source `resources/library.sh`. `remove.sh` also runs
+  `resources/hosts-line.sh --remove`, which sources `resources/library.sh`.
+  `aegis-forgejo` runs from `/usr/local/bin/aegis-forgejo`, sourcing
+  `library.sh` and invoking task scripts from
+  `/usr/local/libexec/aegis-forgejo/`.
 
-## Guards In The Commands
+## Command Preconditions
 
-pont runs the later steps of a module also after a failed step. A guard in a
-step file therefore protects nothing. Each command checks its own conditions:
+`pont` continues running later module steps after a step fails, so guards
+inside step scripts cannot stop a bad state from propagating. Each command
+validates its own preconditions:
 
-- `configure` stops at its first failed job.
-- `service` runs only when `configure --check` passes: `app.ini` equals a new
-  render and each secret file has content.
+- `configure` aborts on the first failing step.
+- `service` refuses to run unless `configure --check` passes (`app.ini` matches
+  the rendered template and every secret file exists and is non-empty).
 
-Without this guard, a failed `configure` would let the next step start Forgejo
-with the packaged `app.ini`. That file has `INSTALL_LOCK = false` and listens
-on each interface, so the install page would be open to the network.
+Without that check, a failed `configure` would let `3.root.systemctl.sh` start
+Forgejo with the upstream packaged `app.ini`. That file ships with
+`INSTALL_LOCK = false` and binds all interfaces, which exposes the web
+installer to the network.
 
 ## Configuration File
 
-`render-app-ini.sh` writes the whole `app.ini` from `app.ini.in`. It does not
-edit single keys of the packaged file.
+`render-app-ini.sh` writes all of `/etc/forgejo/app.ini` from `app.ini.in`
+instead of patching individual keys in the packaged file.
 
-- Reason: the output is deterministic. A merge with an example file of
-  thousands of lines that changes with each release is not.
-- The file is replaced through a temporary file and a rename, only when the
-  render differs. The file time therefore changes only with the content.
-- Forgejo writes a missing `WORK_PATH` into `app.ini` at run time. The
-  template sets `WORK_PATH` and `RUN_USER`. `test/forgejo-binary.test.sh`
-  checks that a start writes nothing into the file.
-- A placeholder is replaced as literal text. A placeholder without a value
-  fails the render.
+- Full rendering is deterministic. Patching a multi-thousand-line upstream
+  sample across releases is brittle.
+- When rendered content differs, `render-app-ini.sh` writes to a sibling
+  temporary file and replaces `app.ini` atomically. Unchanged runs skip writing
+  and leave timestamps unchanged.
+- Forgejo appends `WORK_PATH` to `app.ini` at startup if omitted. The template
+  sets both `WORK_PATH` and `RUN_USER`. `test/forgejo-binary.test.sh` verifies
+  that starting Forgejo does not modify `app.ini`.
+- Placeholders (`@KEY@`) are replaced as literal text. Undefined placeholders
+  fail the render.
 
-Settings of the template:
+Template settings:
 
-| Setting                                                        | Reason                                                                     |
-| -------------------------------------------------------------- | -------------------------------------------------------------------------- |
-| `RUN_USER = forgejo`, `WORK_PATH`                              | a CLI call as root fails and creates no root-owned file in the data folder |
-| `HTTP_ADDR = 127.0.0.1`                                        | no access from other machines                                              |
-| `DISABLE_SSH = true`                                           | HTTP is the only protocol of the instance                                  |
-| `LFS_START_SERVER = true`                                      | a repository with LFS objects needs the LFS server                         |
-| `INSTALL_LOCK = true`                                          | no install page                                                            |
-| `DISABLE_REGISTRATION = true`, `REQUIRE_SIGNIN_VIEW = true`    | each read needs an account or a token                                      |
-| `[actions]` and `[cron.update_checker]` with `ENABLED = false` | no job runner and no call to a release server                              |
-| `[log]` with `MODE = file` and `LEVEL = Info`                  | log files in `/var/log/forgejo`                                            |
+| Setting                                                        | Purpose                                                                     |
+| -------------------------------------------------------------- | --------------------------------------------------------------------------- |
+| `RUN_USER = forgejo`, `WORK_PATH`                              | Prevents root CLI runs from creating root-owned files in `/var/lib/forgejo` |
+| `HTTP_ADDR = 127.0.0.1`                                        | Restricts access to loopback                                                |
+| `DISABLE_SSH = true`                                           | HTTP-only instance                                                          |
+| `LFS_START_SERVER = true`                                      | Enables Git LFS storage for hosted repositories                             |
+| `INSTALL_LOCK = true`                                          | Disables the web setup wizard                                               |
+| `DISABLE_REGISTRATION = true`, `REQUIRE_SIGNIN_VIEW = true`    | Blocks anonymous reads and self-registration                                |
+| `[actions]` and `[cron.update_checker]` with `ENABLED = false` | Disables Actions and outbound update checks                                 |
+| `[log]` with `MODE = file` and `LEVEL = Info`                  | Writes logs under `/var/log/forgejo`                                        |
 
-The template has no `[migrations]` key. The default of Forgejo allows
-external hosts and refuses loopback and private addresses.
+`[migrations]` is omitted so Forgejo keeps its default policy of allowing
+external hosts while blocking loopback and private network ranges.
 
-The unit of the package has `LogsDirectory=forgejo`, so the service can write
-`/var/log/forgejo`. The packaged `app.ini` uses the same `[log]` values.
+The packaged `forgejo.service` sets `LogsDirectory=forgejo`, so the service can
+write `/var/log/forgejo` with the same `[log]` settings as the packaged
+`app.ini`.
 
 ## Secrets
 
-- The four secrets of Forgejo are in files of their own in
-  `/etc/forgejo/secrets`. `app.ini` contains only their paths
-  (`SECRET_KEY_URI`, `INTERNAL_TOKEN_URI`, `JWT_SECRET_URI` and
-  `LFS_JWT_SECRET_URI`), so the render needs no secret and `app.ini` can be
-  compared and replaced.
-- The list of the secret files is the list of these keys in the template.
-- `secrets.sh` writes the output of `forgejo generate secret` to a temporary
-  file with `umask 077`, sets its group and mode, then renames it. A failed
-  generator leaves no file. `forgejo generate` needs no configuration, so it
-  runs before `app.ini` exists.
-- A file with content is never replaced, because Forgejo cannot read the
-  data that it encrypted with an older secret.
-- No secret is an argument of a command, because each local user can read the
-  arguments of each process.
+- Forgejo's four secrets are stored in separate files under
+  `/etc/forgejo/secrets`. `app.ini` references them by path (`SECRET_KEY_URI`,
+  `INTERNAL_TOKEN_URI`, `JWT_SECRET_URI` and `LFS_JWT_SECRET_URI`), keeping
+  `app.ini` free of secret material so it can be diffed and re-rendered safely.
+- Secret filenames are parsed directly from those `*_URI` entries in
+  `app.ini.in`.
+- `secrets.sh` writes `forgejo generate secret` output into a temp file under
+  `umask 077`, sets ownership and mode `0640`, then renames it into place. A
+  failed or empty generation leaves no file. `forgejo generate` needs no
+  `app.ini` and runs before template rendering.
+- Existing non-empty secret files are never overwritten because Forgejo cannot
+  decrypt existing database entries after a secret rotates.
+- Secrets are never passed as command-line arguments (process `argv` is
+  visible to local users).
 
 ## Restart Decision
 
-`service.sh` restarts a running service when the change time (`stat -c %Z`)
-of `app.ini`, a secret file or `/usr/bin/forgejo` is not older than the start
-time of the service (`ExecMainStartTimestamp`).
+`service.sh` restarts an active `forgejo.service` when the `ctime`
+(`stat -c %Z`) of `app.ini`, any secret file or `/usr/bin/forgejo` is greater
+than or equal to the unit start timestamp (`ExecMainStartTimestamp`).
 
-- The change time and not the modification time: pacman extracts a file with
-  the modification time of the package build, so that time does not show an
-  upgrade. A rename, `install`, `chmod` and `chown` each set the change time.
-- The decision comes from the files and not from a result that one step
-  passes to the next, so an interrupted apply does not lose it.
-- A file with the time of the start counts as changed, which can cause one
-  restart that was not needed.
+- `ctime` over `mtime`: pacman preserves package build timestamps in `mtime`,
+  which would miss upgrades. `install`, `mv`, `chmod` and `chown` all update
+  `ctime`.
+- Deriving the restart decision from file metadata avoids passing state between
+  steps, so an interrupted apply still triggers the restart on the next run.
+- Comparing with `>=` treats same-second changes as modified, which may cause
+  at most one extra restart.
 
 ## Lock
 
-`configure`, `service` and `remove.sh` take one lock: `flock` on
-`/run/aegis-forgejo.lock` (`0600 root:root`). Two of them never run at one
-time. A command that a person starts does not wait. It exits with 1 and names
-the lock. `tmpfiles.conf` creates the file at each boot. A command creates it
-when it is missing. `configure --check` and `status` take no lock, because
-they change nothing.
+`configure`, `service` and `remove.sh` share a non-blocking `flock` on
+`/run/aegis-forgejo.lock` (`0600 root:root`) so mutating commands cannot
+overlap. Contending invocations exit 1 immediately and report the lock path.
+`tmpfiles.conf` creates the lock file at boot. Commands create it on demand if
+missing. Read-only commands (`configure --check` and `status`) do not lock.
 
-## Host Name
+## Hostname
 
-A lockfile that names a package of the registry records the URL of the
-registry: scheme, host name, port and path. A host name stays the same after
-a move of the instance. A loopback address does not.
+Package lockfiles embed the full registry URL (scheme, host, port and path). A
+dedicated hostname survives moving the registry to another machine, whereas a
+raw loopback IP does not.
 
-`hosts-line.sh` keeps exactly one line with the tag `# aegis-forgejo` in
-`/etc/hosts`. It removes each line with the tag, then adds the current one.
-It adds none for `localhost`. It never deletes a range of lines, so a damaged
-tag cannot remove other entries.
+`hosts-line.sh` manages a single `# aegis-forgejo`-tagged line in `/etc/hosts`
+by stripping all tagged lines and appending the current entry (or none when
+`HOST_NAME=localhost`). Avoiding block-range deletion prevents a corrupted
+marker from deleting unrelated `/etc/hosts` entries.
 
-## Instance Values
+## Instance Configuration
 
-No tracked file contains a value of an instance. The host name and the port
-are in `/etc/aegis-forgejo/instance.env`.
+No instance-specific values are committed to the repository. Hostname and port
+are stored in `/etc/aegis-forgejo/instance.env`.
 
-- `instance.sh` loads the installed example first, then `instance.env`. A key
-  that a later version adds gets its default without an edit of the installed
-  file.
-- The file is parsed and not sourced, so it cannot run code. An unknown key
-  is an error.
-- An empty value is an error.
-- The port is at least 1024, because the unit of the package has no
-  capability to bind a lower port.
+- `instance.sh` reads `instance.env.example` first, then overlays
+  `instance.env`. New keys added in later versions inherit defaults without
+  editing existing host files.
+- The file is parsed line by line instead of sourced, preventing code
+  execution. Unknown keys and empty values fail validation.
+- Ports below 1024 are rejected because the packaged systemd unit has no
+  capability to bind privileged ports.
 
 ## Installed Files
 
-`manifest` has one line for each installed file: mode, source and target.
-`manifest.sh` is its only reader, for the check, the install and the removal.
+`manifest` lists one installed file per line as `mode source target`.
+`manifest.sh` is its sole reader for check, install and removal.
 
-- The install first validates both manifests. Then it removes each target
-  that the installed copy names and the new manifest lacks, installs the files
-  and writes the new copy last.
-- The removal reads the installed copy, so it removes what the last install
-  put on the host.
-- The install writes `manifest.sha256` last: the SHA-256 of each installed
-  target and of the copy. `status` checks the list with `sha256sum --check`,
-  so a missing or changed installed file is invalid. `status` parses no
-  manifest.
-- `status` cannot compare the host with the manifest of the module, because
-  the installed command does not know the module folder. The condition file
-  of `1.root.sh` makes that comparison at each apply. It also checks the
-  list, so the next apply repairs a list that is missing or stale after an
-  interrupted install.
-- `remove.sh` reads the installed unit list, so it stops what the last
-  install enabled. It reads the list of the module only when the installed
-  one is missing.
+- Installs validate both the module manifest and any existing installed
+  manifest before modifying files. Targets dropped from the new manifest are
+  deleted, current targets are installed, the installed manifest copy is
+  updated and `manifest.sha256` is written last.
+- Removal reads the installed manifest copy so it deletes the files placed by
+  the last install.
+- `manifest.sha256` hashes every target plus the installed manifest copy.
+  `status` verifies it with `sha256sum --check` without parsing `manifest`.
+- `status` does not know the module source tree. `1.root.sh.condition` compares
+  the host against the module manifest on each apply and checks
+  `manifest.sha256` so an interrupted install repairs on the next run.
+- `remove.sh` stops and disables units listed in the installed `units` file and
+  falls back to `resources/units` only when the installed copy is absent.
 
 ## Package Upgrade Hook
 
-The pacman hook runs `systemctl try-restart forgejo.service` after an upgrade
-of the package. `try-restart` does nothing while the service is stopped, such
-as in an offline update, where the next boot starts the new binary.
+The pacman hook runs `systemctl try-restart forgejo.service` after `forgejo`
+upgrades. `try-restart` is a no-op while the service is stopped, such as during
+offline updates where the next boot loads the new binary.
 
 ## Test Overrides
 
-`paths.sh` reads two variables:
+`paths.sh` honors two environment overrides:
 
-- `AEGIS_FORGEJO_TEST_ROOT`: a folder that replaces `/` for each path. With
-  it, the current user owns the files in place of `root` and `forgejo`.
-- `AEGIS_FORGEJO_TEST_HEALTH_WAIT_SECONDS`: the limit of the wait for
-  `/api/healthz`. It applies only with a test root.
+- `AEGIS_FORGEJO_TEST_ROOT`: prefixes all managed paths and substitutes the
+  current user and group for `root` and `forgejo`.
+- `AEGIS_FORGEJO_TEST_HEALTH_WAIT_SECONDS`: overrides the `/api/healthz`
+  timeout (effective only alongside `AEGIS_FORGEJO_TEST_ROOT`).
 
-`paths.sh` ignores both variables when the effective user is root. pont passes
-the exported variables of the calling shell to root steps, so without this
-rule a variable could send a root command to another folder. For the same
-reason, the tests do not run as root.
+Both variables are ignored when effective UID is 0. Because `pont` forwards
+caller environment variables into root steps, ignoring test overrides as root
+prevents redirecting live system operations into a test path. Tests therefore
+refuse to run as root.

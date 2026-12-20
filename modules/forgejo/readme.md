@@ -1,11 +1,11 @@
 # [Forgejo](https://forgejo.org)
 
-One Forgejo instance as a system service: the Arch package `forgejo` with its
-unit and its user. This module generates the configuration. The instance
-listens on `127.0.0.1` only, has no open registration and shows nothing
-without a login.
+Local Forgejo instance running as the Arch `forgejo` system service with its
+packaged unit and user. This module generates `/etc/forgejo/app.ini` and secret
+files so Forgejo binds only to `127.0.0.1`, disables open registration and
+requires sign-in to view.
 
-See [design.md](design.md) for the reasons of the design.
+See [design.md](design.md) for architecture and implementation notes.
 
 ## Requirements
 
@@ -21,111 +21,110 @@ pont -ex forgejo
 
 Steps:
 
-1. `0.root.pacman.sh`: installs the package with `pacman -S --needed`, so it
-   starts no system upgrade. Its condition file skips it when the package is
-   installed.
-2. `1.root.sh`: installs the files that `resources/manifest` lists. Its
-   condition file skips it when no installed file differs.
+1. `0.root.pacman.sh`: installs `forgejo` with `pacman -S --needed` without
+   upgrading the system. Skipped by its condition when already installed.
+2. `1.root.sh`: installs all files listed in `resources/manifest`. Skipped by
+   its condition when every installed file matches.
 3. `2.root.sh`: runs `aegis-forgejo configure`.
 4. `3.root.systemctl.sh`: runs `aegis-forgejo service`.
 
-pont runs the later steps also after a failed step. Each command therefore
-checks its own conditions, as [Commands](#commands) describes.
+Because `pont` continues running later steps after a failure, each subcommand
+verifies its own preconditions (see [Commands](#commands)).
 
 Installed files:
 
-| Path                                                | Content                                                                                |
-| --------------------------------------------------- | -------------------------------------------------------------------------------------- |
-| `/usr/local/bin/aegis-forgejo`                      | the command                                                                            |
-| `/usr/local/libexec/aegis-forgejo/`                 | one script for each job of the command                                                 |
-| `/usr/local/share/aegis-forgejo/`                   | `app.ini.in`, `instance.env.example`, `units`, a copy of `manifest`, `manifest.sha256` |
-| `/etc/tmpfiles.d/aegis-forgejo.conf`                | state folder and lock file                                                             |
-| `/etc/pacman.d/hooks/90-aegis-forgejo-restart.hook` | restart after a package upgrade                                                        |
+| Path                                                | Content                                                                                  |
+| --------------------------------------------------- | ---------------------------------------------------------------------------------------- |
+| `/usr/local/bin/aegis-forgejo`                      | CLI entrypoint                                                                           |
+| `/usr/local/libexec/aegis-forgejo/`                 | Task and helper scripts                                                                  |
+| `/usr/local/share/aegis-forgejo/`                   | `app.ini.in`, `instance.env.example`, `units`, installed `manifest` and `manifest.sha256` |
+| `/etc/tmpfiles.d/aegis-forgejo.conf`                | State directory and lock file definition                                                 |
+| `/etc/pacman.d/hooks/90-aegis-forgejo-restart.hook` | Post-upgrade restart hook                                                                |
 
-A file that leaves `resources/manifest` leaves the host at the next install.
+Files removed from `resources/manifest` are deleted on the next install.
 
-## Instance Values
+## Instance Configuration
 
-`/etc/aegis-forgejo/instance.env` (`0644 root:root`) contains the values of
-this instance. It contains no secret. `configure` creates it from
-`instance.env.example` when it is missing.
+`/etc/aegis-forgejo/instance.env` (`0644 root:root`) stores host-specific
+settings (no secrets). `configure` copies it from `instance.env.example` when
+absent.
 
-| Key         | Default     | Value                                   |
-| ----------- | ----------- | --------------------------------------- |
-| `HOST_NAME` | `localhost` | name in the URL of the instance         |
-| `HTTP_PORT` | `3300`      | port on `127.0.0.1`, from 1024 to 65535 |
+| Key         | Default     | Value                                      |
+| ----------- | ----------- | ------------------------------------------ |
+| `HOST_NAME` | `localhost` | Hostname used in instance URLs             |
+| `HTTP_PORT` | `3300`      | Listen port on `127.0.0.1` (1024 to 65535) |
 
 Format:
 
-- One `KEY=value` on each line, without quotes and without spaces around `=`.
-- A line that starts with `#` is a comment.
-- A key that the file lacks gets its default from the example.
-- An empty value is an error.
-- A key that the example lacks is an error.
+- One `KEY=value` per line, with no quotes and no spaces around `=`.
+- Lines starting with `#` are comments.
+- Missing keys fall back to defaults from `instance.env.example`.
+- Empty values and unknown keys fail validation.
 
-`HOST_NAME`: a lockfile that names a package of the registry records the URL
-of the registry, with its host name and port. A name other than `localhost`
-stays valid when the instance moves to another machine. For such a name,
-`configure` keeps the line `127.0.0.1 <name> # aegis-forgejo` in `/etc/hosts`.
-That line maps the name to `127.0.0.1` for the whole machine. Use a name that
-no other service of the machine needs, such as a name under a domain that you
-own or a name with the reserved suffix `.internal`.
+`HOST_NAME`: package lockfiles record the registry hostname and port. A
+hostname other than `localhost` stays valid if the instance moves to another
+host. For non-localhost names, `configure` manages a
+`127.0.0.1 <name> # aegis-forgejo` entry in `/etc/hosts`, mapping that name to
+`127.0.0.1` system-wide. Pick a hostname not used by other services, such as a
+subdomain you own or a `.internal` name.
 
-After an edit of the file:
+After editing `/etc/aegis-forgejo/instance.env`:
 
 ```sh
 sudo aegis-forgejo configure && sudo aegis-forgejo service
 ```
 
-`pont -fx forgejo` runs the same commands. `pont -ex forgejo` does not,
-because the file is outside the module.
+`pont -fx forgejo` runs the same commands. `pont -ex forgejo` skips them
+because `instance.env` is outside the module.
 
 ## Commands
 
-Each command needs root.
+All commands require root.
 
-| Command             | Does                                                                                          | Exits with 1                                                          |
-| ------------------- | --------------------------------------------------------------------------------------------- | --------------------------------------------------------------------- |
-| `configure`         | the jobs below, in their order, until one fails                                               | when the template or the example is missing, when a job fails         |
-| `configure --check` | changes nothing                                                                               | unless `app.ini` equals a new render and each secret file has content |
-| `service`           | enables `forgejo.service`, starts it or restarts it, waits up to 2 minutes for `/api/healthz` | unless `configure --check` passes, when no answer comes in the limit  |
-| `status`            | prints each artifact as `valid`, `invalid` or `unknown` and changes nothing                   | when one line is not `valid`                                          |
+| Command             | Action                                                                                        | Exits 1 when                                                                                       |
+| ------------------- | --------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| `configure`         | Runs the configuration steps below in order, stopping on first failure                        | Template or example file is missing, or any step fails                                             |
+| `configure --check` | Read-only check of rendered `app.ini` and secret files                                        | `app.ini` is missing or differs from the rendered template, or any secret file is missing or empty |
+| `service`           | Enables `forgejo.service`, starts or restarts it and waits up to 2 minutes for `/api/healthz` | `configure --check` fails or `/api/healthz` times out                                              |
+| `status`            | Read-only check printing `valid`, `invalid` or `unknown` for each managed item                | Any item is not `valid`                                                                            |
 
-Exit status 2: usage error. `status` prints `unknown` for `app.ini` and for
-the hosts line while the instance values are invalid.
+Exit status 2 reports a usage error. When `instance.env` is invalid, `status`
+reports `unknown` for `app.ini` and `hosts entry`.
 
-Jobs of `configure`:
+`configure` runs these steps:
 
-1. Creates `instance.env` when it is missing.
-2. Validates each instance value.
-3. Applies `/etc/tmpfiles.d/aegis-forgejo.conf`: `/var/lib/aegis-forgejo`
-   (`0755 root:root`) and `/run/aegis-forgejo.lock` (`0600 root:root`).
-4. Creates each missing or empty secret file in `/etc/forgejo/secrets`
-   (folder `0750 root:forgejo`, files `0640 root:forgejo`) with
-   `forgejo generate secret`. It never replaces a file with content.
-5. Writes `/etc/forgejo/app.ini` (`0660 root:forgejo`) from `app.ini.in` and
-   the instance values, only when the content differs.
-6. Keeps or removes the line in `/etc/hosts`.
+1. Copies `instance.env.example` to `/etc/aegis-forgejo/instance.env` if
+   missing.
+2. Validates `instance.env`.
+3. Applies `/etc/tmpfiles.d/aegis-forgejo.conf` to create
+   `/var/lib/aegis-forgejo` (`0755 root:root`) and `/run/aegis-forgejo.lock`
+   (`0600 root:root`).
+4. Generates any missing or empty secret file under `/etc/forgejo/secrets`
+   (directory `0750 root:forgejo`, files `0640 root:forgejo`) using
+   `forgejo generate secret`. Existing non-empty secrets are preserved.
+5. Renders `/etc/forgejo/app.ini` (`0660 root:forgejo`) from `app.ini.in` and
+   `instance.env`, writing it only when content changes.
+6. Updates or removes the managed `# aegis-forgejo` entry in `/etc/hosts`.
 
-`configure` replaces the whole `app.ini` of the package. Do not edit that
-file: the next `configure` removes the edit. Change `resources/app.ini.in`.
+Do not edit `/etc/forgejo/app.ini` directly: `configure` overwrites the whole
+file from `resources/app.ini.in`.
 
 `service` restarts a running `forgejo.service` only when `app.ini`, a secret
-file or `/usr/bin/forgejo` changed after the start of the service. It reads
-the change time of each file, so a package upgrade counts.
+file or `/usr/bin/forgejo` changed since the service started (checked using file
+`ctime` so package upgrades trigger a restart).
 
-Lines of `status`: instance values, state folder, lock file, secret files,
-configuration, hosts line, installed files (the checksums of
-`manifest.sha256`) and one line for each unit that the unit list enables
-(valid when the unit is enabled and active). When the installed list is
-missing, `status` prints one line `unit list` in their place.
+`status` checks: `instance config`, `state directory`, `lock file`, `secrets`,
+`app.ini`, `hosts entry`, `installed files` (verified against
+`manifest.sha256`) and each enabled unit in `units` (valid when enabled and
+active). If the installed `units` file is missing, `status` reports
+`invalid: unit list` instead of per-unit lines.
 
-`configure` and `service` take the lock `/run/aegis-forgejo.lock`. While one
-of them runs, a second one exits with 1 and names the lock.
+`configure` and `service` lock `/run/aegis-forgejo.lock` without blocking. A
+concurrent run exits 1 and prints the lock path.
 
 ## Verification
 
-After the install:
+After installation:
 
 ```sh
 systemctl is-active forgejo
@@ -134,21 +133,19 @@ curl --fail --noproxy '*' http://127.0.0.1:3300/api/healthz
 ss -ltn 'sport = :3300'
 ```
 
-Expected: `active`, the line `valid` for each artifact, an answer of `curl`
-with the exit status 0 and the listening address `127.0.0.1`. `3300` is the
-default port. Use the `HTTP_PORT` of `instance.env` when it differs.
+Expected: `active`, every `status` line `valid`, `curl` exits 0 with a JSON
+health payload and `ss` lists `127.0.0.1:3300`. Replace `3300` with `HTTP_PORT`
+from `instance.env` if customized.
 
 ## Package Upgrades
 
 - `90-aegis-forgejo-restart.hook` runs `systemctl try-restart forgejo.service`
-  after an upgrade of the `forgejo` package, so the new binary runs at once.
-  It does nothing while the service is stopped.
-- A new major version of Forgejo changes the database at its first start.
-  With the hook, that start comes right after the upgrade. This module makes
-  no backup before it.
-- `app.ini` is a backup file of the package. On some upgrades, pacman writes
-  `/etc/forgejo/app.ini.pacnew`. Compare it with `resources/app.ini.in` for
-  new settings, then delete it.
+  after `forgejo` upgrades so the new binary starts immediately. It does
+  nothing if the service is stopped.
+- Major Forgejo releases run database migrations on first start. With this hook
+  the restart happens right after the upgrade, without taking a backup first.
+- Pacman may write `/etc/forgejo/app.ini.pacnew` on upgrades. Check it for new
+  upstream settings to reflect in `resources/app.ini.in`, then remove it.
 
 ## Removal
 
@@ -156,25 +153,24 @@ default port. Use the `HTTP_PORT` of `instance.env` when it differs.
 pont -rr forgejo
 ```
 
-`r2.root.sh` runs `resources/remove.sh`, which does these steps and stops at
-the first failure:
+`r2.root.sh` runs `resources/remove.sh`, stopping on the first failure:
 
-1. Stops and disables each unit of the installed unit list. It reads the list
-   of the module when the installed one is missing.
-2. Removes the line of the instance from `/etc/hosts`.
-3. Removes the installed files and an empty `/var/lib/aegis-forgejo`.
+1. Stops and disables every unit listed in the installed `units` file (falling
+   back to `resources/units` if the installed copy is missing).
+2. Removes the `# aegis-forgejo` entry from `/etc/hosts`.
+3. Removes all installed files and `/var/lib/aegis-forgejo` if empty.
 
-It keeps and prints: `/var/lib/forgejo`, `/etc/forgejo`,
-`/etc/aegis-forgejo/instance.env` and the `forgejo` package. The lock file
-stays until the next boot.
+Preserved and printed on removal: `/var/lib/forgejo`, `/etc/forgejo`,
+`/etc/aegis-forgejo/instance.env` and the `forgejo` package.
+`/run/aegis-forgejo.lock` remains on tmpfs until reboot.
 
 ## Tests
 
 `make test` runs all shell tests, including `test/forgejo-*.test.sh`.
-`make test-forgejo` runs only the Forgejo tests. The module tests install the
-module into a scratch root with stubbed `systemctl`, `systemd-tmpfiles`, `curl`
-and `forgejo`. They do not run as root.
+`make test-forgejo` runs only the Forgejo suite. Unit tests install the module
+into a scratch root with stubbed `systemctl`, `systemd-tmpfiles`, `curl` and
+`forgejo`. They must run as a non-root user.
 
-`test/forgejo-binary.test.sh` starts a real Forgejo with the rendered
-`app.ini`. Without a `forgejo` binary it prints `skipped` and passes. With
-`CI` set it fails instead.
+`test/forgejo-binary.test.sh` launches a real `forgejo` binary against the
+rendered `app.ini`. Without `forgejo` on `PATH` it prints `skipped` and passes
+locally. With `CI` set it fails instead.
