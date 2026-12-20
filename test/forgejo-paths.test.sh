@@ -31,7 +31,7 @@ value_of() {
 	printf '%s\n' "$1" | sed -n "s/^aegis_forgejo_$2=//p" | tr -d "'"
 }
 
-test_user_gets_the_test_root() {
+test_non_root_honors_test_root() {
 	paths=$(print_paths "AEGIS_FORGEJO_TEST_ROOT=$test_root" \
 		AEGIS_FORGEJO_TEST_HEALTH_WAIT_SECONDS=7) || exit 1
 	prefixed_paths=$(printf '%s\n' "$paths" | grep -E "$path_names" |
@@ -41,15 +41,15 @@ test_user_gets_the_test_root() {
 		grep -cvF -- "$test_root/" || true)
 	if [ "$path_count" -ge 15 ] && [ "$outside_count" -eq 0 ] &&
 		[ "$(value_of "$paths" root_dir)" = "$test_root" ]; then
-		pass "a user with a test root gets each of the $path_count paths below it"
+		pass "all $path_count managed paths are prefixed under AEGIS_FORGEJO_TEST_ROOT"
 	else
-		fail "a user with a test root gets each path below it \
-($outside_count of $path_count paths are outside)"
+		fail "all managed paths are prefixed under AEGIS_FORGEJO_TEST_ROOT \
+($outside_count of $path_count outside)"
 	fi
-	expect 'a user with a test root owns the files' test \
+	expect 'non-root test root uses current user as admin and service owner' test \
 		"$(value_of "$paths" admin_user):$(value_of "$paths" service_user)" = \
 		"$(id -un):$(id -un)"
-	expect 'a user with a test root gets the test limit' test \
+	expect 'non-root test root honors AEGIS_FORGEJO_TEST_HEALTH_WAIT_SECONDS' test \
 		"$(value_of "$paths" health_wait_seconds)" = 7
 }
 
@@ -76,24 +76,24 @@ assert_real_paths() {
 	fi
 }
 
-test_root_ignores_the_overrides() {
+test_root_ignores_overrides() {
 	paths=$(print_paths "PATH=$root_bin:$PATH" \
 		"AEGIS_FORGEJO_TEST_ROOT=$test_root" \
 		AEGIS_FORGEJO_TEST_HEALTH_WAIT_SECONDS=7) || exit 1
-	expect 'the stubbed id reports the effective user root' test \
+	expect 'stubbed id reports uid 0' test \
 		"$(value_of "$paths" effective_uid)" = 0
 	assert_real_paths \
-		'root gets the real paths and limits with the overrides set' "$paths"
+		'uid 0 ignores test root and timeout overrides' "$paths"
 }
 
-test_user_without_a_test_root_gets_the_real_paths() {
+test_non_root_without_test_root_uses_real_paths() {
 	paths=$(print_paths -u AEGIS_FORGEJO_TEST_ROOT \
 		AEGIS_FORGEJO_TEST_HEALTH_WAIT_SECONDS=7) || exit 1
 	assert_real_paths \
-		'a user without a test root gets the real paths and limits' "$paths"
+		'unset AEGIS_FORGEJO_TEST_ROOT keeps real paths and default timeout' "$paths"
 }
 
-test_user_gets_the_test_root
-test_root_ignores_the_overrides
-test_user_without_a_test_root_gets_the_real_paths
+test_non_root_honors_test_root
+test_root_ignores_overrides
+test_non_root_without_test_root_uses_real_paths
 finish_tests

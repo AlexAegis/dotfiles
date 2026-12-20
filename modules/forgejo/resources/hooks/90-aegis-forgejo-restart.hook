@@ -4,6 +4,6 @@ Type = Package
 Target = forgejo
 
 [Action]
-Description = Restarting Forgejo when it runs...
+Description = Restarting Forgejo if running...
 When = PostTransaction
 Exec = /usr/bin/systemctl try-restart forgejo.service

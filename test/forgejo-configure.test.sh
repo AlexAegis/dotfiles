@@ -10,94 +10,94 @@ line_number_of() {
 
 test_first_configure() {
 	make_host first
-	expect_status 0 'configure passes on a host with the installed files' \
+	expect_status 0 'configure succeeds after manifest install' \
 		aegis_forgejo configure
-	expect 'configure creates instance.env from the example' cmp -s \
+	expect 'configure copies instance.env.example to instance.env' cmp -s \
 		"$forgejo_resources/instance.env.example" \
 		"$host_root/etc/aegis-forgejo/instance.env"
-	expect 'configure applies the tmpfiles file of the module' logged \
+	expect 'configure runs systemd-tmpfiles on installed config' logged \
 		"systemd-tmpfiles --create $host_root/etc/tmpfiles.d/aegis-forgejo.conf"
-	expect 'the applied tmpfiles file is an installed file' test -f \
+	expect 'tmpfiles config exists under installed root' test -f \
 		"$host_root/etc/tmpfiles.d/aegis-forgejo.conf"
 	tmpfiles_at=$(line_number_of 'systemd-tmpfiles --create')
 	secrets_at=$(line_number_of 'forgejo generate secret')
 	if [ -n "$tmpfiles_at" ] && [ -n "$secrets_at" ] &&
 		[ "$tmpfiles_at" -lt "$secrets_at" ]; then
-		pass 'configure applies the tmpfiles file before it creates the secrets'
+		pass 'configure runs systemd-tmpfiles before generating secrets'
 	else
-		fail 'configure applies the tmpfiles file before it creates the secrets'
+		fail 'configure runs systemd-tmpfiles before generating secrets'
 	fi
 	expect 'configure writes app.ini' test -s "$host_root/etc/forgejo/app.ini"
-	expect 'configure adds no hosts file for localhost' \
+	expect 'configure leaves /etc/hosts untouched for localhost' \
 		test ! -e "$host_root/etc/hosts"
-	expect_status 0 'configure --check passes after configure' \
+	expect_status 0 'configure --check succeeds after configure' \
 		aegis_forgejo configure --check
-	expect_status 0 'a second configure passes' aegis_forgejo configure
+	expect_status 0 'configure is idempotent on repeat run' aegis_forgejo configure
 }
 
 test_configure_stops_at_first_failure() {
 	make_host invalid-value
 	write_instance_env HTTP_PORT=none
-	expect_status 1 'configure fails for an invalid instance value' \
+	expect_status 1 'configure fails on invalid instance.env' \
 		aegis_forgejo configure
 	if grep -q 'systemd-tmpfiles' "$host_log" ||
 		[ -e "$host_root/etc/forgejo" ]; then
-		fail 'configure runs no later job after an invalid instance value'
+		fail 'configure aborts before later steps on invalid instance.env'
 	else
-		pass 'configure runs no later job after an invalid instance value'
+		pass 'configure aborts before later steps on invalid instance.env'
 	fi
 
 	make_host failing-tmpfiles
-	set_answer tmpfiles-status 1
+	set_stub tmpfiles-status 1
 	expect_status 1 'configure fails when systemd-tmpfiles fails' \
 		aegis_forgejo configure
-	expect 'configure creates no secret after a failed systemd-tmpfiles' \
+	expect 'configure skips secrets when systemd-tmpfiles fails' \
 		test ! -e "$host_root/etc/forgejo"
 
 	make_host failing-generator
 	write_instance_env HOST_NAME=forge.test
-	set_answer generator-mode fails
-	expect_status 1 'configure fails when the secret generator fails' \
+	set_stub generator-mode fails
+	expect_status 1 'configure fails when secret generation fails' \
 		aegis_forgejo configure
 	if [ -e "$host_root/etc/forgejo/app.ini" ] || [ -e "$host_root/etc/hosts" ]; then
-		fail 'configure writes no app.ini and no hosts line after a failed secret'
+		fail 'configure skips app.ini and /etc/hosts when secret generation fails'
 	else
-		pass 'configure writes no app.ini and no hosts line after a failed secret'
+		pass 'configure skips app.ini and /etc/hosts when secret generation fails'
 	fi
 }
 
-test_configure_needs_template_and_example() {
+test_configure_requires_template_and_example() {
 	for needed_file in app.ini.in instance.env.example; do
 		make_host "missing-$needed_file"
 		mv "$host_root/usr/local/share/aegis-forgejo/$needed_file" \
 			"$host/$needed_file" || exit 1
-		expect_status 1 "configure refuses without $needed_file" \
+		expect_status 1 "configure fails when $needed_file is missing" \
 			aegis_forgejo configure
 		if [ "$(cat "$command_output")" = "aegis-forgejo: missing \
 $host_root/usr/local/share/aegis-forgejo/$needed_file" ] &&
 			[ ! -e "$host_root/etc/aegis-forgejo" ] && [ ! -s "$host_log" ]; then
-			pass "configure changes nothing without $needed_file"
+			pass "configure makes no changes when $needed_file is missing"
 		else
-			fail "configure changes nothing without $needed_file"
+			fail "configure makes no changes when $needed_file is missing"
 		fi
-		expect "configure without $needed_file prints only to the standard error" \
+		expect "configure writes missing $needed_file error only to stderr" \
 			test -z "$(aegis_forgejo configure 2>/dev/null)"
 	done
 }
 
-test_check_refusals() {
+test_check_failures() {
 	make_host check
-	expect_status 1 'configure --check fails before the first configure' \
+	expect_status 1 'configure --check fails before initial configure' \
 		aegis_forgejo configure --check
 	aegis_forgejo configure >/dev/null 2>&1 || exit 1
 	: >"$host_root/etc/forgejo/secrets/jwt_secret"
-	expect_status 1 'configure --check fails for an empty secret file' \
+	expect_status 1 'configure --check fails on empty secret file' \
 		aegis_forgejo configure --check
-	expect 'configure --check names the empty secret file' \
+	expect 'configure --check reports empty secret path' \
 		output_has "$host_root/etc/forgejo/secrets/jwt_secret"
 	aegis_forgejo configure >/dev/null 2>&1 || exit 1
 	printf 'EXTRA = 1\n' >>"$host_root/etc/forgejo/app.ini"
-	expect_status 1 'configure --check fails for an app.ini that is no render' \
+	expect_status 1 'configure --check fails when app.ini differs from template' \
 		aegis_forgejo configure --check
 }
 
@@ -106,60 +106,60 @@ missing_library_message() {
 		"$host_root/usr/local/bin/../libexec/aegis-forgejo"
 }
 
-test_command_needs_its_library_folder() {
+test_dispatcher_requires_libexec_dir() {
 	make_host no-entry-library
 	library_dir=$host_root/usr/local/libexec/aegis-forgejo
 	chmod 000 "$library_dir" || exit 1
-	expect_status 1 'the command refuses a library folder that it cannot enter' \
+	expect_status 1 'dispatcher fails when libexec directory is not searchable' \
 		aegis_forgejo status
 	chmod 755 "$library_dir" || exit 1
-	expect 'the command names the library folder that it cannot enter' test \
+	expect 'dispatcher reports unsearchable libexec directory' test \
 		"$(cat "$command_output")" = "$(missing_library_message)"
 
 	make_host missing-library
 	mv "$host_root/usr/local/libexec/aegis-forgejo" "$host/library" || exit 1
-	expect_status 1 'the command refuses without its library folder' \
+	expect_status 1 'dispatcher fails when libexec directory is missing' \
 		aegis_forgejo status
-	expect 'the command names the missing library folder' test \
+	expect 'dispatcher reports missing libexec directory' test \
 		"$(cat "$command_output")" = "$(missing_library_message)"
 }
 
 test_usage_and_install_errors() {
 	make_host usage
-	expect_status 2 'no command is a usage error' aegis_forgejo
-	expect_status 2 'an unknown command is a usage error' aegis_forgejo restore
-	expect_status 2 'an unknown option of configure is a usage error' \
+	expect_status 2 'missing subcommand exits 2' aegis_forgejo
+	expect_status 2 'unknown subcommand exits 2' aegis_forgejo restore
+	expect_status 2 'unknown configure flag exits 2' \
 		aegis_forgejo configure --force
-	expect_status 2 'an argument of service is a usage error' \
+	expect_status 2 'unexpected service argument exits 2' \
 		aegis_forgejo service now
-	expect 'a usage error starts no command' test ! -s "$host_log"
+	expect 'usage errors invoke no commands' test ! -s "$host_log"
 
 	mkdir -p "$host/alone/bin" || exit 1
 	cp "$forgejo_resources/aegis-forgejo" "$host/alone/bin/aegis-forgejo" ||
 		exit 1
-	expect_status 1 'the dispatcher fails without its installed jobs' \
+	expect_status 1 'standalone dispatcher fails without installed scripts' \
 		run_in_host "$host/alone/bin/aegis-forgejo" status
-	expect 'the dispatcher names the missing folder' \
+	expect 'standalone dispatcher reports missing libexec path' \
 		output_has "missing $host/alone/bin/../libexec/aegis-forgejo"
 }
 
-test_read_only_commands_need_root_outside_a_test_root() {
+test_read_only_commands_require_root_without_test_root() {
 	make_host no-test-root
 	for read_only_command in status 'configure --check'; do
 		# shellcheck disable=SC2086
-		expect_status 1 "$read_only_command needs root without a test root" \
+		expect_status 1 "$read_only_command fails without root or test root" \
 			env -u AEGIS_FORGEJO_TEST_ROOT "PATH=$host_bin:$PATH" \
 			"$host_root/usr/local/bin/aegis-forgejo" $read_only_command
-		expect "$read_only_command says that it needs root" \
-			output_has "$read_only_command needs root"
+		expect "$read_only_command reports root requirement" \
+			output_has "$read_only_command requires root"
 	done
 }
 
 test_first_configure
 test_configure_stops_at_first_failure
-test_configure_needs_template_and_example
-test_check_refusals
-test_command_needs_its_library_folder
+test_configure_requires_template_and_example
+test_check_failures
+test_dispatcher_requires_libexec_dir
 test_usage_and_install_errors
-test_read_only_commands_need_root_outside_a_test_root
+test_read_only_commands_require_root_without_test_root
 finish_tests

@@ -34,9 +34,9 @@ done <"$aegis_forgejo_units_file"
 if systemctl is-active --quiet "$aegis_forgejo_service_unit"; then
 	changed_files=$(print_files_changed_since_start) ||
 		aegis_forgejo_fail \
-			"cannot read the start time of $aegis_forgejo_service_unit"
+			"cannot read start time of $aegis_forgejo_service_unit"
 	if [ -n "$changed_files" ]; then
-		printf 'Restarting %s, changed since its start:\n%s\n' \
+		printf 'Restarting %s (changed since start):\n%s\n' \
 			"$aegis_forgejo_service_unit" "$changed_files"
 		systemctl restart "$aegis_forgejo_service_unit" ||
 			aegis_forgejo_fail "cannot restart $aegis_forgejo_service_unit"
@@ -52,9 +52,9 @@ wait_deadline=$(($(date +%s) + aegis_forgejo_health_wait_seconds))
 until curl -q --silent --fail --noproxy '*' --max-time 5 --output /dev/null \
 	"$health_url"; do
 	[ "$(date +%s)" -lt "$wait_deadline" ] ||
-		aegis_forgejo_fail "no answer from $health_url in \
-$aegis_forgejo_health_wait_seconds seconds, see journalctl -u \
-$aegis_forgejo_service_unit"
+		aegis_forgejo_fail "health check timed out after \
+${aegis_forgejo_health_wait_seconds}s: $health_url \
+(see journalctl -u $aegis_forgejo_service_unit)"
 	sleep 1
 done
-printf 'Forgejo answers at %s\n' "$health_url"
+printf 'Forgejo ready: %s\n' "$health_url"

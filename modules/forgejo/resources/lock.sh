@@ -16,7 +16,7 @@ aegis_forgejo_take_lock() {
 	exec 9<"$aegis_forgejo_lock_file"
 	flock -n 9 || {
 		aegis_forgejo_error \
-			"another command holds lock $aegis_forgejo_lock_file"
+			"lock busy: $aegis_forgejo_lock_file"
 		return 1
 	}
 }

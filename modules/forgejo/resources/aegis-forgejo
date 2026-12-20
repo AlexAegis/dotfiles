@@ -20,7 +20,7 @@ fail_usage() {
 
 require_root() {
 	[ "$aegis_forgejo_effective_uid" = 0 ] || [ -n "$aegis_forgejo_root_dir" ] ||
-		aegis_forgejo_fail "$1 needs root"
+		aegis_forgejo_fail "$1 requires root"
 }
 
 configure() {
@@ -63,7 +63,7 @@ case "$command_name $*" in
 		aegis_forgejo_take_lock || exit 1
 		check_configuration ||
 			aegis_forgejo_fail \
-				'service refused: run aegis-forgejo configure first'
+				'invalid configuration: run aegis-forgejo configure first'
 		"$aegis_forgejo_library_dir/service.sh"
 		;;
 	'status ')

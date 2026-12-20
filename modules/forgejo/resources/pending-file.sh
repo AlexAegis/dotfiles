@@ -16,7 +16,7 @@ aegis_forgejo_begin_file() {
 	aegis_forgejo_pending_name=$(dirname -- "$1")/.$(basename -- "$1").XXXXXX
 	if ! aegis_forgejo_pending_file=$(mktemp "$aegis_forgejo_pending_name"); then
 		aegis_forgejo_pending_file=
-		aegis_forgejo_error "cannot create a file next to $1"
+		aegis_forgejo_error "cannot create temporary file for $1"
 		return 1
 	fi
 }

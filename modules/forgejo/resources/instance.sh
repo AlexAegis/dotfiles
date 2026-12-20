@@ -25,13 +25,13 @@ aegis_forgejo_value_fault() {
 			if [ "${#2}" -gt 253 ] ||
 				! aegis_forgejo_matches "$2" "$label_pattern(\.$label_pattern)*" ||
 				aegis_forgejo_matches "$2" '[0-9.]+'; then
-				printf 'is not a host name\n'
+				printf 'is not a valid hostname\n'
 			fi
 			;;
 		port)
 			if ! aegis_forgejo_matches "$2" '[1-9][0-9]{3,4}' ||
 				[ "$2" -lt 1024 ] || [ "$2" -gt 65535 ]; then
-				printf 'is not a port number from 1024 to 65535\n'
+				printf 'must be a port between 1024 and 65535\n'
 			fi
 			;;
 		*) printf 'has no validator\n' ;;
@@ -47,14 +47,14 @@ aegis_forgejo_read_instance_file() {
 			'' | '#'*) continue ;;
 			*=*) ;;
 			*)
-				aegis_forgejo_error "$1 line $instance_line_number: not KEY=value"
+				aegis_forgejo_error "$1:$instance_line_number: expected KEY=value"
 				return 1
 				;;
 		esac
 		instance_key=${instance_line%%=*}
 		aegis_forgejo_kind_of "$instance_key" >/dev/null || {
 			aegis_forgejo_error \
-				"$1 line $instance_line_number: unknown key $instance_key"
+				"$1:$instance_line_number: unknown key $instance_key"
 			return 1
 		}
 		eval "aegis_forgejo_instance_$instance_key=\${instance_line#*=}"
@@ -82,7 +82,7 @@ aegis_forgejo_load_instance() {
 		eval "instance_key_state=\${aegis_forgejo_instance_${instance_pair%%:*}+set}"
 		[ -n "$instance_key_state" ] || {
 			aegis_forgejo_error \
-				"$aegis_forgejo_example_file: no key ${instance_pair%%:*}"
+				"$aegis_forgejo_example_file: missing default for ${instance_pair%%:*}"
 			return 1
 		}
 	done

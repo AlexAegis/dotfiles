@@ -6,13 +6,13 @@
 
 make_running_host() {
 	make_host "$1"
-	set_answer service-active-status 0
+	set_stub service-active-status 0
 	aegis_forgejo configure >/dev/null || exit 1
 }
 
 make_named_host() {
 	make_host "$1"
-	set_answer service-active-status 0
+	set_stub service-active-status 0
 	printf '%s\n' '10.0.0.7 printer' >"$host_root/etc/hosts"
 	write_instance_env HOST_NAME=forge.test
 	aegis_forgejo configure >/dev/null || exit 1
@@ -34,14 +34,14 @@ expect_status_run() {
 	fi
 }
 
-expect_each_line_valid() {
+expect_all_valid() {
 	expect "$1" test "$(tr '\n' ';' <"$status_stdout")" = "\
-valid: instance values $host_root/etc/aegis-forgejo/instance.env;\
-valid: state folder $host_root/var/lib/aegis-forgejo;\
+valid: instance config $host_root/etc/aegis-forgejo/instance.env;\
+valid: state directory $host_root/var/lib/aegis-forgejo;\
 valid: lock file $host_root/run/aegis-forgejo.lock;\
-valid: secret files $host_root/etc/forgejo/secrets;\
-valid: configuration $host_root/etc/forgejo/app.ini;\
-valid: hosts line $host_root/etc/hosts;\
+valid: secrets $host_root/etc/forgejo/secrets;\
+valid: app.ini $host_root/etc/forgejo/app.ini;\
+valid: hosts entry $host_root/etc/hosts;\
 valid: installed files $host_root/usr/local/share/aegis-forgejo/manifest.sha256;\
 valid: unit forgejo.service;"
 }
@@ -50,7 +50,7 @@ expect_only_fault() {
 	fault_name=$1
 	fault_line=$2
 	snapshot_before=$(snapshot_host)
-	expect_status_run 1 "status exits with 1 for $fault_name"
+	expect_status_run 1 "status exits 1 for $fault_name"
 	if [ "$(grep -vc '^valid: ' "$status_stdout")" -eq 1 ] &&
 		[ "$(wc -l <"$status_stdout")" -eq 8 ] &&
 		grep -qxF -- "$fault_line" "$status_stdout"; then
@@ -59,52 +59,52 @@ expect_only_fault() {
 		fail "status reports only $fault_name"
 		sed 's/^/    /' "$status_stdout"
 	fi
-	expect "status changes no file for $fault_name" test \
+	expect "status leaves files unchanged on $fault_name" test \
 		"$(snapshot_host)" = "$snapshot_before"
 }
 
-test_host_with_the_defaults_is_valid() {
+test_defaults_host_valid() {
 	make_running_host defaults
-	expect_status_run 0 'status passes after configure with the default values'
-	expect_each_line_valid 'status prints one valid line for each artifact'
+	expect_status_run 0 'status succeeds after configure with defaults'
+	expect_all_valid 'status marks every item valid with defaults'
 }
 
-test_host_with_a_name_is_valid() {
+test_named_host_valid() {
 	make_named_host name
 	snapshot_before=$(snapshot_host)
-	expect_status_run 0 'status passes on a configured host with a host name'
-	expect_each_line_valid 'status prints each line valid with a host name'
-	expect_status 0 'configure --check passes on the configured host' \
+	expect_status_run 0 'status succeeds with custom hostname'
+	expect_all_valid 'status marks every item valid with custom hostname'
+	expect_status 0 'configure --check succeeds on configured host' \
 		aegis_forgejo configure --check
-	expect 'status and configure --check change no file' test \
+	expect 'status and configure --check leave files unchanged' test \
 		"$(snapshot_host)" = "$snapshot_before"
 }
 
-test_each_invalid_artifact() {
-	make_named_host no-state-folder
+test_invalid_artifacts() {
+	make_named_host no-state-dir
 	rmdir "$host_root/var/lib/aegis-forgejo" || exit 1
-	expect_only_fault 'a missing state folder' \
-		"invalid: state folder $host_root/var/lib/aegis-forgejo"
+	expect_only_fault 'missing state directory' \
+		"invalid: state directory $host_root/var/lib/aegis-forgejo"
 
 	make_named_host no-lock-file
 	rm -f -- "$host_root/run/aegis-forgejo.lock"
-	expect_only_fault 'a missing lock file' \
+	expect_only_fault 'missing lock file' \
 		"invalid: lock file $host_root/run/aegis-forgejo.lock"
 
 	make_named_host empty-secret
 	: >"$host_root/etc/forgejo/secrets/internal_token"
-	expect_only_fault 'an empty secret file' \
-		"invalid: secret files $host_root/etc/forgejo/secrets"
+	expect_only_fault 'empty secret file' \
+		"invalid: secrets $host_root/etc/forgejo/secrets"
 
 	make_named_host edited-app-ini
 	printf 'EXTRA = 1\n' >>"$host_root/etc/forgejo/app.ini"
-	expect_only_fault 'an app.ini that is no render' \
-		"invalid: configuration $host_root/etc/forgejo/app.ini"
+	expect_only_fault 'modified app.ini' \
+		"invalid: app.ini $host_root/etc/forgejo/app.ini"
 
-	make_named_host no-hosts-line
+	make_named_host no-hosts-entry
 	printf '%s\n' '10.0.0.7 printer' >"$host_root/etc/hosts"
-	expect_only_fault 'a missing hosts line' \
-		"invalid: hosts line $host_root/etc/hosts"
+	expect_only_fault 'missing hosts entry' \
+		"invalid: hosts entry $host_root/etc/hosts"
 }
 
 test_installed_files() {
@@ -112,46 +112,46 @@ test_installed_files() {
 
 	make_named_host deleted-target
 	rm -f -- "$host_root/etc/pacman.d/hooks/90-aegis-forgejo-restart.hook"
-	expect_only_fault 'a deleted installed file' \
+	expect_only_fault 'deleted installed file' \
 		"invalid: installed files $host_root/$checksums"
 
 	make_named_host changed-target
 	printf ':\n' >>"$host_root/usr/local/libexec/aegis-forgejo/service.sh"
-	expect_only_fault 'a changed installed file' \
+	expect_only_fault 'modified installed file' \
 		"invalid: installed files $host_root/$checksums"
 
 	make_named_host changed-manifest-copy
 	printf '644 units /usr/local/share/aegis-forgejo/more\n' \
 		>>"$host_root/usr/local/share/aegis-forgejo/manifest"
-	expect_only_fault 'a changed copy of the manifest' \
+	expect_only_fault 'modified installed manifest' \
 		"invalid: installed files $host_root/$checksums"
 
 	make_named_host no-checksums
 	rm -f -- "$host_root/$checksums"
-	expect_only_fault 'a missing checksum list' \
+	expect_only_fault 'missing manifest.sha256' \
 		"invalid: installed files $host_root/$checksums"
 
 	make_named_host empty-checksums
 	: >"$host_root/$checksums"
-	expect_only_fault 'an empty checksum list' \
+	expect_only_fault 'empty manifest.sha256' \
 		"invalid: installed files $host_root/$checksums"
 }
 
 test_units() {
 	make_named_host stopped-unit
-	set_answer service-active-status 3
-	expect_only_fault 'a unit that is not active' \
+	set_stub service-active-status 3
+	expect_only_fault 'inactive unit' \
 		'invalid: unit forgejo.service'
 
 	make_named_host disabled-unit
-	set_answer unit-enabled-status 1
-	expect_only_fault 'a unit that is not enabled' \
+	set_stub unit-enabled-status 1
+	expect_only_fault 'disabled unit' \
 		'invalid: unit forgejo.service'
 	if logged 'systemctl is-enabled --quiet forgejo.service' &&
 		! grep -q '^systemctl is-active' "$host_log"; then
-		pass 'status asks systemd about the unit of the installed list'
+		pass 'status short-circuits unit check after is-enabled fails'
 	else
-		fail 'status asks systemd about the unit of the installed list'
+		fail 'status short-circuits unit check after is-enabled fails'
 	fi
 
 	make_named_host two-units
@@ -160,54 +160,54 @@ test_units() {
 	aegis_forgejo status >"$status_stdout" 2>"$status_stderr" || true
 	if grep -qxF 'valid: unit job.timer' "$status_stdout" &&
 		! grep -q 'manual.service' "$status_stdout"; then
-		pass 'status prints one line for each unit that the list enables'
+		pass 'status checks only enabled entries from installed units list'
 	else
-		fail 'status prints one line for each unit that the list enables'
+		fail 'status checks only enabled entries from installed units list'
 	fi
 
 	make_named_host no-unit-list
 	unit_list=$host_root/usr/local/share/aegis-forgejo/units
 	rm -f -- "$unit_list"
-	expect_status_run 1 'status exits with 1 without the installed unit list'
+	expect_status_run 1 'status exits 1 when installed units list is missing'
 	if grep -qxF "invalid: unit list $unit_list" "$status_stdout" &&
 		grep -q '^invalid: installed files ' "$status_stdout" &&
 		! grep -q ': unit forgejo.service$' "$status_stdout"; then
-		pass 'status reports a missing unit list and prints no unit line'
+		pass 'status reports invalid unit list and omits per-unit lines'
 	else
-		fail 'status reports a missing unit list and prints no unit line'
+		fail 'status reports invalid unit list and omits per-unit lines'
 		sed 's/^/    /' "$status_stdout"
 	fi
 }
 
-test_invalid_instance_values_make_dependent_artifacts_unknown() {
+test_invalid_instance_config_marks_dependents_unknown() {
 	make_named_host invalid-values
 	printf 'HTTP_PORT=none\n' >>"$host_root/etc/aegis-forgejo/instance.env"
 	snapshot_before=$(snapshot_host)
-	expect_status_run 1 'status exits with 1 for invalid instance values'
-	expect 'status names the invalid instance value' grep -qF -- \
-		'HTTP_PORT is not a port number' "$status_stderr"
+	expect_status_run 1 'status exits 1 on invalid instance.env'
+	expect 'status prints instance validation error to stderr' grep -qF -- \
+		'HTTP_PORT must be a port between 1024 and 65535' "$status_stderr"
 	if [ "$(grep -vc '^valid: ' "$status_stdout")" -eq 3 ] &&
 		[ "$(wc -l <"$status_stdout")" -eq 8 ] &&
 		grep -qxF -- \
-			"invalid: instance values $host_root/etc/aegis-forgejo/instance.env" \
+			"invalid: instance config $host_root/etc/aegis-forgejo/instance.env" \
 			"$status_stdout" &&
-		grep -qxF -- "unknown: configuration $host_root/etc/forgejo/app.ini" \
+		grep -qxF -- "unknown: app.ini $host_root/etc/forgejo/app.ini" \
 			"$status_stdout" &&
-		grep -qxF -- "unknown: hosts line $host_root/etc/hosts" \
+		grep -qxF -- "unknown: hosts entry $host_root/etc/hosts" \
 			"$status_stdout"; then
-		pass 'status reports the artifacts of invalid instance values as unknown'
+		pass 'status marks app.ini and hosts entry unknown when instance.env is invalid'
 	else
-		fail 'status reports the artifacts of invalid instance values as unknown'
+		fail 'status marks app.ini and hosts entry unknown when instance.env is invalid'
 		sed 's/^/    /' "$status_stdout"
 	fi
-	expect 'status changes no file for invalid instance values' test \
+	expect 'status leaves files unchanged on invalid instance.env' test \
 		"$(snapshot_host)" = "$snapshot_before"
 }
 
-test_host_with_the_defaults_is_valid
-test_host_with_a_name_is_valid
-test_each_invalid_artifact
+test_defaults_host_valid
+test_named_host_valid
+test_invalid_artifacts
 test_installed_files
 test_units
-test_invalid_instance_values_make_dependent_artifacts_unknown
+test_invalid_instance_config_marks_dependents_unknown
 finish_tests

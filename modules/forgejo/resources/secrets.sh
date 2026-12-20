@@ -26,7 +26,7 @@ secret_names=$(LC_ALL=C sed -n \
 	's|^[A-Z_]*_URI = file:@SECRETS_DIR@/\([a-z_]*\)$|\1|p' \
 	"$aegis_forgejo_template_file")
 [ -n "$secret_names" ] ||
-	aegis_forgejo_fail "no secret file in $aegis_forgejo_template_file"
+	aegis_forgejo_fail "no secret URIs found in $aegis_forgejo_template_file"
 
 case ${1:-} in
 	'')
@@ -35,15 +35,15 @@ case ${1:-} in
 		for secret_name in $secret_names; do
 			[ ! -s "$aegis_forgejo_secrets_dir/$secret_name" ] || continue
 			create_secret "$secret_name" ||
-				aegis_forgejo_fail "cannot create secret file $secret_name"
+				aegis_forgejo_fail "cannot generate secret $secret_name"
 		done
 		;;
 	--check)
 		missing_count=0
 		for secret_name in $secret_names; do
 			[ ! -s "$aegis_forgejo_secrets_dir/$secret_name" ] || continue
-			aegis_forgejo_error "secret file \
-$aegis_forgejo_secrets_dir/$secret_name is missing or empty"
+			aegis_forgejo_error \
+				"missing or empty secret: $aegis_forgejo_secrets_dir/$secret_name"
 			missing_count=$((missing_count + 1))
 		done
 		[ "$missing_count" -eq 0 ]

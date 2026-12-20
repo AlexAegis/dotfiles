@@ -46,9 +46,9 @@ tagged_lines=$(print_hosts_lines tagged)
 [ "$tagged_lines" != "$wanted_line" ] || exit 0
 if [ "${1:-}" = --check ] && [ -n "$wanted_line" ]; then
 	aegis_forgejo_fail \
-		"$hosts_file does not contain exactly the line: $wanted_line"
+		"$hosts_file: expected single entry: $wanted_line"
 elif [ "${1:-}" = --check ]; then
-	aegis_forgejo_fail "$hosts_file contains a line with $hosts_tag"
+	aegis_forgejo_fail "$hosts_file has unexpected $hosts_tag entry"
 fi
 
 hosts_mode=644

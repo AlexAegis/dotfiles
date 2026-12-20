@@ -8,7 +8,7 @@ stub_secret=stub-secret-value
 failures=0
 
 if [ "$(id -u)" = 0 ]; then
-	printf 'skipped: root ignores the test root, so these tests need another user\n'
+	printf 'skipped: tests cannot run as root (AEGIS_FORGEJO_TEST_ROOT is ignored for uid 0)\n'
 	[ -z "${CI:-}" ] || exit 1
 	exit 0
 fi
@@ -59,8 +59,8 @@ write_stub() {
 	{
 		printf '#!/bin/sh\nstub_host="%s"\nstub_root="%s"\n' "$host" "$host_root"
 		cat <<'EOF'
-answer() {
-	cat "$stub_host/answers/$1" 2>/dev/null || printf '%s\n' "$2"
+stub_value() {
+	cat "$stub_host/stubs/$1" 2>/dev/null || printf '%s\n' "$2"
 }
 printf '%s %s\n' "${0##*/}" "$*" >>"$stub_host/commands.log"
 EOF
@@ -69,8 +69,8 @@ EOF
 	chmod +x "$1" || exit 1
 }
 
-set_answer() {
-	printf '%s\n' "$2" >"$host/answers/$1" || exit 1
+set_stub() {
+	printf '%s\n' "$2" >"$host/stubs/$1" || exit 1
 }
 
 make_empty_host() {
@@ -78,36 +78,36 @@ make_empty_host() {
 	host_root=$host/root
 	host_bin=$host/bin
 	host_log=$host/commands.log
-	mkdir -p "$host_bin" "$host/answers" "$host_root/etc" "$host_root/run" \
+	mkdir -p "$host_bin" "$host/stubs" "$host_root/etc" "$host_root/run" \
 		"$host_root/usr/bin" || exit 1
 	: >"$host_log" || exit 1
 	write_stub "$host_bin/systemctl" <<'EOF'
 case $1 in
-	is-active) exit "$(answer service-active-status 3)" ;;
-	is-enabled) exit "$(answer unit-enabled-status 0)" ;;
+	is-active) exit "$(stub_value service-active-status 3)" ;;
+	is-enabled) exit "$(stub_value unit-enabled-status 0)" ;;
 	show)
 		case " $* " in
-			*' LoadState '*) answer unit-load-state loaded ;;
-			*' ExecMainStartTimestamp '*) answer service-started-at '' ;;
+			*' LoadState '*) stub_value unit-load-state loaded ;;
+			*' ExecMainStartTimestamp '*) stub_value service-started-at '' ;;
 		esac
 		;;
-	enable | start | restart | disable) exit "$(answer "$1-status" 0)" ;;
+	enable | start | restart | disable) exit "$(stub_value "$1-status" 0)" ;;
 esac
 EOF
 	write_stub "$host_bin/systemd-tmpfiles" <<'EOF'
-[ "$(answer tmpfiles-status 0)" -eq 0 ] || exit 1
+[ "$(stub_value tmpfiles-status 0)" -eq 0 ] || exit 1
 mkdir -p "$stub_root/var/lib/aegis-forgejo"
 : >>"$stub_root/run/aegis-forgejo.lock"
 EOF
 	write_stub "$host_bin/curl" <<'EOF'
-exit "$(answer curl-status 0)"
+exit "$(stub_value curl-status 0)"
 EOF
 	write_stub "$host_bin/pacman" <<'EOF'
-exit "$(answer pacman-status 0)"
+exit "$(stub_value pacman-status 0)"
 EOF
 	write_stub "$host_root/usr/bin/forgejo" <<'EOF'
 [ "$1 $2" = 'generate secret' ] || exit 2
-case $(answer generator-mode ok) in
+case $(stub_value generator-mode ok) in
 	ok) printf 'stub-secret-value-%s' "$3" ;;
 	fails)
 		printf 'partial'
@@ -158,7 +158,7 @@ logs_expose_secret() {
 
 finish_tests() {
 	if logs_expose_secret "$scratch"; then
-		fail 'an argument of a stubbed command contains the stub secret'
+		fail 'stubbed command arguments leaked the stub secret'
 	fi
 	[ "$failures" -eq 0 ] || {
 		printf '%s test(s) failed\n' "$failures"

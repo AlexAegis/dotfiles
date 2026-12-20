@@ -36,92 +36,92 @@ count_wrong_entries() {
 
 test_install_and_check() {
 	make_empty_host install
-	expect_status 1 'the check reports a difference before the install' \
+	expect_status 1 'check fails before initial install' \
 		run_manifest "$forgejo_resources/manifest.sh" check
-	expect_status 0 'the install passes' \
+	expect_status 0 'install succeeds' \
 		run_manifest "$forgejo_resources/manifest.sh" install
-	expect 'the install gives each file its content and mode' test \
+	expect 'install writes every file with expected content and mode' test \
 		"$(count_wrong_entries)" -eq 0
-	expect 'the install writes a copy of the manifest' cmp -s \
+	expect 'install copies manifest to share directory' cmp -s \
 		"$forgejo_resources/manifest" "$(installed_copy)"
-	expect_status 0 'the checksum list of the install matches the files' \
+	expect_status 0 'manifest.sha256 verifies all installed files' \
 		sha256sum --check --quiet --strict "$(installed_copy).sha256"
-	expect 'the checksum list names each target and the copy of the manifest' \
+	expect 'manifest.sha256 covers every target plus installed manifest' \
 		test "$(wc -l <"$(installed_copy).sha256")" -eq \
 		"$(($(wc -l <"$forgejo_resources/manifest") + 1))"
-	expect 'the install leaves no temporary file' test -z \
+	expect 'install leaves no temporary dotfiles' test -z \
 		"$(find "$host_root" -name '.*')"
-	expect_status 0 'the check reports no difference after the install' \
+	expect_status 0 'check succeeds after install' \
 		run_manifest "$forgejo_resources/manifest.sh" check
 }
 
-test_check_finds_each_difference() {
+test_check_detects_drift() {
 	hook=$host_root/etc/pacman.d/hooks/90-aegis-forgejo-restart.hook
 	printf 'changed\n' >>"$hook"
-	expect_status 1 'the check reports a changed file' \
+	expect_status 1 'check detects modified file content' \
 		run_manifest "$forgejo_resources/manifest.sh" check
 	run_manifest "$forgejo_resources/manifest.sh" install || exit 1
 	chmod 600 "$hook" || exit 1
-	expect_status 1 'the check reports a changed mode' \
+	expect_status 1 'check detects modified file mode' \
 		run_manifest "$forgejo_resources/manifest.sh" check
 	run_manifest "$forgejo_resources/manifest.sh" install || exit 1
 	rm -f -- "$hook"
-	expect_status 1 'the check reports a missing file' \
+	expect_status 1 'check detects deleted file' \
 		run_manifest "$forgejo_resources/manifest.sh" check
 	run_manifest "$forgejo_resources/manifest.sh" install || exit 1
 	rm -f -- "$(installed_copy)"
-	expect_status 1 'the check reports a missing copy of the manifest' \
+	expect_status 1 'check detects missing installed manifest' \
 		run_manifest "$forgejo_resources/manifest.sh" check
 	run_manifest "$forgejo_resources/manifest.sh" install || exit 1
-	expect_status 0 'the install repairs each difference' \
+	expect_status 0 'reinstall repairs all drift' \
 		run_manifest "$forgejo_resources/manifest.sh" check
-	expect_status 2 'an unknown command of manifest.sh is a usage error' \
+	expect_status 2 'unknown manifest.sh subcommand exits 2' \
 		run_manifest "$forgejo_resources/manifest.sh" verify
 }
 
 test_step_and_condition() {
 	make_empty_host step
-	expect_status 0 'the condition of step 1 runs the step before the install' \
+	expect_status 0 'step 1 condition requests run before install' \
 		in_module sh -c '. ./1.root.sh.condition'
-	expect_status 0 'step 1 passes' in_module sh ./1.root.sh
-	expect 'step 1 installs each file' test "$(count_wrong_entries)" -eq 0
-	expect_status 1 'the condition of step 1 skips the step after the install' \
+	expect_status 0 'step 1 succeeds' in_module sh ./1.root.sh
+	expect 'step 1 installs all manifest files' test "$(count_wrong_entries)" -eq 0
+	expect_status 1 'step 1 condition skips run after install' \
 		in_module sh -c '. ./1.root.sh.condition'
 	rm -f -- "$(installed_copy).sha256"
-	expect_status 0 'the condition of step 1 runs the step without the checksum list' \
+	expect_status 0 'step 1 condition requests run when manifest.sha256 is missing' \
 		in_module sh -c '. ./1.root.sh.condition'
 	in_module sh ./1.root.sh || exit 1
 	sed '1s/^................/0000000000000000/' "$(installed_copy).sha256" \
 		>"$scratch/stale-checksums" || exit 1
 	cp -- "$scratch/stale-checksums" "$(installed_copy).sha256" || exit 1
-	expect_status 0 'the condition of step 1 runs the step with a stale checksum list' \
+	expect_status 0 'step 1 condition requests run when manifest.sha256 is stale' \
 		in_module sh -c '. ./1.root.sh.condition'
 	in_module sh ./1.root.sh || exit 1
-	expect_status 1 'the condition of step 1 skips the step after the repair' \
+	expect_status 1 'step 1 condition skips run after checksum repair' \
 		in_module sh -c '. ./1.root.sh.condition'
 	rm -f -- "$(installed_copy)"
-	expect_status 0 'the condition of step 1 runs the step after a difference' \
+	expect_status 0 'step 1 condition requests run when installed manifest is missing' \
 		in_module sh -c '. ./1.root.sh.condition'
 
 	: >"$host_log"
-	expect_status 1 'the condition of step 0 skips the step with the package' \
+	expect_status 1 'step 0 condition skips run when forgejo package is installed' \
 		in_module sh -c '. ./0.root.pacman.sh.condition'
-	expect 'the condition of step 0 asks pacman for the package' logged \
+	expect 'step 0 condition queries pacman -Q forgejo' logged \
 		'pacman -Q forgejo'
-	set_answer pacman-status 1
-	expect_status 0 'the condition of step 0 runs the step without the package' \
+	set_stub pacman-status 1
+	expect_status 0 'step 0 condition requests run when forgejo package is absent' \
 		in_module sh -c '. ./0.root.pacman.sh.condition'
 }
 
-test_departed_entry_is_removed() {
+test_dropped_target_is_pruned() {
 	make_host departed
 	copy_module
 	grep -v 'restart.hook' "$forgejo_resources/manifest" >"$module_copy/manifest"
 	printf '644 units /usr/local/share/aegis-forgejo/new-units\n' \
 		>>"$module_copy/manifest"
-	expect_status 1 'the check reports a changed manifest' \
+	expect_status 1 'check detects manifest change' \
 		run_manifest "$module_copy/manifest.sh" check
-	expect_status 0 'the install passes with a changed manifest' \
+	expect_status 0 'install succeeds with updated manifest' \
 		run_manifest "$module_copy/manifest.sh" install
 	if [ ! -e "$host_root/etc/pacman.d/hooks/90-aegis-forgejo-restart.hook" ] &&
 		[ -e "$host_root/usr/local/share/aegis-forgejo/new-units" ] &&
@@ -130,15 +130,15 @@ test_departed_entry_is_removed() {
 		! grep -q 'restart.hook' "$(installed_copy).sha256" &&
 		grep -q 'new-units$' "$(installed_copy).sha256" &&
 		sha256sum --check --quiet --strict "$(installed_copy).sha256"; then
-		pass 'the install removes a target that left the manifest and adds a new one'
+		pass 'install prunes dropped targets and installs new ones'
 	else
-		fail 'the install removes a target that left the manifest and adds a new one'
+		fail 'install prunes dropped targets and installs new ones'
 	fi
-	expect_status 0 'the check passes for the changed manifest' \
+	expect_status 0 'check succeeds after manifest update' \
 		run_manifest "$module_copy/manifest.sh" check
 }
 
-test_one_reader_refuses_a_malformed_line() {
+test_malformed_manifest_rejected() {
 	malformed_count=0
 	for malformed_line in '644 units' \
 		'644 units /usr/local/share/aegis-forgejo/units extra' \
@@ -151,53 +151,55 @@ test_one_reader_refuses_a_malformed_line() {
 		make_empty_host "malformed-$malformed_count"
 		copy_module
 		printf '%s\n' "$malformed_line" >>"$module_copy/manifest"
-		expect_status 2 "the check refuses the line: $malformed_line" \
+		expect_status 2 "check rejects malformed line: $malformed_line" \
 			run_manifest "$module_copy/manifest.sh" check
-		expect_status 2 "the install refuses the line: $malformed_line" \
+		expect "check error explains malformed line: $malformed_line" \
+			output_has ': expected "mode source target"'
+		expect_status 2 "install rejects malformed line: $malformed_line" \
 			run_manifest "$module_copy/manifest.sh" install
-		expect "the refused install of '$malformed_line' installs no file" \
+		expect "rejected install for '$malformed_line' writes no files" \
 			test ! -e "$host_root/usr/local"
 	done
 
 	make_host malformed-copy
 	printf '644 units\n' >>"$(installed_copy)"
 	snapshot_before=$(snapshot_host)
-	expect_status 2 'the removal refuses a malformed installed copy' \
+	expect_status 2 'remove rejects malformed installed manifest' \
 		run_manifest "$forgejo_resources/manifest.sh" remove
-	expect_status 2 'the install refuses a malformed installed copy' \
+	expect_status 2 'install rejects malformed installed manifest' \
 		run_manifest "$forgejo_resources/manifest.sh" install
-	expect 'a refused removal and a refused install change no file' test \
+	expect 'rejected remove and install leave files unchanged' test \
 		"$(snapshot_host)" = "$snapshot_before"
 }
 
-test_removal_reads_the_installed_copy() {
+test_removal_reads_installed_manifest() {
 	make_host removal
 	copy_module
 	printf '644 units /usr/local/share/aegis-forgejo/not-installed\n' \
 		>"$module_copy/manifest"
 	printf 'foreign\n' >"$host_root/usr/local/share/aegis-forgejo/foreign"
 	printf 'foreign\n' >"$host_root/etc/tmpfiles.d/other.conf"
-	expect_status 0 'the removal passes' \
+	expect_status 0 'manifest remove succeeds' \
 		run_manifest "$module_copy/manifest.sh" remove
 	if [ "$(find "$host_root/usr/local" "$host_root/etc" -type f |
 		LC_ALL=C sort | tr '\n' ' ')" = \
 		"$host_root/etc/tmpfiles.d/other.conf \
 $host_root/usr/local/share/aegis-forgejo/foreign " ] &&
 		[ ! -e "$host_root/usr/local/libexec/aegis-forgejo" ]; then
-		pass 'the removal deletes the targets of the installed copy and no other'
+		pass 'remove deletes only targets from installed manifest'
 	else
-		fail 'the removal deletes the targets of the installed copy and no other'
+		fail 'remove deletes only targets from installed manifest'
 	fi
-	expect_status 0 'a removal with nothing installed passes' \
+	expect_status 0 'repeat manifest remove succeeds when nothing is installed' \
 		run_manifest "$forgejo_resources/manifest.sh" remove
-	expect 'a removal with nothing installed says so' \
+	expect 'repeat manifest remove reports missing installed manifest' \
 		output_has 'No installed manifest'
 }
 
 test_install_and_check
-test_check_finds_each_difference
+test_check_detects_drift
 test_step_and_condition
-test_departed_entry_is_removed
-test_one_reader_refuses_a_malformed_line
-test_removal_reads_the_installed_copy
+test_dropped_target_is_pruned
+test_malformed_manifest_rejected
+test_removal_reads_installed_manifest
 finish_tests

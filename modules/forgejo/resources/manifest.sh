@@ -36,7 +36,7 @@ each_entry() {
 		if ! is_manifest_entry "$entry_mode" "$entry_source" "$entry_target" \
 			"$entry_rest"; then
 			aegis_forgejo_error \
-				"$1 line $entry_line_number: not \"mode source target\""
+				"$1:$entry_line_number: expected \"mode source target\""
 			return 2
 		fi
 		"$2" "$entry_mode" "$entry_source" "$entry_target" || return 1

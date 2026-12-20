@@ -14,11 +14,11 @@ units_file=$aegis_forgejo_units_file
 while read -r unit_name _; do
 	[ -n "$unit_name" ] || continue
 	load_state=$(systemctl show -p LoadState --value "$unit_name" </dev/null) ||
-		aegis_forgejo_fail "cannot read the state of $unit_name"
+		aegis_forgejo_fail "cannot read LoadState for $unit_name"
 	[ "$load_state" != not-found ] || continue
 	systemctl disable --now "$unit_name" </dev/null ||
 		aegis_forgejo_fail \
-			"cannot stop and disable $unit_name, no file removed"
+			"cannot stop and disable $unit_name (no files removed)"
 done <"$units_file"
 
 sh "$aegis_forgejo_library_dir/hosts-line.sh" --remove
@@ -28,4 +28,4 @@ sh "$aegis_forgejo_library_dir/manifest.sh" remove
 
 printf 'Kept:\n'
 printf '  %s\n' "$aegis_forgejo_work_dir" "$aegis_forgejo_config_dir" \
-	"$aegis_forgejo_instance_file" 'the forgejo package'
+	"$aegis_forgejo_instance_file" 'forgejo package'

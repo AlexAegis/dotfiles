@@ -34,7 +34,8 @@ rendered=$(
 			while (match(rest, /@[A-Z_]+@/)) {
 				name = "AEGIS_FORGEJO_RENDER_" substr(rest, RSTART + 1, RLENGTH - 2)
 				if (!(name in ENVIRON)) {
-					print "aegis-forgejo: no value for " name > "/dev/stderr"
+					print "aegis-forgejo: undefined placeholder " \
+						substr(rest, RSTART, RLENGTH) > "/dev/stderr"
 					exit 1
 				}
 				line = line substr(rest, 1, RSTART - 1) ENVIRON[name]
@@ -48,7 +49,7 @@ if printf '%s\n' "$rendered" | cmp -s - "$aegis_forgejo_app_ini"; then
 	exit 0
 fi
 [ "${1:-}" != --check ] ||
-	aegis_forgejo_fail "$aegis_forgejo_app_ini differs from a new render"
+	aegis_forgejo_fail "$aegis_forgejo_app_ini does not match rendered template"
 
 aegis_forgejo_write_file "$aegis_forgejo_app_ini" 660 \
 	"$aegis_forgejo_config_owner" <<EOF || exit 1

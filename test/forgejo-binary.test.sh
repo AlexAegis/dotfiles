@@ -6,7 +6,7 @@
 
 forgejo_binary=$(command -v forgejo) || {
 	if [ -n "${CI:-}" ]; then
-		printf 'FAIL: no forgejo binary, which CI must install\n'
+		printf 'FAIL: forgejo binary missing (required in CI)\n'
 		exit 1
 	fi
 	printf 'skipped: no forgejo binary\n'
@@ -26,14 +26,14 @@ secret_checksums() {
 	cksum "$host_root"/etc/forgejo/secrets/*
 }
 
-server_answers() {
+server_healthy() {
 	curl --silent --fail --noproxy '*' --max-time 5 --output /dev/null \
 		"http://127.0.0.1:$http_port/api/healthz"
 }
 
 wait_for_server() {
 	wait_deadline=$(($(date +%s) + 120))
-	until server_answers; do
+	until server_healthy; do
 		kill -0 "$server_pid" 2>/dev/null || return 1
 		[ "$(date +%s)" -lt "$wait_deadline" ] || return 1
 		sleep 1
@@ -47,13 +47,13 @@ print_server_logs() {
 	done
 }
 
-test_rendered_configuration_starts_the_server() {
+test_rendered_config_starts_server() {
 	make_host binary
 	ln -sf "$forgejo_binary" "$host_root/usr/bin/forgejo" || exit 1
 	mkdir -p "$host_root/var/lib/forgejo" "$host_root/var/log/forgejo" || exit 1
 	http_port=$((20000 + $$ % 20000))
 	write_instance_env "HTTP_PORT=$http_port"
-	expect_status 0 'configure passes with the secret generator of Forgejo' \
+	expect_status 0 'configure succeeds with real forgejo secret generator' \
 		aegis_forgejo configure
 	checksums_before=$(secret_checksums)
 	rendered_before=$(cat "$host_root/etc/forgejo/app.ini")
@@ -65,24 +65,24 @@ test_rendered_configuration_starts_the_server() {
 		>"$host/server.log" 2>&1 &
 	server_pid=$!
 	if wait_for_server; then
-		pass 'Forgejo starts with the rendered app.ini and answers /api/healthz'
+		pass 'Forgejo starts with rendered app.ini and passes /api/healthz'
 	else
-		fail 'Forgejo starts with the rendered app.ini and answers /api/healthz'
+		fail 'Forgejo starts with rendered app.ini and passes /api/healthz'
 		print_server_logs
 	fi
 	stop_server
 
-	expect_status 0 'app.ini equals the render after the start' \
+	expect_status 0 'app.ini matches rendered template after startup' \
 		run_job render-app-ini.sh --check
-	expect 'Forgejo wrote nothing into app.ini' test \
+	expect 'Forgejo leaves app.ini unmodified on startup' test \
 		"$(cat "$host_root/etc/forgejo/app.ini")" = "$rendered_before"
-	expect 'Forgejo kept each secret file' test "$(secret_checksums)" = \
+	expect 'Forgejo leaves secret files unchanged' test "$(secret_checksums)" = \
 		"$checksums_before"
-	expect_status 0 'configure --check passes after the start' \
+	expect_status 0 'configure --check passes after startup' \
 		aegis_forgejo configure --check
-	expect 'Forgejo created its database in the work path of app.ini' test -s \
+	expect 'Forgejo initializes sqlite database under WORK_PATH' test -s \
 		"$host_root/var/lib/forgejo/data/forgejo.db"
 }
 
-test_rendered_configuration_starts_the_server
+test_rendered_config_starts_server
 finish_tests
