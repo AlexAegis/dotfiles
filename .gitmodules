@@ -6,11 +6,6 @@
 	path = modules/wallpapers
 	url = https://www.github.com/AlexAegis/wallpapers
 	branch = master
-[submodule "modules/powerline/XDG_CONFIG_HOME.powerline/powerline/fonts"]
-	path = modules/powerline/XDG_CONFIG_HOME.powerline/powerline/fonts
-	url = https://www.github.com/powerline/fonts
-	branch = master
-	ignore = dirty
 [submodule "modules/emacs/XDG_CONFIG_HOME.emacs/emacs.d"]
 	path = modules/emacs/XDG_CONFIG_HOME.emacs/emacs.d
 	url = https://www.github.com/hlissner/doom-emacs
@@ -22,9 +17,12 @@
 [submodule "modules/pass/resources/pass-git-helper"]
 	path = modules/pass/resources/pass-git-helper
 	url = https://www.github.com/languitar/pass-git-helper
+	branch = main
 [submodule "modules/windows-terminal/resources/windows-terminal-shaders"]
 	path = modules/windows-terminal/resources/windows-terminal-shaders
 	url = https://www.github.com/Hammster/windows-terminal-shaders
+	branch = main
 [submodule "modules/ai-prompts"]
 	path = modules/ai-prompts
 	url = git@github.com:AlexAegis/ai-prompts.git
+	branch = master
