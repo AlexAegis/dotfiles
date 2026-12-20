@@ -168,9 +168,11 @@ checks of [Resource Caps](#resource-caps) apply to every start.
 - Window: one sample every 15 s of awake time (`CLOCK_MONOTONIC`), over
   `idle_window_secs` (default `300`). Both a 1 s background thread and each
   observation sample when due, so slow supervisor steps do not cause gaps
-  between samples. The host is idle when the samples cover the whole window,
-  the average is below `idle_cpu_percent` (default `40`) and no interval is
-  above `idle_cpu_peak_percent` (default `50`). A failed read, a counter that
+  between samples. If the background thread panics while holding the sampler
+  lock, the supervisor logs it once and reports `unreadable` until restart. The
+  host is idle when the samples cover the whole window, the average is below
+  `idle_cpu_percent` (default `40`) and no interval is above
+  `idle_cpu_peak_percent` (default `50`). A failed read, a counter that
   decreases, a gap of more than 30 s between samples or a suspend of more than
   1 s (`CLOCK_BOOTTIME` ahead of `CLOCK_MONOTONIC`) starts the window again.
   The first observation after such a suspend samples at once. After each start
