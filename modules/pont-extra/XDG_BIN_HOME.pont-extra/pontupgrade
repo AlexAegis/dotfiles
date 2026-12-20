@@ -1,0 +1,40 @@
+#!/bin/sh
+
+if [ "$(id -u)" -eq 0 ]; then
+	printf 'pontupgrade: run as a regular user, not root\n' >&2
+	exit 1
+fi
+
+if [ -n "${PONT_POST_UPGRADE:-}" ]; then
+	if ! (
+		LC_ALL=C
+		case "$PONT_POST_UPGRADE" in
+			-* | . | .. | *[!A-Za-z0-9._-]*) exit 1 ;;
+		esac
+	) then
+		printf 'pontupgrade: invalid PONT_POST_UPGRADE command: %s\n' \
+			"$PONT_POST_UPGRADE" >&2
+		exit 1
+	fi
+fi
+
+pont -p || exit $?
+pont -ox || exit $?
+
+if [ -n "${PONT_POST_UPGRADE:-}" ]; then
+	resolved=$(command -v -- "$PONT_POST_UPGRADE" 2>/dev/null) || resolved=
+	case "$resolved" in
+		*/*)
+			if [ ! -f "$resolved" ] || [ ! -x "$resolved" ]; then
+				resolved=
+			fi
+			;;
+		*) resolved= ;;
+	esac
+	if [ -z "$resolved" ]; then
+		printf 'pontupgrade: PONT_POST_UPGRADE command not found: %s\n' \
+			"$PONT_POST_UPGRADE" >&2
+		exit 1
+	fi
+	"$resolved" || exit $?
+fi
