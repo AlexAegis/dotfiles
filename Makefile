@@ -8,7 +8,7 @@ SHELL := /bin/sh
 
 all_tests := $(basename $(wildcard test/*.test.sh))
 
-.PHONY: lint format format-check test $(all_tests) rust-crates test-rust clean
+.PHONY: lint format format-check test $(all_tests) rust-crates lint-rust format-check-rust test-rust clean
 
 # Prints the shell files, one on each line: the tracked files with a shell
 # extension, and the ones whose first line runs sh, bash, dash or ksh. Symlinks
@@ -76,18 +76,28 @@ rust_crates = tracked=$$(git -c core.quotePath=false ls-files -- 'modules/*/Carg
 rust-crates:
 	@$(rust_crates)
 
-test-rust:
-	@crates=$$($(rust_crates)) || exit 1; \
+run_rust_crates = crates=$$($(rust_crates)) || exit 1; \
 	printf '%s\n' "$$crates" | { \
 		status=0; \
 		while IFS= read -r dir; do \
 			[ -n "$$dir" ] || continue; \
-			printf '==> cargo test: %s\n' "$$dir"; \
-			(CDPATH='' cd -- "$$dir" && cargo test --locked --workspace </dev/null) || status=1; \
+			printf '==> %s: %s\n' "$(1)" "$$dir"; \
+			(CDPATH='' cd -- "$$dir" && $(2) </dev/null) || status=1; \
 		done; \
 		[ "$$status" -eq 0 ] || exit "$$status"; \
-		echo "Success, all Rust tests passed."; \
 	}
+
+lint-rust:
+	@$(call run_rust_crates,cargo clippy,cargo clippy --workspace --all-targets --all-features --locked -- -D warnings)
+	@echo "Success, all Rust lints passed."
+
+format-check-rust:
+	@$(call run_rust_crates,cargo fmt,cargo fmt --all -- --check)
+	@echo "Success, all Rust files are formatted."
+
+test-rust:
+	@$(call run_rust_crates,cargo test,cargo test --locked --workspace)
+	@echo "Success, all Rust tests passed."
 
 clean:
 	@echo "Clean"

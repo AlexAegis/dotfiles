@@ -65,13 +65,24 @@ jobs:
           } >>"$GITHUB_OUTPUT"
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
       - name: Check the tool versions
         run: |
           rustc --version
           cargo --version
+          cargo clippy --version
+          cargo fmt --version
       - name: Cache Cargo artifacts
+        id: cache
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: ${{ steps.crates.outputs.workspaces }}
+      - name: Check Rust formatting
+        run: make format-check-rust
+      - name: Lint Rust crates
+        if: ${{ !cancelled() && steps.cache.outcome == 'success' }}
+        run: make lint-rust
       - name: Test Rust crates
+        if: ${{ !cancelled() && steps.cache.outcome == 'success' }}
         run: make test-rust

@@ -178,7 +178,74 @@ test_empty_and_non_git_failures() {
 	fi
 }
 
-test_make_test_rust() {
+check_make_rust_target() {
+	target=$1
+	cargo_args=$2
+	success_msg=$3
+	stub_bin="$tmp/bin"
+
+	expected_log="$tmp/expected-${target}.log"
+	printf "%s\t%s\t0\n" \
+		"$repo/modules/alpha" "$cargo_args" \
+		"$repo/modules/beta/tool" "$cargo_args" \
+		"$repo/modules/with space/crate" "$cargo_args" \
+		"$repo/modules/ws-extra" "$cargo_args" \
+		"$repo/modules/ws" "$cargo_args" \
+		"$repo/modules/ws_extra" "$cargo_args" >"$expected_log" || exit 1
+
+	log_ok="$tmp/cargo-${target}-ok.log"
+	: >"$log_ok"
+	if PATH="$stub_bin:$PATH" CARGO_LOG="$log_ok" \
+		make -C "$repo" --no-print-directory "$target" >"$tmp/${target}-ok.out" 2>"$tmp/${target}-ok.err"; then
+		if cmp -s "$expected_log" "$log_ok" &&
+			grep -qF "$success_msg" "$tmp/${target}-ok.out"; then
+			pass "make $target runs cargo in every crate with empty stdin"
+		else
+			fail "make $target did not invoke cargo as expected"
+			cat "$log_ok"
+		fi
+	else
+		fail "make $target failed when stub cargo succeeded"
+		cat "$tmp/${target}-ok.err"
+	fi
+
+	log_fail="$tmp/cargo-${target}-fail.log"
+	: >"$log_fail"
+	if PATH="$stub_bin:$PATH" CARGO_LOG="$log_fail" FAIL_DIR="$repo/modules/alpha" \
+		make -C "$repo" --no-print-directory "$target" >"$tmp/${target}-fail.out" 2>"$tmp/${target}-fail.err"; then
+		fail "make $target succeeded after first crate failed"
+	elif cmp -s "$expected_log" "$log_fail" &&
+		! grep -qF "$success_msg" "$tmp/${target}-fail.out"; then
+		pass "make $target keeps checking remaining crates and exits non-zero on failure"
+	else
+		fail "make $target did not finish all crates or printed success on failure"
+		cat "$log_fail"
+	fi
+
+	log_empty="$tmp/cargo-${target}-empty.log"
+	: >"$log_empty"
+	if PATH="$stub_bin:$PATH" CARGO_LOG="$log_empty" \
+		make -C "$empty" --no-print-directory "$target" >"$tmp/${target}-empty.out" 2>"$tmp/${target}-empty.err"; then
+		fail "make $target succeeded with no Cargo projects"
+	elif [ ! -s "$log_empty" ] && ! grep -qF "$success_msg" "$tmp/${target}-empty.out"; then
+		pass "make $target fails without invoking cargo when no crate exists"
+	else
+		fail "make $target invoked cargo or reported success on empty repository"
+	fi
+
+	log_nongit="$tmp/cargo-${target}-nongit.log"
+	: >"$log_nongit"
+	if GIT_CEILING_DIRECTORIES="$tmp" PATH="$stub_bin:$PATH" CARGO_LOG="$log_nongit" \
+		make -C "$nongit" --no-print-directory "$target" >"$tmp/${target}-nongit.out" 2>"$tmp/${target}-nongit.err"; then
+		fail "make $target succeeded outside a Git repository"
+	elif [ ! -s "$log_nongit" ] && ! grep -qF "$success_msg" "$tmp/${target}-nongit.out"; then
+		pass "make $target fails without invoking cargo outside a Git repository"
+	else
+		fail "make $target invoked cargo or reported success outside a Git repository"
+	fi
+}
+
+test_make_rust_targets() {
 	stub_bin="$tmp/bin"
 	mkdir -p "$stub_bin" || exit 1
 	cat >"$stub_bin/cargo" <<'EOF' || exit 1
@@ -192,70 +259,24 @@ exit 0
 EOF
 	chmod +x "$stub_bin/cargo" || exit 1
 
-	expected_log="$tmp/expected-cargo.log"
-	printf '%s\ttest --locked --workspace\t0\n' \
-		"$repo/modules/alpha" \
-		"$repo/modules/beta/tool" \
-		"$repo/modules/with space/crate" \
-		"$repo/modules/ws-extra" \
-		"$repo/modules/ws" \
-		"$repo/modules/ws_extra" >"$expected_log" || exit 1
-
-	log_ok="$tmp/cargo-ok.log"
-	: >"$log_ok"
-	if PATH="$stub_bin:$PATH" CARGO_LOG="$log_ok" \
-		make -C "$repo" --no-print-directory test-rust >"$tmp/test-ok.out" 2>"$tmp/test-ok.err"; then
-		if cmp -s "$expected_log" "$log_ok" &&
-			grep -qF 'Success, all Rust tests passed.' "$tmp/test-ok.out"; then
-			pass 'make test-rust runs cargo test in every crate with empty stdin'
-		else
-			fail 'make test-rust did not invoke cargo as expected'
-			cat "$log_ok"
-		fi
-	else
-		fail 'make test-rust failed when stub cargo succeeded'
-		cat "$tmp/test-ok.err"
-	fi
-
-	log_fail="$tmp/cargo-fail.log"
-	: >"$log_fail"
-	if PATH="$stub_bin:$PATH" CARGO_LOG="$log_fail" FAIL_DIR="$repo/modules/alpha" \
-		make -C "$repo" --no-print-directory test-rust >"$tmp/test-fail.out" 2>"$tmp/test-fail.err"; then
-		fail 'make test-rust succeeded after first crate failed'
-	elif cmp -s "$expected_log" "$log_fail" &&
-		! grep -qF 'Success, all Rust tests passed.' "$tmp/test-fail.out"; then
-		pass 'make test-rust keeps testing remaining crates and exits non-zero on failure'
-	else
-		fail 'make test-rust did not finish all crates or printed success on failure'
-		cat "$log_fail"
-	fi
-
-	log_empty="$tmp/cargo-empty.log"
-	: >"$log_empty"
-	if PATH="$stub_bin:$PATH" CARGO_LOG="$log_empty" \
-		make -C "$empty" --no-print-directory test-rust >"$tmp/test-empty.out" 2>"$tmp/test-empty.err"; then
-		fail 'make test-rust succeeded with no Cargo projects'
-	elif [ ! -s "$log_empty" ] && ! grep -qF 'Success, all Rust tests passed.' "$tmp/test-empty.out"; then
-		pass 'make test-rust fails without invoking cargo when no crate exists'
-	else
-		fail 'make test-rust invoked cargo or reported success on empty repository'
-	fi
-
-	log_nongit="$tmp/cargo-nongit.log"
-	: >"$log_nongit"
-	if GIT_CEILING_DIRECTORIES="$tmp" PATH="$stub_bin:$PATH" CARGO_LOG="$log_nongit" \
-		make -C "$nongit" --no-print-directory test-rust >"$tmp/test-nongit.out" 2>"$tmp/test-nongit.err"; then
-		fail 'make test-rust succeeded outside a Git repository'
-	elif [ ! -s "$log_nongit" ] && ! grep -qF 'Success, all Rust tests passed.' "$tmp/test-nongit.out"; then
-		pass 'make test-rust fails without invoking cargo outside a Git repository'
-	else
-		fail 'make test-rust invoked cargo or reported success outside a Git repository'
-	fi
+	check_make_rust_target \
+		test-rust \
+		'test --locked --workspace' \
+		'Success, all Rust tests passed.'
+	check_make_rust_target \
+		lint-rust \
+		'clippy --workspace --all-targets --all-features --locked -- -D warnings' \
+		'Success, all Rust lints passed.'
+	check_make_rust_target \
+		format-check-rust \
+		'fmt --all -- --check' \
+		'Success, all Rust files are formatted.'
 }
 
 test_workflow_definition() {
 	wf="$root/.github/workflows/lint.yml"
-	if awk '
+	expected_if="\${{ !cancelled() && steps.cache.outcome == 'success' }}"
+	if awk -v expected_if="$expected_if" '
 		/^  cargo-test:[[:space:]]*$/ { in_job = 1; next }
 		in_job && /^  [A-Za-z0-9_-]+:/ { in_job = 0 }
 		!in_job { next }
@@ -263,27 +284,54 @@ test_workflow_definition() {
 		{
 			line = $0
 			sub(/[[:space:]]+#.*/, "", line)
-			if (line ~ /submodules:/) bad_submodules = 1
-			if (!runs_on && index(line, "runs-on: ubuntu-latest") > 0) runs_on = NR
-			if (!checkout && index(line, "uses: actions/checkout@v7") > 0) checkout = NR
-			if (!id_crates && index(line, "id: crates") > 0) id_crates = NR
-			if (!discover && index(line, "workspaces=$(make --no-print-directory -s rust-crates)") > 0) discover = NR
-			if (!ws_out && index(line, "workspaces<<") > 0) ws_out = NR
-			if (!gh_out && index(line, ">>\"$GITHUB_OUTPUT\"") > 0) gh_out = NR
-			if (!toolchain && index(line, "uses: dtolnay/rust-toolchain@stable") > 0) toolchain = NR
-			if (!cache && index(line, "uses: Swatinem/rust-cache@v2") > 0) cache = NR
-			if (!ws_in && index(line, "workspaces: ${{ steps.crates.outputs.workspaces }}") > 0) ws_in = NR
-			if (!run_test && index(line, "run: make test-rust") > 0) run_test = NR
+			if (line ~ /^[[:space:]]*$/) next
+			if (line ~ /^[[:space:]]*-[[:space:]]/) step++
+			if (line ~ /submodules:/ || line ~ /continue-on-error:/) bad_flag = 1
+			if ((!step && line ~ /^[[:space:]]+if:/) || line ~ /^    if:/) bad_flag = 1
+			if (!runs_on && line ~ /^[[:space:]]+runs-on:[[:space:]]+ubuntu-latest[[:space:]]*$/) runs_on = 1
+			if (!step) next
+			if (line ~ /^[[:space:]]+(-[[:space:]]+)?uses:[[:space:]]+actions\/checkout@v7[[:space:]]*$/) checkout = step
+			if (line ~ /^[[:space:]]+(-[[:space:]]+)?id:[[:space:]]+crates[[:space:]]*$/) id_crates = step
+			if (index(line, "workspaces=$(make --no-print-directory -s rust-crates)") > 0) discover = step
+			if (index(line, "workspaces<<") > 0) ws_out = step
+			if (index(line, ">>\"$GITHUB_OUTPUT\"") > 0) gh_out = step
+			if (line ~ /^[[:space:]]+(-[[:space:]]+)?uses:[[:space:]]+dtolnay\/rust-toolchain@stable[[:space:]]*$/) toolchain = step
+			if (line ~ /^[[:space:]]+with:[[:space:]]*$/) has_with[step] = 1
+			if (line ~ /^[[:space:]]+components:[[:space:]]+/) {
+				comp = line
+				sub(/^[[:space:]]+components:[[:space:]]+/, "", comp)
+				if (("," comp ",") ~ /[,[:space:]]clippy[,[:space:]]/ &&
+					("," comp ",") ~ /[,[:space:]]rustfmt[,[:space:]]/) comp_step = step
+			}
+			if (line ~ /^[[:space:]]+(-[[:space:]]+)?uses:[[:space:]]+Swatinem\/rust-cache@v2[[:space:]]*$/) cache = step
+			if (line ~ /^[[:space:]]+(-[[:space:]]+)?id:[[:space:]]+cache[[:space:]]*$/) id_cache = step
+			if (line ~ /^[[:space:]]+workspaces:[[:space:]]+\$\{\{[[:space:]]*steps\.crates\.outputs\.workspaces[[:space:]]*\}\}[[:space:]]*$/) ws_in = step
+			if (line ~ /^[[:space:]]+(-[[:space:]]+)?if:[[:space:]]+/) {
+				cond = line
+				sub(/^[[:space:]]+(-[[:space:]]+)?if:[[:space:]]+/, "", cond)
+				sub(/[[:space:]]+$/, "", cond)
+				step_if[step] = cond
+			}
+			if (line ~ /^[[:space:]]+(-[[:space:]]+)?run:[[:space:]]+make format-check-rust[[:space:]]*$/) run_fmt = step
+			if (line ~ /^[[:space:]]+(-[[:space:]]+)?run:[[:space:]]+make lint-rust[[:space:]]*$/) run_lint = step
+			if (line ~ /^[[:space:]]+(-[[:space:]]+)?run:[[:space:]]+make test-rust[[:space:]]*$/) run_test = step
 		}
 		END {
-			if (bad_submodules || !runs_on || !checkout || !id_crates || !discover ||
-				!ws_out || !gh_out || !toolchain || !cache || !ws_in || !run_test) exit 1
-			if (!(checkout < id_crates && id_crates < discover && discover < ws_out && ws_out < gh_out)) exit 1
-			if (!(checkout < toolchain && toolchain < cache && gh_out < cache)) exit 1
-			if (!(cache < ws_in && ws_in < run_test)) exit 1
+			if (bad_flag || !runs_on || !checkout || !id_crates || !discover ||
+				!ws_out || !gh_out || !toolchain || !comp_step || !cache ||
+				!id_cache || !ws_in || !run_fmt || !run_lint || !run_test) exit 1
+			if (!(id_crates == discover && discover == ws_out && ws_out == gh_out)) exit 1
+			if (!(comp_step == toolchain && has_with[toolchain])) exit 1
+			if (!(id_cache == cache && ws_in == cache && has_with[cache])) exit 1
+			if (!(checkout < discover && discover < cache && checkout < toolchain && toolchain < cache)) exit 1
+			if (!(cache < run_fmt && run_fmt < run_lint && run_lint < run_test)) exit 1
+			if (step_if[checkout] != "" || step_if[discover] != "" ||
+				step_if[toolchain] != "" || step_if[cache] != "" ||
+				step_if[run_fmt] != "") exit 1
+			if (step_if[run_lint] != expected_if || step_if[run_test] != expected_if) exit 1
 		}
 	' "$wf"; then
-		pass 'lint.yml defines cargo-test with ordered checkout, discovery, toolchain, cache and test'
+		pass 'lint.yml defines cargo-test with ordered checkout, discovery, toolchain, cache, format, lint and test'
 	else
 		fail 'lint.yml cargo-test job is missing required steps or has wrong order'
 	fi
@@ -292,7 +340,7 @@ test_workflow_definition() {
 test_real_repo_discovery
 test_synthetic_discovery
 test_empty_and_non_git_failures
-test_make_test_rust
+test_make_rust_targets
 test_workflow_definition
 
 [ "$failures" -eq 0 ] || {
