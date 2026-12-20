@@ -578,10 +578,13 @@ prompt to the owner as `capped`. No approval changes a permission rule.
 The service offers one-time approval in these cases:
 
 - `claude-code`: a nonblank `Bash` command in `auto` mode.
-- `opencode`: a bound `OpenCode: shell (sandbox)` request in `safe-once`
-  mode. The action must be `aegis_hook_ask`. The sole resource must match
-  the full nonblank command. Execution must specify a sandbox and an absolute
-  working directory. The connector checks the native call and execution plan.
+- `opencode`: a bound `OpenCode: shell (sandbox)` (`execution.mode` `sandbox`)
+  or `OpenCode: shell (host)` (`execution.mode` `host`, plain
+  `aegis_worktree remove` or `git push` without shell metacharacters) request in
+  `safe-once` mode. The action must be `aegis_hook_ask` (so
+  `aegis_unsandboxed_shell` stays manual). The sole resource must match the full
+  nonblank command. `execution.cwd` must be an absolute working directory. The
+  connector checks the native call and execution plan.
 
 For `opencode`, `go` includes `manual_decline: true` even with a token.
 Rejection can affect other requests in the same message. `review` uses the

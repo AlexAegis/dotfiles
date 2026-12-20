@@ -10,6 +10,7 @@ use crate::{
 };
 
 const SANDBOX_SHELL: &str = "OpenCode: shell (sandbox)";
+const HOST_SHELL: &str = "OpenCode: shell (host)";
 
 impl Entry {
     pub(crate) fn review_policy(&self) -> ReviewPolicy {
@@ -30,7 +31,7 @@ impl Entry {
 
     fn nested_command(&self) -> Option<&str> {
         match (self.host.as_str(), self.tool.as_str()) {
-            ("opencode", SANDBOX_SHELL | "OpenCode: shell (host)") => shell_command(&self.input),
+            ("opencode", SANDBOX_SHELL | HOST_SHELL) => shell_command(&self.input),
             _ => None,
         }
     }
@@ -114,7 +115,7 @@ fn claude_code(mode: &str, tool: &str, input: &Map<String, Value>) -> ReviewPoli
 
 fn opencode(mode: &str, tool: &str, input: &Map<String, Value>) -> ReviewPolicy {
     ReviewPolicy {
-        approval: if mode == "safe-once" && tool == SANDBOX_SHELL && sandbox_shell(input) {
+        approval: if mode == "safe-once" && bound_shell(tool, input) {
             ApprovalScope::Once
         } else {
             ApprovalScope::Manual
@@ -129,10 +130,29 @@ fn shell_command(input: &Map<String, Value>) -> Option<&str> {
     input.get("arguments")?.get("command")?.as_str()
 }
 
-fn sandbox_shell(input: &Map<String, Value>) -> bool {
+fn is_bound_host_command(command: &str) -> bool {
+    if command.contains([';', '&', '|', '<', '>', '`', '$', '\n', '\r']) {
+        return false;
+    }
+    let mut words = command.split_ascii_whitespace();
+    matches!(
+        (words.next(), words.next()),
+        (Some("aegis_worktree"), Some("remove")) | (Some("git"), Some("push"))
+    )
+}
+
+fn bound_shell(tool: &str, input: &Map<String, Value>) -> bool {
+    let expected_mode = match tool {
+        SANDBOX_SHELL => "sandbox",
+        HOST_SHELL => "host",
+        _ => return false,
+    };
     let Some(command) = shell_command(input) else {
         return false;
     };
+    if tool == HOST_SHELL && !is_bound_host_command(command) {
+        return false;
+    }
     let Some(execution) = input.get("execution") else {
         return false;
     };
@@ -145,7 +165,7 @@ fn sandbox_shell(input: &Map<String, Value>) -> bool {
             .is_some_and(
                 |resources| matches!(resources.as_slice(), [resource] if resource == command),
             )
-        && execution["mode"] == "sandbox"
+        && execution["mode"] == expected_mode
         && execution["cwd"]
             .as_str()
             .is_some_and(|cwd| !cwd.contains('\0') && Path::new(cwd).is_absolute())

@@ -20,6 +20,18 @@ fn shell(mode: &str) -> Value {
     prompt
 }
 
+fn host_shell(mode: &str, command: &str) -> Value {
+    let mut prompt = request("OpenCode: shell (host)", mode, false);
+    prompt["host"] = json!("opencode");
+    prompt["input"] = json!({
+        "action": "aegis_hook_ask",
+        "arguments": {"command": command},
+        "resources": [command],
+        "execution": {"mode": "host", "cwd": "/project"}
+    });
+    prompt
+}
+
 fn bash(mode: &str) -> Value {
     let mut prompt = request("Bash", mode, false);
     prompt["input"] = json!({"command":"pwd"});
@@ -36,7 +48,15 @@ fn begin(hook: &mut Hook) -> Value {
 
 #[test]
 fn should_approve_the_same_delegated_call_once_with_either_rejection_scope() {
-    for (prompt, batch) in [(bash("auto"), false), (shell("safe-once"), true)] {
+    for (prompt, batch) in [
+        (bash("auto"), false),
+        (shell("safe-once"), true),
+        (host_shell("safe-once", "git push origin feat"), true),
+        (
+            host_shell("safe-once", "aegis_worktree remove /project/wt"),
+            true,
+        ),
+    ] {
         let queue = Queue::new();
         thread::scope(|scope| {
             let mut hook = queue.serve(scope, &prompt, LINE_WAIT);
@@ -65,20 +85,42 @@ fn should_approve_the_same_delegated_call_once_with_either_rejection_scope() {
 }
 
 #[test]
-fn should_require_the_complete_sandbox_shell_envelope() {
-    for (pointer, value) in [
-        ("/mode", json!("review")),
-        ("/tool", json!("OpenCode: read")),
-        ("/input/action", json!("read")),
-        ("/input/arguments/command", json!(" ")),
-        ("/input/resources", json!(["pwd", "pwd"])),
-        ("/input/resources", json!(["pwd "])),
-        ("/input/execution/mode", json!("host")),
-        ("/input/execution/cwd", json!("relative")),
-        ("/input/execution/cwd", json!("/a\0b")),
+fn should_require_the_complete_opencode_shell_envelope() {
+    for (mut prompt, pointer, value) in [
+        (shell("safe-once"), "/mode", json!("review")),
+        (shell("safe-once"), "/tool", json!("OpenCode: read")),
+        (shell("safe-once"), "/input/action", json!("read")),
+        (shell("safe-once"), "/input/arguments/command", json!(" ")),
+        (
+            shell("safe-once"),
+            "/input/resources",
+            json!(["pwd", "pwd"]),
+        ),
+        (shell("safe-once"), "/input/resources", json!(["pwd "])),
+        (shell("safe-once"), "/input/execution/mode", json!("host")),
+        (
+            shell("safe-once"),
+            "/input/execution/cwd",
+            json!("relative"),
+        ),
+        (shell("safe-once"), "/input/execution/cwd", json!("/a\0b")),
+        (
+            host_shell("safe-once", "git push origin feat"),
+            "/input/action",
+            json!("aegis_unsandboxed_shell"),
+        ),
+        (
+            host_shell("safe-once", "git push origin feat"),
+            "/input/execution/mode",
+            json!("sandbox"),
+        ),
+        (
+            host_shell("safe-once", "git push origin feat"),
+            "/mode",
+            json!("review"),
+        ),
     ] {
         let queue = Queue::new();
-        let mut prompt = shell("safe-once");
         *prompt.pointer_mut(pointer).unwrap() = value;
         thread::scope(|scope| {
             let mut hook = queue.serve(scope, &prompt, LINE_WAIT);
@@ -86,6 +128,24 @@ fn should_require_the_complete_sandbox_shell_envelope() {
                 begin(&mut hook),
                 json!({"judge":"go","manual_decline":true}),
                 "{pointer}"
+            );
+            hook.close();
+        });
+    }
+    for command in [
+        "pwd",
+        "aegis_worktree list",
+        "git checkout feat",
+        "git push origin feat && id",
+    ] {
+        let queue = Queue::new();
+        let prompt = host_shell("safe-once", command);
+        thread::scope(|scope| {
+            let mut hook = queue.serve(scope, &prompt, LINE_WAIT);
+            assert_eq!(
+                begin(&mut hook),
+                json!({"judge":"go","manual_decline":true}),
+                "{command}"
             );
             hook.close();
         });
