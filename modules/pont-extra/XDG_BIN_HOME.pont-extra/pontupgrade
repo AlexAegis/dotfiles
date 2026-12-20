@@ -6,16 +6,16 @@ if [ "$(id -u)" -eq 0 ]; then
 fi
 
 if [ -n "${PONT_POST_UPGRADE:-}" ]; then
-	if ! (
+	(
 		LC_ALL=C
 		case "$PONT_POST_UPGRADE" in
 			-* | . | .. | *[!A-Za-z0-9._-]*) exit 1 ;;
 		esac
-	) then
+	) || {
 		printf 'pontupgrade: invalid PONT_POST_UPGRADE command: %s\n' \
 			"$PONT_POST_UPGRADE" >&2
 		exit 1
-	fi
+	}
 fi
 
 pont -p || exit $?
