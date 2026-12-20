@@ -72,7 +72,7 @@ jobs:
             1) echo 'run=false' >>"$GITHUB_OUTPUT" ;;
             *) exit "$rc" ;;
           esac
-      - name: Install the newest Forgejo release for the tests
+      - name: Install latest Forgejo release
         if: ${{ steps.changes.outputs.run == 'true' }}
         run: |
           releases=https://codeberg.org/api/v1/repos/forgejo/forgejo/releases
