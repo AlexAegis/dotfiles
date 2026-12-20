@@ -262,30 +262,18 @@ impl SlotStorage for MockStorage {
 }
 
 pub fn test_config(repo_names: &[&str]) -> Config {
-    Config {
-        hostname_tag: "box".to_owned(),
-        max_concurrent_vms: 2,
-        poll_interval_secs: 15,
-        queued_fallback_secs: 90,
-        host_reserve_mib: 4096,
-        min_free_disk_gib: 25,
-        runner_labels: ["self-hosted", "linux", "x64", "aegis-vm"]
-            .into_iter()
-            .map(str::to_owned)
-            .collect(),
-        idle_cpu_percent: 25,
-        idle_cpu_peak_percent: 50,
-        idle_window_secs: 300,
-        queue_deadline_secs: 72_000,
-        auth: AuthConfig::Pat {
+    Config::with_defaults(
+        "box".to_owned(),
+        None,
+        AuthConfig::Pat {
             credential_name: "github-auth".to_owned(),
         },
-        repos: repo_names
+        repo_names
             .iter()
             .map(|name| RepoKey {
                 owner: "example-org".to_owned(),
                 name: (*name).to_owned(),
             })
             .collect(),
-    }
+    )
 }

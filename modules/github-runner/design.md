@@ -169,7 +169,7 @@ checks of [Resource Caps](#resource-caps) apply to every start.
   `idle_window_secs` (default `300`). Both a 1 s background thread and each
   observation sample when due, so slow supervisor steps do not cause gaps
   between samples. The host is idle when the samples cover the whole window,
-  the average is below `idle_cpu_percent` (default `25`) and no interval is
+  the average is below `idle_cpu_percent` (default `40`) and no interval is
   above `idle_cpu_peak_percent` (default `50`). A failed read, a counter that
   decreases, a gap of more than 30 s between samples or a suspend of more than
   1 s (`CLOCK_BOOTTIME` ahead of `CLOCK_MONOTONIC`) starts the window again.

@@ -135,17 +135,43 @@ fn config_defaults_and_bounds_the_idle_settings() {
             cfg.idle_window_secs,
             cfg.queue_deadline_secs
         ),
-        (25, 50, 300, 72_000)
+        (40, 50, 300, 72_000)
+    );
+    assert_eq!(
+        Config::with_defaults(
+            cfg.hostname_tag.clone(),
+            None,
+            cfg.auth.clone(),
+            cfg.repos.clone(),
+        ),
+        cfg
+    );
+    let example = fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../resources/config.toml.example"),
+    )
+    .unwrap()
+    .replace("app_id = 0", "app_id = 1")
+    .replace("installation_id = 0", "installation_id = 1");
+    let example_cfg = Config::from_toml(&example).unwrap();
+    assert_eq!(
+        (
+            example_cfg.idle_cpu_percent,
+            example_cfg.idle_cpu_peak_percent,
+            example_cfg.idle_window_secs,
+            example_cfg.queue_deadline_secs
+        ),
+        (40, 50, 300, 72_000)
     );
     let with = |lines: &str| valid_config_toml().replace("[auth]", &format!("{lines}\n[auth]"));
     let bounds = "idle_cpu_percent = 1\nidle_cpu_peak_percent = 1\nidle_window_secs = 60\nqueue_deadline_secs = 3600";
     assert!(Config::from_toml(&with(bounds)).is_ok());
+    assert!(Config::from_toml(&with("idle_cpu_peak_percent = 40")).is_ok());
     let upper = "idle_cpu_percent = 100\nidle_cpu_peak_percent = 100\nidle_window_secs = 3600\nqueue_deadline_secs = 82800";
     assert!(Config::from_toml(&with(upper)).is_ok());
     for bad in [
         "idle_cpu_percent = 0",
         "idle_cpu_percent = 101",
-        "idle_cpu_peak_percent = 24",
+        "idle_cpu_peak_percent = 39",
         "idle_cpu_peak_percent = 101",
         "idle_window_secs = 59",
         "idle_window_secs = 3601",

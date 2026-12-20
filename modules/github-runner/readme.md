@@ -374,7 +374,7 @@ low over a window, as [design.md](design.md#idle-admission) describes. A job
 that waited `queue_deadline_secs` starts anyway. Set the thresholds in
 `/etc/aegis-runner/config.toml`:
 
-- `idle_cpu_percent`: limit of the average, `1` to `100` (default `25`).
+- `idle_cpu_percent`: limit of the average, `1` to `100` (default `40`).
 - `idle_cpu_peak_percent`: limit of each 15 s interval, `idle_cpu_percent` to
   `100` (default `50`).
 - `idle_window_secs`: `60` to `3600` (default `300`).

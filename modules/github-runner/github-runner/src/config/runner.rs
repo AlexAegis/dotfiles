@@ -127,7 +127,7 @@ fn default_min_free_disk_gib() -> u64 {
 }
 
 fn default_idle_cpu_percent() -> u32 {
-    25
+    40
 }
 
 fn default_idle_cpu_peak_percent() -> u32 {
