@@ -198,6 +198,7 @@ impl<'a> Supervisor<'a> {
                 );
                 self.process_signals(sigterm, drain);
                 if self.mode == SupervisorMode::Active && !sigterm.load(Ordering::Acquire) {
+                    self.idle_reading = self.deps.idle.observe();
                     self.schedule_idle_slots(sigterm);
                 }
             }

@@ -1,8 +1,7 @@
 use std::{
-    cell::Cell,
     fs,
     path::{Path, PathBuf},
-    rc::Rc,
+    sync::{Arc, Mutex},
     time::Duration,
 };
 
@@ -268,24 +267,29 @@ fn cgroup_root() -> TempDir {
     root
 }
 
-fn signal_with_clock(root: &TempDir) -> (CgroupIdleSignal, Rc<Cell<SampleTime>>) {
-    let now = Rc::new(Cell::new(awake_for(Duration::ZERO, Duration::ZERO)));
-    let clock = Rc::clone(&now);
-    let signal = CgroupIdleSignal::with_clock(
+struct ManualClock(Arc<Mutex<SampleTime>>);
+
+impl ManualClock {
+    fn set(&self, time: SampleTime) {
+        *self.0.lock().unwrap() = time;
+    }
+}
+
+fn signal_with_clock(root: &TempDir) -> (CgroupIdleSignal, ManualClock) {
+    let now = Arc::new(Mutex::new(awake_for(Duration::ZERO, Duration::ZERO)));
+    let clock = Arc::clone(&now);
+    let signal = CgroupIdleSignal::spawn_with_clock(
         root.path(),
         &root.path().join("online"),
         thresholds(),
-        Box::new(move || clock.get()),
+        Box::new(move || *clock.lock().unwrap()),
+        Duration::from_secs(60),
     )
     .unwrap();
-    (signal, now)
+    (signal, ManualClock(now))
 }
 
-fn observe_quiet_window(
-    root: &TempDir,
-    signal: &mut CgroupIdleSignal,
-    now: &Cell<SampleTime>,
-) -> u64 {
+fn observe_quiet_window(root: &TempDir, signal: &mut CgroupIdleSignal, now: &ManualClock) -> u64 {
     let mut host = HOST_BASE_USEC;
     for step in 0..=20 {
         write_cpu_stat(root.path(), host);

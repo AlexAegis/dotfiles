@@ -25,6 +25,7 @@ pub struct MockApiState {
     pub polled_repos: Vec<RepoKey>,
     pub trigger_sigterm_on_first_poll: Option<Arc<AtomicBool>>,
     pub trigger_sigusr1_on_first_poll: Option<Arc<AtomicBool>>,
+    pub clear_idle_on_first_poll: Option<Arc<AtomicBool>>,
     pub raise_flag_on_jit: Option<Arc<AtomicBool>>,
     pub preflight_fail: bool,
     pub public_repos: BTreeSet<RepoKey>,
@@ -60,6 +61,7 @@ impl Default for MockApiState {
             polled_repos: Vec::new(),
             trigger_sigterm_on_first_poll: None,
             trigger_sigusr1_on_first_poll: None,
+            clear_idle_on_first_poll: None,
             raise_flag_on_jit: None,
             preflight_fail: false,
             public_repos: BTreeSet::new(),
@@ -143,6 +145,9 @@ impl GitHubApi for MockApi {
         }
         if let Some(flag) = guard.trigger_sigusr1_on_first_poll.take() {
             flag.store(true, Ordering::Release);
+        }
+        if let Some(flag) = guard.clear_idle_on_first_poll.take() {
+            flag.store(false, Ordering::Release);
         }
         if let Some(msg) = &guard.poll_error {
             bail!("{msg}");

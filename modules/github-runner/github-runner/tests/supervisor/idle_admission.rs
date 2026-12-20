@@ -348,3 +348,49 @@ fn should_keep_job_ages_through_a_rate_limit_and_drop_the_oldest_unobserved_job(
     poller.note_unobserved_job_finished(&repo_1(), clock.now());
     assert_eq!(oldest(&poller), Some(HOUR + 77));
 }
+
+#[test]
+fn should_recheck_idle_state_after_polling_before_starting_a_job() {
+    let clock = FakeClock::with_wall(NOW);
+    let (sigterm, drain) = (AtomicBool::new(false), DrainSignals::default());
+    let idle = SharedIdle::new(true);
+    let mut api = MockApi::new(MockApiState {
+        runs: vec![WorkflowRun {
+            id: 1,
+            status: Some("queued".to_owned()),
+        }],
+        jobs: vec![queued_job(100, 0)],
+        clear_idle_on_first_poll: Some(Arc::clone(&idle.idle)),
+        ..MockApiState::default()
+    });
+    let api_state = Arc::clone(&api.state);
+    let resources = default_resources();
+    let mut units = RecordingUnits::new(MockUnitsState::default());
+    let units_state = Arc::clone(&units.state);
+    let storage = MockStorage::default();
+    let status_dir = tempdir().unwrap();
+    let status_path = status_dir.path().join("status.json");
+    let mut sup = supervisor(
+        &clock,
+        &mut api,
+        &resources,
+        &mut units,
+        &storage,
+        &idle,
+        Some(status_path.clone()),
+    );
+
+    sup.step(&sigterm, &drain);
+    assert_eq!(api_state.lock().unwrap().jit_calls, 0);
+    assert!(units_state.lock().unwrap().inhibited);
+    let held = status(&status_path);
+    assert_eq!(held.idle.host_state, "busy");
+    assert_eq!(held.idle.waiting_jobs, 1);
+
+    idle.idle.store(true, Ordering::Release);
+    sup.step(&sigterm, &drain);
+    assert_eq!(api_state.lock().unwrap().jit_calls, 1);
+    let started = status(&status_path);
+    assert_eq!(started.idle.host_state, "idle");
+    assert_eq!(started.idle.waiting_jobs, 0);
+}
