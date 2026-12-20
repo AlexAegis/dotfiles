@@ -1,45 +1,27 @@
+#[path = "common/cgroup_fixture.rs"]
+mod cgroup_fixture;
+
 use std::{
-    fs,
-    path::{Path, PathBuf},
+    path::PathBuf,
     sync::{Arc, Mutex},
     time::Duration,
 };
 
+use cgroup_fixture::{
+    CPUS, HOST_BASE_USEC, awake_for, busy_usec, cgroup_root, thresholds, write_cpu_stat,
+    write_cpu_stat_raw,
+};
 use github_runner::idle::{
     cgroup_signal::CgroupIdleSignal,
     cpu_sample::{CgroupCpuReader, CpuSample, parse_online_cpus, slice_cgroup_path},
     sample_time::SampleTime,
     signal::{HostState, IdleReading, IdleSignal},
-    window::{IdleThresholds, IdleWindow, SAMPLE_CADENCE},
+    window::{IdleWindow, SAMPLE_CADENCE},
 };
-use tempfile::{TempDir, tempdir};
+use tempfile::TempDir;
 
-const CPUS: u32 = 32;
-const HOST_BASE_USEC: u64 = 972_276_799_851;
 const VM_BASE_USEC: u64 = 27_931_575_880;
-const CADENCE_USEC: u64 = 15_000_000;
-const AWAKE_BASE: Duration = Duration::from_hours(20);
-const BOOT_BASE: Duration = Duration::from_hours(24);
 const VM_SLICE_PATH: &str = "aegis.slice/aegis-runner.slice/aegis-runner-vm.slice";
-
-fn thresholds() -> IdleThresholds {
-    IdleThresholds {
-        cpu_percent: 25,
-        peak_percent: 50,
-        window: Duration::from_secs(300),
-    }
-}
-
-fn busy_usec(percent: u64) -> u64 {
-    CADENCE_USEC * u64::from(CPUS) * percent / 100
-}
-
-fn awake_for(elapsed: Duration, suspended: Duration) -> SampleTime {
-    SampleTime {
-        awake: AWAKE_BASE + elapsed,
-        since_boot: BOOT_BASE + elapsed + suspended,
-    }
-}
 
 struct Feed {
     window: IdleWindow,
@@ -251,22 +233,6 @@ fn should_map_a_dashed_slice_name_to_its_cgroup_path() {
     );
 }
 
-fn write_cpu_stat(dir: &Path, usage_usec: u64) {
-    fs::create_dir_all(dir).unwrap();
-    fs::write(
-        dir.join("cpu.stat"),
-        format!("usage_usec {usage_usec}\nuser_usec 1\nsystem_usec 1\n"),
-    )
-    .unwrap();
-}
-
-fn cgroup_root() -> TempDir {
-    let root = tempdir().unwrap();
-    write_cpu_stat(root.path(), HOST_BASE_USEC);
-    fs::write(root.path().join("online"), "0-31\n").unwrap();
-    root
-}
-
 struct ManualClock(Arc<Mutex<SampleTime>>);
 
 impl ManualClock {
@@ -317,7 +283,7 @@ fn should_restart_the_window_after_a_failed_read() {
     let root = cgroup_root();
     let (mut signal, now) = signal_with_clock(&root);
     let host = observe_quiet_window(&root, &mut signal, &now);
-    fs::write(root.path().join("cpu.stat"), "user_usec 1\n").unwrap();
+    write_cpu_stat_raw(root.path(), "user_usec 1\n");
     now.set(awake_for(SAMPLE_CADENCE * 21, Duration::ZERO));
     assert_eq!(
         signal.observe(),
