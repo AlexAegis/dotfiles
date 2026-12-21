@@ -139,3 +139,27 @@ jobs:
       - name: Test Rust crates
         if: ${{ !cancelled() && steps.cache.outcome == 'success' }}
         run: make test-rust
+      - name: Test the queue without a window
+        if: ${{ !cancelled() && steps.cache.outcome == 'success' }}
+        working-directory: modules/approval-queue/approval-queue
+        run: cargo test --locked -p approval-queue --no-default-features
+      - name: Test the backend on its own
+        if: ${{ !cancelled() && steps.cache.outcome == 'success' }}
+        working-directory: modules/approval-queue/approval-queue
+        run: cargo test --locked -p command_center_backend
+      - name: Test the shared view without the desktop integration
+        if: ${{ !cancelled() && steps.cache.outcome == 'success' }}
+        working-directory: modules/approval-queue/approval-queue
+        run: cargo test --locked -p command_center_rune --no-default-features
+      - name: Test the native view with projected requests
+        if: ${{ !cancelled() && steps.cache.outcome == 'success' }}
+        working-directory: modules/approval-queue/approval-queue
+        run: cargo test --locked -p approval-queue --features rune-devtools --test rune_projection_test
+      - name: Build the installed programs
+        if: ${{ !cancelled() && steps.cache.outcome == 'success' }}
+        working-directory: modules/approval-queue/approval-queue
+        run: cargo build --locked -p approval-queue --bins
+      - name: Build the native window
+        if: ${{ !cancelled() && steps.cache.outcome == 'success' }}
+        working-directory: modules/approval-queue/approval-queue
+        run: cargo build --locked -p approval-queue --features rune --bin aegis_command_center_rune

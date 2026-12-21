@@ -315,6 +315,15 @@ test_workflow_definition() {
 			if (line ~ /^[[:space:]]+(-[[:space:]]+)?run:[[:space:]]+make format-check-rust[[:space:]]*$/) run_fmt = step
 			if (line ~ /^[[:space:]]+(-[[:space:]]+)?run:[[:space:]]+make lint-rust[[:space:]]*$/) run_lint = step
 			if (line ~ /^[[:space:]]+(-[[:space:]]+)?run:[[:space:]]+make test-rust[[:space:]]*$/) run_test = step
+			if (line ~ /^        working-directory: modules\/approval-queue\/approval-queue$/) queue_dir[step] = 1
+			if (line ~ /^        run: cargo /) {
+				sub(/^        run: cargo /, "", line)
+				cargo[line] = step
+			}
+		}
+		function queue_step(command, n) {
+			n = cargo[command]
+			return n > run_test && queue_dir[n] && step_if[n] == expected_if
 		}
 		END {
 			if (bad_flag || !runs_on || !checkout || !id_crates || !discover ||
@@ -329,6 +338,12 @@ test_workflow_definition() {
 				step_if[toolchain] != "" || step_if[cache] != "" ||
 				step_if[run_fmt] != "") exit 1
 			if (step_if[run_lint] != expected_if || step_if[run_test] != expected_if) exit 1
+			if (!queue_step("test --locked -p approval-queue --no-default-features") ||
+				!queue_step("test --locked -p command_center_backend") ||
+				!queue_step("test --locked -p command_center_rune --no-default-features") ||
+				!queue_step("test --locked -p approval-queue --features rune-devtools --test rune_projection_test") ||
+				!queue_step("build --locked -p approval-queue --bins") ||
+				!queue_step("build --locked -p approval-queue --features rune --bin aegis_command_center_rune")) exit 1
 		}
 	' "$wf"; then
 		pass 'lint.yml defines cargo-test with ordered checkout, discovery, toolchain, cache, format, lint and test'
