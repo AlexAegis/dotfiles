@@ -3,16 +3,18 @@
 Local Forgejo instance running as the Arch `forgejo` system service with its
 packaged unit and user. This module generates `/etc/forgejo/app.ini` and secret
 files so Forgejo binds only to `127.0.0.1`, disables open registration and
-requires sign-in to view. It also manages nightly backups, archive verification,
-restore and daily desktop health alerts.
+requires sign-in to view. It manages instance setup, personal tokens, web
+passwords, user client configuration, package exports, nightly backups, archive
+verification, restore and daily desktop health alerts.
 
 See [design.md](design.md) for architecture and implementation notes.
 
 ## Requirements
 
 - Arch Linux with `systemd`.
-- Arch packages installed by `0.root.pacman.sh`: `forgejo` and `libnotify`.
-- Module dependency: `curl`.
+- Arch packages installed by `0.root.pacman.sh`: `forgejo`, `libnotify` and
+  `jq`.
+- Module dependencies: `curl`, `xdg` and `python`.
 
 ## Install
 
@@ -22,15 +24,17 @@ pont -ex forgejo
 
 Steps:
 
-1. `0.root.pacman.sh`: installs `forgejo` and `libnotify` with
+1. `0.root.pacman.sh`: installs `forgejo`, `libnotify` and `jq` with
    `pacman -S --needed` without upgrading the system. Skipped by its condition
-   when both packages are already installed.
+   when all three packages are already installed.
 2. `1.root.sh`: installs all files listed in `resources/manifest`. Skipped by
    its condition when every installed file matches.
 3. `2.root.sh`: runs `aegis-forgejo configure`.
 4. `3.root.systemctl.sh`: runs `aegis-forgejo service`.
 5. `4.user.systemctl.sh`: runs `resources/health-timer.sh enable` to enable and
    start `aegis-forgejo-health.timer` in the user systemd session.
+6. `5.root.sh`: runs `aegis-forgejo setup --no-prompt`.
+7. `6.user.sh`: runs `aegis-forgejo-client apply`.
 
 Because `pont` continues running later steps after a failure, each command
 verifies its own preconditions (see [Commands](#commands)).
@@ -40,8 +44,9 @@ Installed files:
 | Path                                                       | Content                                                                                   |
 | ---------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
 | `/usr/local/bin/aegis-forgejo`                             | Root CLI entrypoint                                                                       |
+| `/usr/local/bin/aegis-forgejo-client`                      | Non-root user client CLI (`apply`, `login`, `remove`, `check`)                            |
 | `/usr/local/bin/aegis-forgejo-health`                      | Non-root health check CLI                                                                 |
-| `/usr/local/libexec/aegis-forgejo/`                        | Task and helper scripts                                                                   |
+| `/usr/local/libexec/aegis-forgejo/`                        | Task scripts, shared helpers, `export.py` and `crate-publish.py`                          |
 | `/usr/local/share/aegis-forgejo/`                          | `app.ini.in`, `instance.env.example`, `units`, installed `manifest` and `manifest.sha256` |
 | `/etc/tmpfiles.d/aegis-forgejo.conf`                       | State directory and lock file definition                                                  |
 | `/etc/pacman.d/hooks/90-aegis-forgejo-restart.hook`        | Post-upgrade restart hook                                                                 |
@@ -56,12 +61,18 @@ Files removed from `resources/manifest` are deleted on the next install.
 settings (no secrets). `configure` copies it from `instance.env.example` when
 absent.
 
-| Key           | Default     | Value                                                                                  |
-| ------------- | ----------- | -------------------------------------------------------------------------------------- |
-| `HOST_NAME`   | `localhost` | Hostname used in instance URLs                                                         |
-| `HTTP_PORT`   | `3300`      | Listen port on `127.0.0.1` (1024 to 65535)                                             |
-| `BACKUP_KEEP` | `14`        | Number of `forgejo-<stamp>.tar.zst` archives to keep (1 to 999999)                     |
-| `BACKUP_DIR`  | unset       | Dedicated existing absolute directory (set to `0700 root:root`; not `/` or targets)    |
+| Key              | Default     | Value                                                                               |
+| ---------------- | ----------- | ----------------------------------------------------------------------------------- |
+| `HOST_NAME`      | `localhost` | Hostname used in instance URLs                                                      |
+| `HTTP_PORT`      | `3300`      | Listen port on `127.0.0.1` (1024 to 65535)                                          |
+| `BACKUP_KEEP`    | `14`        | Number of `forgejo-<stamp>.tar.zst` archives to keep (1 to 999999)                  |
+| `ADMIN_NAME`     | unset       | Admin username (letters, digits, `-` and `_`, 1 to 40 chars)                        |
+| `ADMIN_EMAIL`    | unset       | Admin account email address                                                         |
+| `PACKAGE_OWNER`  | unset       | Private Forgejo organization owning npm and cargo packages                          |
+| `MIRROR_OWNER`   | unset       | Private Forgejo organization owning mirrored repositories                           |
+| `CARGO_REGISTRY` | unset       | Cargo registry name configured in user `environment.d`                              |
+| `NPM_SCOPE`      | unset       | Private npm scope starting with `@` (lowercase letters, digits, `-` and `_`)        |
+| `BACKUP_DIR`     | unset       | Dedicated existing absolute directory (set to `0700 root:root`; not `/` or targets) |
 
 Format:
 
@@ -69,9 +80,11 @@ Format:
 - Lines starting with `#` are comments.
 - Missing keys fall back to defaults from `instance.env.example`.
 - Empty values for keys with defaults and unknown keys fail validation.
-- Keys empty in `instance.env.example` (`BACKUP_DIR`) may remain unset for
-  `configure` and `service`. `status` reports them as `not set` and exits 1.
-  `backup` and `restore --verify` exit 1 until `BACKUP_DIR` is set.
+- Keys empty in `instance.env.example` may remain unset during initial install.
+  `configure` and `service` succeed using defaulted keys. `setup` and
+  `aegis-forgejo-client apply` print `pending: set <KEY> in ...`, skip steps
+  that need those keys and exit 0. Other commands exit 1 when a required key is
+  unset. `status` reports unset keys as `not set` and exits 1.
 - `BACKUP_DIR` must be a dedicated directory because backup sets it to
   `0700 root:root`. Paths equal to `/`, inside a backed-up directory or
   containing a backed-up directory are rejected.
@@ -86,7 +99,10 @@ subdomain you own or a `.internal` name.
 After editing `/etc/aegis-forgejo/instance.env`:
 
 ```sh
-sudo aegis-forgejo configure && sudo aegis-forgejo service
+sudo aegis-forgejo configure
+sudo aegis-forgejo service
+sudo aegis-forgejo setup
+aegis-forgejo-client apply
 ```
 
 `pont -fx forgejo` runs the same commands. `pont -ex forgejo` skips them
@@ -94,22 +110,31 @@ because `instance.env` is outside the module.
 
 ## Commands
 
-All `aegis-forgejo` commands require root. `aegis-forgejo-health` runs as an
-unprivileged user.
+All `aegis-forgejo` commands require root. `aegis-forgejo-client` and
+`aegis-forgejo-health` run as an unprivileged user.
 
 | Command                                    | Action                                                                                        | Exits 1 when                                                                                       |
 | ------------------------------------------ | --------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
 | `aegis-forgejo configure`                  | Runs the configuration steps below in order, stopping on first failure                        | Template or example file is missing, or any step fails                                             |
 | `aegis-forgejo configure --check`          | Read-only check of rendered `app.ini` and secret files                                        | `app.ini` is missing or differs from the rendered template, or any secret file is missing or empty |
 | `aegis-forgejo service`                    | Reloads units, starts or restarts `forgejo.service`, waits up to 2 minutes and enables timers | `configure --check` fails, `/api/healthz` times out or enabling a unit fails                       |
+| `aegis-forgejo setup [--no-prompt]`        | Creates missing admin user, encrypted API credential and private organizations                | `configure --check` fails, `/api/healthz` times out, a check is `unknown` or creation fails        |
+| `aegis-forgejo token <publish\|read>`      | Generates a personal access token (`write:package` or `read:package`) on stdout               | Configuration or admin account is invalid, or token generation fails                               |
+| `aegis-forgejo password`                   | Prompts twice without echo at a terminal and updates the admin password through the admin API | Stdin is not a terminal, entries differ or are empty, API credential is invalid or request fails   |
 | `aegis-forgejo status`                     | Read-only check printing `valid`, `invalid`, `not set` or `unknown` for each managed item     | Any item is not `valid`                                                                            |
 | `aegis-forgejo backup`                     | Starts `aegis-forgejo-backup.service`, waits for completion and prints its journal output     | Backup unit fails (prints run logs to stderr)                                                      |
 | `aegis-forgejo restore <archive>`          | Validates archive, extracts beside targets, swaps directories, configures and starts services | Archive fails validation, target is a mount point or any restore step fails                        |
 | `aegis-forgejo restore --verify <archive>` | Extracts archive into a temporary directory under `BACKUP_DIR` and checks DB, blobs and repos | Validation fails, `BACKUP_DIR` is unset or DB, package checksum or `git fsck` fails                |
+| `aegis-forgejo export <directory>`         | Exports all npm and cargo package files of `PACKAGE_OWNER` with `manifest.json`               | `ADMIN_NAME`, `PACKAGE_OWNER` or API credential is invalid, or download/checksum fails             |
+| `aegis-forgejo-client apply`               | Writes user `environment.d/60-aegis-forgejo.conf` and scoped npm registry entry               | `instance.env` is invalid, `NPM_CONFIG_USERCONFIG` guard trips or `npmrc` is a symlink             |
+| `aegis-forgejo-client login`               | Reads a token on stdin and configures `cargo login` and `0600` npm `_authToken`               | Required keys or `60-aegis-forgejo.conf` are missing/outdated, token is invalid or login fails     |
+| `aegis-forgejo-client remove`              | Deletes `60-aegis-forgejo.conf` and managed npm scope lines, keeping user tokens              | `NPM_CONFIG_USERCONFIG` guard trips or `npmrc` is a symlink                                        |
+| `aegis-forgejo-client check`               | Checks `environment.d`, `npm`, `pnpm`, `bun` and `cargo` registry resolution                  | Environment file or any installed package manager resolves to the wrong URL                        |
 | `aegis-forgejo-health [--notify]`          | Checks `forgejo.service` active state and 36-hour stamp freshness (`--notify` alerts desktop) | Service is inactive, unit list is missing or any timer stamp is missing, invalid or >= 36h old     |
 
 Exit status 2 reports a usage error. When `instance.env` is invalid, `status`
-reports `unknown` for `app.ini`, `hosts entry` and `archives`.
+reports `unknown` for dependent items (`app.ini`, `hosts entry`, `admin user`,
+`api credential`, `package owner`, `mirror owner` and `archives`).
 
 `configure` runs these steps:
 
@@ -135,11 +160,24 @@ file or `/usr/bin/forgejo` changed since the service started (checked using file
 on `/api/healthz`, `service` enables and starts the remaining enabled units
 listed in `units` (`aegis-forgejo-backup.timer`).
 
+`setup` checks each item before creating it:
+
+1. Admin account (`ADMIN_NAME`, `ADMIN_EMAIL`): created with a random password
+   (discarded) through the Forgejo CLI running as `forgejo`.
+2. API credential (`/etc/credstore.encrypted/aegis-forgejo-api`, `0400 root`):
+   generated with scopes
+   `write:organization,write:repository,read:package,read:user,write:admin` and
+   encrypted with `systemd-creds encrypt --name=forgejo-api`.
+3. Private organizations (`PACKAGE_OWNER`, `MIRROR_OWNER`): created through the
+   API only after `BACKUP_DIR` is set and `aegis-forgejo-backup.timer` is
+   enabled.
+
 `status` checks:
 
 - `instance config` (plus any `not set` keys)
 - `state directory` (`0755 root:root`) and `lock file` (`0600 root:root`)
 - `secrets`, `app.ini` and `hosts entry`
+- `admin user`, `api credential`, `package owner` and `mirror owner`
 - `archives` (`BACKUP_DIR` mode `0700 root:root`, at least one
   `forgejo-<stamp>.tar.zst` file and all matching archives `0600 root:root`)
 - `installed files` (verified against `manifest.sha256`)
@@ -150,9 +188,43 @@ listed in `units` (`aegis-forgejo-backup.timer`).
 If the installed `units` file is missing, `status` reports `invalid: unit list`
 instead of per-unit and stamp lines.
 
-`configure`, `service`, `restore` and `remove.sh` lock `/run/aegis-forgejo.lock`
-without blocking. A concurrent run exits 1 immediately. Timer jobs (`backup.sh`)
-wait up to 30 minutes for the same lock before exiting 1.
+`configure`, `service`, `setup`, `token`, `password`, `restore` and `remove.sh`
+lock `/run/aegis-forgejo.lock` without blocking. A concurrent run exits 1
+immediately. Timer jobs (`backup.sh`) wait up to 30 minutes for the same lock
+before exiting 1.
+
+## Tokens, Client Setup And Web Login
+
+Configure your user environment and log in with a personal token piped directly
+between commands so the token never appears on a command line:
+
+```sh
+aegis-forgejo-client apply
+sudo aegis-forgejo token publish | aegis-forgejo-client login
+aegis-forgejo-client check
+```
+
+Use `sudo aegis-forgejo token read | aegis-forgejo-client login` for read-only
+consumers.
+
+- `apply` writes `$XDG_CONFIG_HOME/environment.d/60-aegis-forgejo.conf` with
+  `AEGIS_FORGEJO_URL`, `AEGIS_FORGEJO_CARGO_REGISTRY`,
+  `CARGO_REGISTRIES_<NAME>_INDEX` and
+  `CARGO_REGISTRIES_<NAME>_CREDENTIAL_PROVIDER=cargo:token`. It also sets
+  `<NPM_SCOPE>:registry` in the active user `npmrc`. Start a new login session
+  for `environment.d` variables to enter your shell. `login` and `check` load
+  `60-aegis-forgejo.conf` directly so they work immediately.
+- If `NPM_CONFIG_USERCONFIG` is unset while `$XDG_CONFIG_HOME/node/npmrc`
+  exists, `aegis-forgejo-client` exits 1 instead of writing `$HOME/.npmrc`.
+- Re-running `apply` after changing `HOST_NAME`, `HTTP_PORT`, `PACKAGE_OWNER`
+  or `NPM_SCOPE` removes old scope lines pointing to the previous URL.
+
+Web login: `setup` creates the admin account with a discarded random password.
+Set a web password interactively when needed:
+
+```sh
+sudo aegis-forgejo password
+```
 
 ## Backup And Restore
 
@@ -214,18 +286,45 @@ Moving to a new host:
 2. Run `sudo aegis-forgejo restore <archive>`.
 3. Update `/etc/aegis-forgejo/instance.env` if values (such as `BACKUP_DIR`)
    changed.
-4. Run `sudo aegis-forgejo configure` followed by `sudo aegis-forgejo service`
-   (and `sudo aegis-forgejo setup` when setup is configured).
+4. Run `sudo aegis-forgejo configure`, `sudo aegis-forgejo service`,
+   `sudo aegis-forgejo setup` (creates a new host-encrypted API credential) and
+   `aegis-forgejo-client apply`.
 
 Health alerts: `aegis-forgejo-health.timer` runs `aegis-forgejo-health --notify`
 daily in the user session (`Persistent=true`). On failure (inactive
 `forgejo.service`, missing stamp, invalid stamp metadata or stamp at least 36
 hours old), it sends a critical notification through `notify-send`.
 
+## Move To Another Product
+
+Export all hosted npm `.tgz` and cargo `.crate` files with a `manifest.json`
+checksum index:
+
+```sh
+sudo aegis-forgejo export /path/to/export-dir
+```
+
+Upload exported packages to another registry:
+
+- npm: `npm publish /path/to/export-dir/npm/<scope>/<pkg>/<file>.tgz`
+- cargo: pipe the target `Authorization` header value (or pass `--token-file`)
+  into `/usr/local/libexec/aegis-forgejo/crate-publish.py`:
+
+```sh
+/usr/local/libexec/aegis-forgejo/crate-publish.py \
+  --token-file /path/to/target-auth-header \
+  http://new-registry.example/index \
+  http://old-host:3300/api/packages/<owner>/cargo/ \
+  /path/to/export-dir/cargo/*.crate
+```
+
+- Git repositories: copy with `git clone --mirror`.
+
 ## Verification
 
-After installation and setting `BACKUP_DIR` in
-`/etc/aegis-forgejo/instance.env`:
+After installation, setting all keys in `/etc/aegis-forgejo/instance.env` and
+running `configure`, `service`, `setup`, `aegis-forgejo-client apply` and
+`login`:
 
 ```sh
 systemctl is-active forgejo
@@ -234,14 +333,50 @@ systemctl --user is-active aegis-forgejo-health.timer
 sudo aegis-forgejo backup
 sudo aegis-forgejo restore --verify <archive-path>
 sudo aegis-forgejo status
+aegis-forgejo-client check
 curl --fail --noproxy '*' http://127.0.0.1:3300/api/healthz
 ss -ltn 'sport = :3300'
 ```
 
 Expected: `active` for all three units, backup and `--verify` exit 0, every
-`status` line `valid`, `curl` exits 0 with a JSON health payload and `ss` lists
-`127.0.0.1:3300`. Replace `3300` with `HTTP_PORT` from `instance.env` if
-customized.
+`status` and `aegis-forgejo-client check` line `valid`, `curl` exits 0 with a
+JSON health payload and `ss` lists `127.0.0.1:3300`. Replace `3300` with
+`HTTP_PORT` from `instance.env` if customized.
+
+To verify publishing, authenticated installation across all four clients and
+anonymous refusal end-to-end (after starting a session that loaded
+`60-aegis-forgejo.conf`), use a disposable timestamped version
+`0.0.0-<YYYYMMDDHHMMSS>` and package name `registry-check`:
+
+1. Mint a publish token (`sudo aegis-forgejo token publish`), log in with
+   `aegis-forgejo-client login` and publish `<NPM_SCOPE>/registry-check`
+   (`npm publish`) and the `registry-check` crate
+   (`cargo publish --registry <CARGO_REGISTRY>`).
+2. Mint a read token (`sudo aegis-forgejo token read`), log in with
+   `aegis-forgejo-client login` and install `<NPM_SCOPE>/registry-check` in
+   fresh scratch directories with `npm install`, `pnpm install` and
+   `bun install`. Build a fresh scratch crate depending on `registry-check`
+   with `cargo build`.
+3. Confirm anonymous access fails with HTTP 401 in fresh empty directories:
+   - Run direct anonymous HTTP checks expecting `401` for both published
+     versions:
+
+     ```sh
+     curl -s -o /dev/null -w '%{http_code}\n' --noproxy '*' \
+       http://127.0.0.1:3300/api/packages/<PACKAGE_OWNER>/npm/<NPM_SCOPE>/registry-check
+     curl -s -o /dev/null -w '%{http_code}\n' --noproxy '*' \
+       http://127.0.0.1:3300/api/packages/<PACKAGE_OWNER>/cargo/api/v1/crates/registry-check/0.0.0-<YYYYMMDDHHMMSS>/download
+     ```
+
+   - Run `npm install` in a fresh scratch directory with an empty
+     `NPM_CONFIG_CACHE` and an `NPM_CONFIG_USERCONFIG` file containing only the
+     scoped registry line.
+   - Run `cargo build` in a fresh scratch crate with an empty temporary
+     `CARGO_HOME`.
+4. Delete both disposable `0.0.0-<YYYYMMDDHHMMSS>` test versions in Forgejo
+   (web UI or `DELETE` against
+   `/api/v1/packages/<PACKAGE_OWNER>/<type>/<name>/<version>`) and revoke the
+   disposable tokens.
 
 ## Package Upgrades
 
@@ -259,12 +394,15 @@ customized.
 pont -rr forgejo
 ```
 
-Removal runs two steps:
+Removal runs three steps:
 
-1. `r1.user.systemctl.sh`: runs `resources/health-timer.sh disable`, which stops
+1. `r0.user.sh`: runs `aegis-forgejo-client remove`, deleting
+   `$XDG_CONFIG_HOME/environment.d/60-aegis-forgejo.conf` and managed npm scope
+   lines while keeping user token entries.
+2. `r1.user.systemctl.sh`: runs `resources/health-timer.sh disable`, which stops
    and disables `aegis-forgejo-health.timer`, stops and resets
    `aegis-forgejo-health.service` and reloads user units.
-2. `r2.root.sh`: runs `resources/remove.sh`, stopping on the first failure:
+3. `r2.root.sh`: runs `resources/remove.sh`, stopping on the first failure:
    - Stops and disables timers, then stops and disables enabled services, then
      stops static units listed in the installed `units` file (falling back to
      `resources/units` if the installed copy is missing).
@@ -273,19 +411,22 @@ Removal runs two steps:
      systemd units and deletes `/var/lib/aegis-forgejo` if empty.
 
 Preserved and printed on removal: `/var/lib/forgejo`, `/etc/forgejo`,
-`/etc/aegis-forgejo/instance.env`, backup archives and the `forgejo` and
-`libnotify` packages. `/run/aegis-forgejo.lock` remains on tmpfs until reboot.
+`/etc/aegis-forgejo/instance.env`, `/etc/credstore.encrypted/aegis-forgejo-api`,
+backup archives, user npm and cargo tokens and the `forgejo`, `libnotify` and
+`jq` packages. `/run/aegis-forgejo.lock` remains on tmpfs until reboot.
 
 ## Tests
 
 `make test` runs all shell tests, including `test/forgejo-*.test.sh`.
 `make test-forgejo` runs only the Forgejo suite. Unit tests install the module
-into a scratch root with stubbed `systemctl`, `systemd-tmpfiles`, `curl`,
-`journalctl`, `notify-send` and `forgejo`. They must run as a non-root user.
+into a scratch root with stubbed `systemctl`, `systemd-tmpfiles`,
+`systemd-creds`, `curl`, `journalctl`, `notify-send`, `forgejo`, `npm`, `pnpm`,
+`bun` and `cargo`. They must run as a non-root user.
 
 `test/forgejo-binary.test.sh` runs a real `forgejo` binary against the rendered
-`app.ini`. It uploads a generic package and pushes a Git repository over HTTP,
-backs up the instance, runs `restore --verify` and restores over a second
-instance. After restarting, it verifies HTTP package download and Git clone.
-Without `forgejo` on `PATH` it prints `skipped` and passes locally. With `CI`
-set it fails instead.
+`app.ini`. It runs `setup` twice, updates the admin password over a PTY,
+generates tokens, configures the client, publishes and installs npm (and cargo
+when `cargo` is usable) packages, exports them and verifies byte-for-byte
+equality, backs up the instance, runs `restore --verify`, restores over a second
+instance and confirms post-restore setup and HTTP serving. Without `forgejo` on
+`PATH` it prints `skipped` and passes locally. With `CI` set it fails instead.

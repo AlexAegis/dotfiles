@@ -3,29 +3,37 @@
 ## Goal
 
 Run one local Forgejo instance using the Arch `forgejo` package, systemd unit,
-service user and data directory as packaged. This module manages only the
-instance configuration, backup, restore and health scripts.
+service user and data directory as packaged. This module manages instance
+configuration, setup, tokens, passwords, user client configuration, package
+exports, backups, restores and health checks.
 
 Out of scope: remote access, TLS, SSH and Forgejo Actions.
 
 ## Layout
 
-- Step scripts (`0.root.pacman.sh` through `4.user.systemctl.sh`,
+- Step scripts (`0.root.pacman.sh` through `6.user.sh`, `r0.user.sh`,
   `r1.user.systemctl.sh`, `r2.root.sh`): single-command entrypoints with no
   inline guards. Condition scripts for steps 0 and 1 skip already-complete work.
 - CLI dispatchers: `resources/aegis-forgejo` (root commands, argument parsing
-  and non-blocking locking) and `resources/aegis-forgejo-health` (non-root
-  service and stamp check with optional `notify-send`).
+  and non-blocking locking), `resources/aegis-forgejo-client` (non-root user
+  registry configuration, login, removal and checks) and
+  `resources/aegis-forgejo-health` (non-root service and stamp check with
+  optional `notify-send`).
 - Task scripts: `configure.sh`, `instance-file.sh`, `secrets.sh`,
-  `render-app-ini.sh`, `hosts-line.sh`, `service.sh`, `status.sh`, `backup.sh`,
-  `resume.sh`, `restore.sh` and `write-stamp.sh`. `secrets.sh`,
-  `render-app-ini.sh` and `hosts-line.sh` accept `--check` for read-only
-  verification.
+  `render-app-ini.sh`, `hosts-line.sh`, `service.sh`, `setup.sh`, `token.sh`,
+  `password.sh`, `status.sh`, `backup.sh`, `resume.sh`, `restore.sh`,
+  `export.sh` and `write-stamp.sh`. `secrets.sh`, `render-app-ini.sh` and
+  `hosts-line.sh` accept `--check` for read-only verification.
+- Python tools: `resources/export.py` (exports npm and cargo package files with
+  SHA-256 verification and `manifest.json`) and `resources/crate-publish.py`
+  (uploads `.crate` archives through the cargo web API).
 - Shared helpers: `library.sh` (sources the rest), `paths.sh` (paths and
   timeouts), `messages.sh` (error formatting), `pending-file.sh` (atomic temp
   file and rename), `instance.sh` (`instance.env` parser and validator),
-  `lock.sh` (non-blocking, waiting and passed-FD `flock`) and `stamp.sh`
-  (36-hour stamp freshness).
+  `lock.sh` (non-blocking, waiting and passed-FD `flock`), `stamp.sh` (36-hour
+  stamp freshness), `api.sh` (Forgejo CLI runner, `systemd-creds` reader and
+  writer, authenticated `curl` calls and three-state checks) and
+  `client-lib.sh` (user `npmrc`, `environment.d` and `bunfig.toml` helpers).
 - Data lists and units: `manifest` (installed files, read exclusively by
   `manifest.sh`), `units` (managed system units and stamp names, read by
   `service.sh`, `status.sh`, `remove.sh` and `aegis-forgejo-health`), system
@@ -37,8 +45,8 @@ Out of scope: remote access, TLS, SSH and Forgejo Actions.
   `r1.user.systemctl.sh`) run from `resources/` and source
   `resources/library.sh`. `remove.sh` also runs
   `resources/hosts-line.sh --remove`, which sources `resources/library.sh`.
-  `aegis-forgejo` and `aegis-forgejo-health` run from `/usr/local/bin/`,
-  sourcing `library.sh` and invoking task scripts from
+  `aegis-forgejo`, `aegis-forgejo-client` and `aegis-forgejo-health` run from
+  `/usr/local/bin/`, sourcing `library.sh` and invoking task scripts from
   `/usr/local/libexec/aegis-forgejo/`.
 
 ## Command Preconditions
@@ -48,8 +56,13 @@ inside step scripts cannot stop a bad state from propagating. Each command
 validates its own preconditions:
 
 - `configure` aborts on the first failing step.
-- `service` refuses to run unless `configure --check` passes (`app.ini` matches
-  the rendered template and every secret file exists and is non-empty).
+- `service`, `setup` and `token` refuse to run unless `configure --check`
+  passes (`app.ini` matches the rendered template and every secret file exists
+  and is non-empty).
+- `setup` waits for `/api/healthz` before creating any account, credential or
+  organization.
+- `password` refuses to run without a terminal, when the API credential is not
+  valid or when the two entered passwords differ.
 - `health-timer.sh enable` refuses to run if either installed user unit file
   (`aegis-forgejo-health.service` or `.timer`) is missing.
 
@@ -70,7 +83,7 @@ instead of patching individual keys in the packaged file.
   and leave timestamps unchanged.
 - Forgejo appends `WORK_PATH` to `app.ini` at startup if omitted. The template
   sets both `WORK_PATH` and `RUN_USER`. `test/forgejo-binary.test.sh` verifies
-  that starting Forgejo does not modify `app.ini`.
+  that starting Forgejo and running setup do not modify `app.ini`.
 - Placeholders (`@KEY@`) are replaced as literal text. Undefined placeholders
   fail the render.
 
@@ -94,7 +107,7 @@ The packaged `forgejo.service` sets `LogsDirectory=forgejo`, so the service can
 write `/var/log/forgejo` with the same `[log]` settings as the packaged
 `app.ini`.
 
-## Secrets
+## Secrets And Credentials
 
 - Forgejo's four secrets are stored in separate files under
   `/etc/forgejo/secrets`. `app.ini` references them by path (`SECRET_KEY_URI`,
@@ -108,8 +121,101 @@ write `/var/log/forgejo` with the same `[log]` settings as the packaged
   `app.ini` and runs before template rendering.
 - Existing non-empty secret files are never overwritten because Forgejo cannot
   decrypt existing database entries after a secret rotates.
-- Secrets are never passed as command-line arguments (process `argv` is visible
-  to local users).
+- No secret, token or password is ever passed in process `argv` (readable in
+  `/proc`). Tokens pass to `curl` through `--config -` on stdin, to
+  `systemd-creds` on stdin, to `cargo login` on stdin and to `export.py` and
+  `crate-publish.py` on stdin or through `--token-file`. `password.sh` encodes
+  the new password with `jq --rawfile` from a `0600` temp file in a `0700`
+  directory and sends it with `curl --data-binary @file`.
+- The Forgejo API credential is stored host-encrypted at
+  `/etc/credstore.encrypted/aegis-forgejo-api` (`0400 root:root`, credential
+  name `forgejo-api`). Root CLI commands (`setup`, `status`, `password` and
+  `export`) pass the default `credstore` source to `api.sh`, decrypting only
+  the on-disk credential with `systemd-creds decrypt` so ambient
+  `CREDENTIALS_DIRECTORY` values cannot override them. Systemd services using
+  `LoadCredentialEncrypted=` select the explicit `unit` source to read
+  `$CREDENTIALS_DIRECTORY/<name>`.
+
+## Three-State Checks And Setup
+
+Remote and CLI checks in `api.sh` return one of three states:
+
+- `valid`: the server, database or CLI confirmed the artifact exists and
+  matches expected state (`200` matching `ADMIN_NAME` for the API credential,
+  `200` with `visibility: "private"` for an organization, numeric ID row
+  matching `ADMIN_NAME` in `forgejo admin user list --admin` during locked
+  operations, or `is_admin: true` from `/api/v1/user` / read-only SQLite copy
+  in `status`).
+- `invalid`: the server, database or CLI confirmed the artifact is missing or
+  rejected (`401`/`403` or decrypt failure for the API credential, `404` for an
+  organization, absent database or admin row). Organizations present with
+  non-private visibility report `not_private` (`invalid` in `status`, explicit
+  error in `setup`).
+- `unknown`: transport failure, timeout, `5xx`, non-JSON body, unreadable
+  database or CLI error.
+
+`setup.sh` creates a replacement artifact only on `invalid`. It stops on an
+`unknown` result, keeping artifacts created by earlier steps. An `unknown`
+result for an existing credential does not trigger replacement.
+
+`status.sh` runs without holding the lock and never invokes `forgejo` CLI
+commands that initialize or write SQLite state. When `/api/v1/user` confirms
+`is_admin: true` for `ADMIN_NAME`, `status.sh` accepts that directly. Otherwise
+it copies `data/forgejo.db` (and `data/forgejo.db-wal` if present) into a
+private scratch directory and queries the copy read-only, leaving
+`/var/lib/forgejo` untouched before first startup and after shutdown.
+
+Setup creates private organizations only after `BACKUP_DIR` is configured and
+`aegis-forgejo-backup.timer` is enabled so hosted data never accumulates before
+backups are active. When required `instance.env` keys are unset, `setup` prints
+`pending: set <KEY> in ...` and `Continue with: sudo aegis-forgejo setup` and
+exits 0 so `pont` finishes installation cleanly.
+
+API token names include the sanitized short hostname, UTC timestamp and a
+random hex suffix (`aegis-api-<host>-<stamp>-<hex>`). Restoring an older
+database onto a new host causes decryption of the old host's credential to
+report `invalid`. `setup` then mints a fresh token without colliding with
+earlier token names.
+
+## Client Configuration
+
+`aegis-forgejo-client` is the sole user-space reader of `instance.env`.
+
+- `apply` reads any previous `AEGIS_FORGEJO_URL` from
+  `$XDG_CONFIG_HOME/environment.d/60-aegis-forgejo.conf`, removes npm scope
+  lines targeting that URL (preserving unrelated scopes, `_authToken` lines and
+  existing file permissions), writes the current `<NPM_SCOPE>:registry` entry
+  (through `npm config set` when `npm` is installed, or directly when only
+  `pnpm` or `bun` is present) and atomically writes `60-aegis-forgejo.conf`
+  with `AEGIS_FORGEJO_URL`, `AEGIS_FORGEJO_CARGO_REGISTRY`,
+  `CARGO_REGISTRIES_<NAME>_INDEX` and
+  `CARGO_REGISTRIES_<NAME>_CREDENTIAL_PROVIDER=cargo:token`.
+- Cargo requires `CREDENTIAL_PROVIDER=cargo:token` alongside `INDEX` when a
+  registry returns HTTP 401 on anonymous requests (`REQUIRE_SIGNIN_VIEW = true`
+  on a private organization). Registry names normalize `-` to `_` and lowercase
+  to uppercase for Cargo environment variables. Recording
+  `AEGIS_FORGEJO_CARGO_REGISTRY` preserves the original case and underscores so
+  `remove` prints the exact `cargo logout --registry` name even after
+  `instance.env` changes or disappears.
+- If `NPM_CONFIG_USERCONFIG` is unset while `$XDG_CONFIG_HOME/node/npmrc`
+  exists, the client refuses to act instead of writing `$HOME/.npmrc`. Symlink
+  and non-regular targets for both `npmrc` and `60-aegis-forgejo.conf` are
+  rejected before reading or modifying either file.
+- Mutating client commands (`apply`, `login`, `remove`) serialize on a per-user
+  `flock` file at `$XDG_CONFIG_HOME/aegis-forgejo/client.lock` from read
+  through final replacement so concurrent invocations cannot restore removed
+  scopes or lose token updates.
+- `login` loads `60-aegis-forgejo.conf` itself so it works before starting a
+  new login session, pipes `Bearer <token>` on stdin to `cargo login` and
+  atomically replaces the matching `//.../npm/:_authToken=` line in `0600`
+  `npmrc`.
+- `check` verifies `60-aegis-forgejo.conf`, `npm config get`, `pnpm config get`,
+  `bun` effective scope resolution (applying user `npmrc`, project-root
+  `.npmrc`, user `.bunfig.toml` and project-root `bunfig.toml` in Bun's
+  precedence order, honoring `.npmrc` whitespace and quotes and parsing TOML
+  with Python `tomllib`) and Cargo's resolved index and credential provider
+  variables.
+- `60-aegis-forgejo.conf` is the sole state record of prior `apply` runs.
 
 ## Restart Decision
 
@@ -132,14 +238,16 @@ and starts the remaining enabled units listed in `units`.
 Mutating operations share one `flock` on `/run/aegis-forgejo.lock`
 (`0600 root:root`):
 
-- Interactive CLI commands (`configure`, `service`, `restore` and `remove.sh`)
-  use non-blocking `flock -n` and exit 1 immediately when busy.
+- Interactive CLI commands (`configure`, `service`, `setup`, `token`,
+  `password`, `restore` and `remove.sh`) use non-blocking `flock -n` and exit 1
+  immediately when busy. `token` locks because the Forgejo CLI writes directly
+  to the SQLite database that backup archives as files.
 - Timer jobs (`backup.sh` and `resume.sh`) use a 30-minute lock wait so a
   nightly run waits for administrative commands instead of failing right away.
   `backup.sh` restarts an enabled `forgejo.service` before pruning or releasing
-  the lock, and `ExecStopPost=resume.sh` (`TimeoutStopSec=35min`) checks
-  enablement before and during 1-second `flock` ticks so it exits immediately
-  when `forgejo.service` is disabled (such as during `remove.sh`).
+  the lock. `ExecStopPost=resume.sh` (`TimeoutStopSec=35min`) checks enablement
+  before and during 1-second `flock` ticks so it exits immediately when
+  `forgejo.service` is disabled (such as during `remove.sh`).
 - `aegis-forgejo backup` starts `aegis-forgejo-backup.service` without taking
   the lock itself so it cannot deadlock with `backup.sh`. It compares
   `InvocationID` before and after `systemctl start` (tracking lookup failure
@@ -152,7 +260,8 @@ Mutating operations share one `flock` on `/run/aegis-forgejo.lock`
   the root-only lock file without direct filesystem open rights.
 - `tmpfiles.conf` creates the lock file at boot. Commands create it on demand
   if missing. Read-only commands (`configure --check`, `status`,
-  `restore --verify` and `aegis-forgejo-health`) do not lock.
+  `restore --verify`, `export`, `aegis-forgejo-client` and
+  `aegis-forgejo-health`) do not take the root lock.
 
 ## Hostname
 
@@ -168,20 +277,24 @@ marker from deleting unrelated `/etc/hosts` entries.
 ## Instance Configuration
 
 No instance-specific values are committed to the repository. Hostname, port,
-backup directory and retention count are stored in
-`/etc/aegis-forgejo/instance.env`.
+account and organization names, registry identifiers, backup directory and
+retention count are stored in `/etc/aegis-forgejo/instance.env`.
 
 - `instance.sh` reads `instance.env.example` first, then overlays
   `instance.env`. New keys added in later versions inherit defaults without
   editing existing host files.
 - Keys with non-empty defaults (`HOST_NAME`, `HTTP_PORT`, `BACKUP_KEEP`) fail
-  validation if cleared. Keys empty in `instance.env.example` (`BACKUP_DIR`)
-  record as `not set` when empty.
+  validation if cleared. Keys empty in `instance.env.example` (`ADMIN_NAME`,
+  `ADMIN_EMAIL`, `PACKAGE_OWNER`, `MIRROR_OWNER`, `CARGO_REGISTRY`, `NPM_SCOPE`
+  and `BACKUP_DIR`) record as `not set` when empty.
 - `configure.sh`, `render-app-ini.sh`, `hosts-line.sh` and `service.sh` validate
   format, unknown keys and defaulted keys only
   (`aegis_forgejo_load_core_instance`). Host moves therefore complete `restore`
   even when archived `BACKUP_DIR` points to an old-host path not yet created on
-  the new host. `status`, `backup.sh` and `restore --verify` validate every key
+  the new host. `aegis-forgejo-client` validates defaulted and client keys
+  (`aegis_forgejo_load_client_instance`) so root-only parent directories on
+  `BACKUP_DIR` do not block user commands. `status`, `setup`, `token`,
+  `password`, `export`, `backup.sh` and `restore --verify` validate every key
   (`aegis_forgejo_load_instance`).
 - The file is parsed line by line instead of sourced, preventing code
   execution. Unknown keys fail validation.
@@ -248,6 +361,22 @@ Health alerts: `aegis-forgejo-health` checks `systemctl is-active` for
 user session (`After=graphical-session.target`) so `notify-send` reaches the
 desktop notification daemon.
 
+## Package Export And Migration
+
+`export.py` reads the API token from stdin or `--token-file`, paginates
+`/api/v1/packages/<owner>?type=npm` and `type=cargo`, validates each package's
+type and destination path before downloading, checks SHA-256 against Forgejo
+metadata, rejects symlinks, path traversal or duplicate destination paths and
+writes files and `manifest.json` atomically.
+
+`crate-publish.py` reads the target `Authorization` header from stdin or
+`--token-file`, fetches `<index>/config.json` with that header (supporting
+auth-required registries), unpacks each `.crate` archive's `Cargo.toml`, maps
+dependencies referencing the old registry index to the target registry (`null`)
+and sends Cargo's binary `PUT /api/v1/crates/new` payload. Both tools refuse
+HTTP redirects, bypass system proxies for loopback hosts and accept only `http`
+and `https` URLs.
+
 ## Installed Files
 
 `manifest` lists one installed file per line as `mode source target`.
@@ -277,18 +406,22 @@ backups, restores or offline updates where the next boot loads the new binary.
 
 ## Test Overrides
 
-`paths.sh` honors four environment overrides:
+`paths.sh` honors six environment overrides:
 
 - `AEGIS_FORGEJO_TEST_ROOT`: prefixes all managed paths and substitutes the
   current user and group for `root` and `forgejo`.
 - `AEGIS_FORGEJO_TEST_HEALTH_WAIT_SECONDS`: overrides the `/api/healthz`
   timeout (effective only alongside `AEGIS_FORGEJO_TEST_ROOT`).
-- `AEGIS_FORGEJO_TEST_LOCK_WAIT_SECONDS`: overrides the backup and resume lock
-  wait timeouts (effective only alongside `AEGIS_FORGEJO_TEST_ROOT`).
+- `AEGIS_FORGEJO_TEST_LOCK_WAIT_SECONDS`: overrides the backup, resume and
+  client lock wait timeouts (effective only with `AEGIS_FORGEJO_TEST_ROOT`).
 - `AEGIS_FORGEJO_TEST_STAMP_MAX_AGE_SECONDS`: overrides the stamp freshness
   threshold (effective only alongside `AEGIS_FORGEJO_TEST_ROOT`).
+- `AEGIS_FORGEJO_TEST_API_TIMEOUT_SECONDS`: overrides the API `curl` timeout
+  (effective only alongside `AEGIS_FORGEJO_TEST_ROOT`).
+- `AEGIS_FORGEJO_TEST_API_URL`: overrides the local Forgejo API base URL
+  (effective only alongside `AEGIS_FORGEJO_TEST_ROOT`).
 
-All four variables are ignored when effective UID is 0. Because `pont` forwards
+All six variables are ignored when effective UID is 0. Because `pont` forwards
 caller environment variables into root steps, ignoring test overrides as root
 prevents redirecting live system operations into a test path. Tests therefore
 refuse to run as root.
