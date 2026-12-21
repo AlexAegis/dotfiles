@@ -324,16 +324,6 @@ fn should_give_the_waiting_prompt_the_title_of_a_later_line() {
 }
 
 #[test]
-fn should_take_the_title_of_a_later_line_of_an_older_hook_with_its_risk() {
-    let result = sent_later(
-        b"{\"title\":\"A\",\"risk\":\"dangerous\"}\n{\"title\":\"B\",\"risk\":\"unknown\"}\n",
-    );
-    assert_eq!(result.listed[0].entry.title, None);
-    assert_eq!(result.listed_later[0].entry.title.as_deref(), Some("B"));
-    assert_eq!(result.served.unwrap().1, Outcome::Expired);
-}
-
-#[test]
 fn should_take_the_last_title_and_keep_the_prompt_at_a_line_of_another_form() {
     let result = sent_later(
         b"x\n{\"title\":\"B\"}\n{\"title\":\"\"}\n{\"title\":\"A\",\"more\":1}\n\xff\n{\"tit",

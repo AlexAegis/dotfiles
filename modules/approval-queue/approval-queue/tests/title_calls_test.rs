@@ -3,12 +3,61 @@ mod judge_service_setup;
 use std::{fs, thread, time::Duration};
 
 use approval_queue::outcome::Outcome;
-use judge_service_setup::{LINE_WAIT, Queue, permission};
+use judge_service_setup::{LINE_WAIT, Queue, permission, request};
+
+const FIRST_TITLE: &str = r#"{"title":"A","risk":"dangerous"}"#;
+const SECOND_TITLE: &str = r#"{"title":"B","risk":"unknown"}"#;
 
 fn first_title(queue: &Queue) -> (Option<String>, bool) {
     let listed = queue.waiting();
     let entry = &listed[0].entry;
     (entry.title.clone(), entry.title_pending)
+}
+
+fn wait_for_title(queue: &Queue, expected: &str) {
+    queue.wait_until(|queue| {
+        let listed = queue.waiting();
+        let prompt = listed
+            .first()
+            .unwrap_or_else(|| panic!("Prompt left the queue before title {expected} appeared"));
+        prompt.entry.title.as_deref() == Some(expected)
+    });
+}
+
+#[test]
+fn should_show_each_title_of_an_older_hook_before_the_next_update() {
+    let queue = Queue::new();
+    thread::scope(|scope| {
+        let mut hook = queue.serve(scope, &request("Bash", "auto", false), LINE_WAIT);
+        queue.wait_for_entries(1);
+        hook.send(FIRST_TITLE);
+        wait_for_title(&queue, "A");
+        hook.send(SECOND_TITLE);
+        wait_for_title(&queue, "B");
+        hook.close();
+        assert_eq!(hook.outcome(), Outcome::ClientLeft);
+    });
+}
+
+#[test]
+fn should_take_the_title_of_a_later_line_of_an_older_hook_with_its_risk() {
+    let queue = Queue::new();
+    thread::scope(|scope| {
+        let mut hook = queue.serve_with_limits(
+            scope,
+            &request("Bash", "auto", false),
+            LINE_WAIT,
+            |_| {},
+            Duration::from_millis(5),
+            Duration::from_millis(400),
+        );
+        let listed = queue.wait_for_entries(1);
+        let prompt = listed.first().expect("Prompt did not enter the queue");
+        assert_eq!(prompt.entry.title, None);
+        hook.send(&format!("{FIRST_TITLE}\n{SECOND_TITLE}"));
+        wait_for_title(&queue, "B");
+        assert_eq!(hook.outcome(), Outcome::Expired);
+    });
 }
 
 #[test]
