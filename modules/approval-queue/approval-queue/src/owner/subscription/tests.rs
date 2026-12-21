@@ -154,28 +154,55 @@ fn setup() -> (tempfile::TempDir, QueueFolder, Arc<Mailbox>, Window) {
     (runtime, queue, mailbox, Box::new(window))
 }
 
+fn approval() -> Judgment {
+    Judgment {
+        state: JudgeState::ApprovedByJudge(GivenVerdict {
+            verdict: Verdict::Safe,
+            reason: String::new(),
+            summary: String::new(),
+        }),
+        at: 1,
+    }
+}
+
+#[test]
+fn should_deliver_unread_notices_after_removing_their_judgments() {
+    let (_runtime, queue, mailbox, window) = setup();
+    let mut feed = super::Feed::default();
+    let mut expected = Vec::new();
+    let mut publish = || {
+        let update = feed.refresh(&queue, SystemTime::now(), false);
+        mailbox.lock().publish(update);
+    };
+    for _ in 0..64 {
+        let waiting = queue.add(&Entry::default()).unwrap();
+        queue.set_judgment(waiting.id(), &approval()).unwrap();
+        expected.push(waiting.id().to_owned());
+        publish();
+    }
+    publish();
+    let update = window.receive(WAIT).unwrap();
+    assert_eq!(update.snapshot.unwrap().prompts, []);
+    assert_eq!(update.notices, expected);
+    publish();
+    assert!(window.receive(Duration::ZERO).is_none());
+}
+
 #[test]
 fn should_reconnect_without_replaying_commands_or_notices_after_a_worker_failure() {
     for link_first in [false, true] {
         let (_runtime, queue, mailbox, window) = setup();
         let waiting = queue.add(&Entry::default()).unwrap();
+        let live = queue.add(&Entry::default()).unwrap();
+        queue.set_judgment(live.id(), &approval()).unwrap();
+        let mut expected = vec![live.id().to_owned()];
         for _ in 0..7 {
             let mut retained = queue.add(&Entry::default()).unwrap();
-            queue
-                .set_judgment(
-                    retained.id(),
-                    &Judgment {
-                        state: JudgeState::ApprovedByJudge(GivenVerdict {
-                            verdict: Verdict::Safe,
-                            reason: String::new(),
-                            summary: String::new(),
-                        }),
-                        at: 1,
-                    },
-                )
-                .unwrap();
+            queue.set_judgment(retained.id(), &approval()).unwrap();
+            expected.push(retained.id().to_owned());
             retained.keep_judgment();
         }
+        expected[1..].sort();
         let (entered, running) = mpsc::channel();
         let (fail, resume) = mpsc::channel();
         thread::scope(|scope| {
@@ -197,9 +224,16 @@ fn should_reconnect_without_replaying_commands_or_notices_after_a_worker_failure
                 calls
             });
             let initial = window.receive(WAIT).unwrap();
-            assert_eq!(initial.notices.len(), 7);
+            assert_eq!(initial.notices, expected);
             let command = Command::Decide {
-                target: initial.snapshot.unwrap().prompts[0].target.clone(),
+                target: initial
+                    .snapshot
+                    .unwrap()
+                    .prompts
+                    .into_iter()
+                    .find(|p| p.target.id() == waiting.id())
+                    .unwrap()
+                    .target,
                 decision: Decision::ApproveOnce,
                 message: None,
             };
@@ -209,6 +243,7 @@ fn should_reconnect_without_replaying_commands_or_notices_after_a_worker_failure
             fail.send(()).unwrap();
             let update = window.receive(WAIT).unwrap();
             assert!(update.interrupted);
+            assert_eq!(update.notices, Vec::<String>::new());
             assert_eq!(update.results.len(), 2);
             for (result, expected) in update.results.iter().zip([first, second]) {
                 assert_eq!(result.sequence, expected);
@@ -230,7 +265,9 @@ fn should_reconnect_without_replaying_commands_or_notices_after_a_worker_failure
                 snapshot = restored.snapshot.unwrap();
             }
             assert!(!snapshot.stale);
-            assert_eq!(snapshot.prompts[0].target.id(), waiting.id());
+            for id in [waiting.id(), live.id()] {
+                assert!(snapshot.prompts.iter().any(|p| p.target.id() == id));
+            }
             assert_eq!(window.submit(Command::Unmute), Ok(second + 1));
             let results = window.close(WAIT);
             assert_eq!(results.len(), 1);

@@ -14,6 +14,9 @@ use crate::{
     session_groups::SessionGroups,
 };
 
+#[cfg(test)]
+mod tests;
+
 #[derive(Default)]
 pub struct Feed {
     last: Option<Snapshot>,
@@ -45,7 +48,14 @@ impl Feed {
             }
         };
         let retained = match queue.retained() {
-            Ok(retained) => retained,
+            Ok(retained) => {
+                if !snapshot.stale && !self.approvals.is_empty() {
+                    let live: HashSet<_> = snapshot.prompts.iter().map(|p| p.target.id()).collect();
+                    self.approvals
+                        .retain(|id| retained.contains_key(id) || live.contains(id.as_str()));
+                }
+                retained
+            }
             Err(error) => {
                 errors.insert(0, format!("Cannot read judge approvals: {error:#}"));
                 BTreeMap::new()
