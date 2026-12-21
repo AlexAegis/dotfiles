@@ -50,17 +50,8 @@ else
 		aegis_forgejo_fail "cannot start $aegis_forgejo_service_unit"
 fi
 
-http_port=$(aegis_forgejo_instance_value HTTP_PORT)
-health_url=http://127.0.0.1:$http_port/api/healthz
-wait_deadline=$(($(date +%s) + aegis_forgejo_health_wait_seconds))
-until curl -q --silent --fail --noproxy '*' --max-time 5 --output /dev/null \
-	"$health_url"; do
-	[ "$(date +%s)" -lt "$wait_deadline" ] ||
-		aegis_forgejo_fail "health check timed out after \
-${aegis_forgejo_health_wait_seconds}s: $health_url \
-(see journalctl -u $aegis_forgejo_service_unit)"
-	sleep 1
-done
+aegis_forgejo_wait_healthz || exit 1
+health_url=$(aegis_forgejo_local_base_url)/api/healthz
 
 while read -r unit_name unit_enabling _; do
 	[ "$unit_enabling" = enable ] || continue

@@ -86,11 +86,29 @@ test_mutating_commands_fail_when_locked() {
 		"lock busy: $host_root/run/aegis-forgejo.lock"
 	expect_status 1 'service exits 1 when lock is busy' \
 		with_lock_busy "$host_root/usr/local/bin/aegis-forgejo" service
+	expect 'service reports busy lock path' output_has \
+		"lock busy: $host_root/run/aegis-forgejo.lock"
+	expect_status 1 'setup exits 1 when lock is busy' \
+		with_lock_busy "$host_root/usr/local/bin/aegis-forgejo" setup --no-prompt
+	expect 'setup reports busy lock path' output_has \
+		"lock busy: $host_root/run/aegis-forgejo.lock"
+	expect_status 1 'token exits 1 when lock is busy' \
+		with_lock_busy "$host_root/usr/local/bin/aegis-forgejo" token publish
+	expect 'token reports busy lock path' output_has \
+		"lock busy: $host_root/run/aegis-forgejo.lock"
+	expect_status 1 'password exits 1 when lock is busy' \
+		with_lock_busy "$host_root/usr/local/bin/aegis-forgejo" password
+	expect 'password reports busy lock path' output_has \
+		"lock busy: $host_root/run/aegis-forgejo.lock"
 	expect_status 1 'restore exits 1 when lock is busy' \
 		with_lock_busy "$host_root/usr/local/bin/aegis-forgejo" restore \
 		"$host/archive.tar.zst"
+	expect 'restore reports busy lock path' output_has \
+		"lock busy: $host_root/run/aegis-forgejo.lock"
 	expect_status 1 'remove.sh exits 1 when lock is busy' \
 		with_lock_busy sh "$forgejo_resources/remove.sh"
+	expect 'remove.sh reports busy lock path' output_has \
+		"lock busy: $host_root/run/aegis-forgejo.lock"
 	expect 'locked commands fail immediately without waiting' test \
 		"$(($(date +%s) - started_at))" -le 3
 	if [ ! -s "$host_log" ] && [ "$(snapshot_host)" = "$snapshot_before" ]; then
@@ -195,6 +213,10 @@ test_read_only_commands_ignore_lock() {
 		"$host/archive.tar.zst" >"$command_output" 2>&1 || true
 	expect 'restore --verify runs without waiting on lock' \
 		output_has 'archive failed zstd check'
+	with_lock_busy "$host_root/usr/local/bin/aegis-forgejo" export \
+		"$host/export-out" >"$command_output" 2>&1 || true
+	expect 'export runs without waiting on lock' \
+		output_has 'ADMIN_NAME is not set'
 }
 
 test_lock_released_after_command() {

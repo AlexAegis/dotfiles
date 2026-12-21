@@ -8,16 +8,17 @@ cat >"$scratch/load-instance.sh" <<'EOF' || exit 1
 . "$1/paths.sh"
 . "$1/messages.sh"
 . "$1/instance.sh"
-if [ "${2:-}" = --core ]; then
-	aegis_forgejo_load_core_instance || exit 1
-else
-	aegis_forgejo_load_instance || exit 1
-fi
-for key in HOST_NAME HTTP_PORT BACKUP_KEEP BACKUP_DIR; do
+case ${2:-} in
+	--core) aegis_forgejo_load_core_instance || exit 1 ;;
+	--client) aegis_forgejo_load_client_instance || exit 1 ;;
+	*) aegis_forgejo_load_instance || exit 1 ;;
+esac
+for key in HOST_NAME HTTP_PORT BACKUP_KEEP ADMIN_NAME ADMIN_EMAIL \
+	PACKAGE_OWNER MIRROR_OWNER CARGO_REGISTRY NPM_SCOPE BACKUP_DIR; do
 	printf '%s=%s\n' "$key" "$(aegis_forgejo_instance_value "$key")"
 done
 printf 'unset:%s\n' "$aegis_forgejo_unset_keys"
-if [ -n "${2:-}" ] && [ "$2" != --core ]; then
+if [ -n "${2:-}" ] && [ "$2" != --core ] && [ "$2" != --client ]; then
 	aegis_forgejo_require_instance_value "$2"
 fi
 EOF
@@ -27,7 +28,7 @@ load_instance() {
 		"$host_root/usr/local/libexec/aegis-forgejo"
 }
 
-require_instance_key() {
+load_instance_arg() {
 	run_in_host sh "$scratch/load-instance.sh" \
 		"$host_root/usr/local/libexec/aegis-forgejo" "$1"
 }
@@ -70,17 +71,18 @@ test_defaults() {
 	else
 		fail 'example supplies default HOST_NAME, HTTP_PORT and BACKUP_KEEP'
 	fi
-	expect 'unset keys list records BACKUP_DIR' output_has 'unset: BACKUP_DIR'
+	expect 'unset keys list records all seven non-defaulted keys' output_has \
+		'unset: ADMIN_NAME ADMIN_EMAIL PACKAGE_OWNER MIRROR_OWNER CARGO_REGISTRY NPM_SCOPE BACKUP_DIR'
 	expect_status 1 'require_instance_value fails when BACKUP_DIR is unset' \
-		require_instance_key BACKUP_DIR
+		load_instance_arg BACKUP_DIR
 	expect 'require_instance_value reports unset key' \
 		output_has 'BACKUP_DIR is not set'
 
 	write_instance_env '# older config missing newer keys' '' HOST_NAME=forge.test
-	expect_status 0 'instance.env omitting newer keys passes' \
-		load_instance
+	expect_status 0 'instance.env omitting newer keys passes' load_instance
 	if output_has HOST_NAME=forge.test && output_has HTTP_PORT=3300 &&
-		output_has BACKUP_KEEP=14 && output_has 'unset: BACKUP_DIR'; then
+		output_has BACKUP_KEEP=14 && output_has ADMIN_NAME= &&
+		output_has 'unset: ADMIN_NAME ADMIN_EMAIL PACKAGE_OWNER MIRROR_OWNER CARGO_REGISTRY NPM_SCOPE BACKUP_DIR'; then
 		pass 'omitted keys inherit defaults from instance.env.example'
 	else
 		fail 'omitted keys inherit defaults from instance.env.example'
@@ -94,18 +96,22 @@ test_defaults() {
 
 	mkdir -p "$host/backup" || exit 1
 	write_instance_env HOST_NAME=forge-1.home.test HTTP_PORT=65535 \
-		BACKUP_KEEP=1 "BACKUP_DIR=$host/backup"
-	expect_status 0 'complete valid config passes' \
-		require_instance_key BACKUP_DIR
+		BACKUP_KEEP=1 ADMIN_NAME=forge_admin ADMIN_EMAIL=admin+forge@mail.test \
+		PACKAGE_OWNER=packages MIRROR_OWNER=mirror-1 CARGO_REGISTRY=private \
+		NPM_SCOPE=@private-scope "BACKUP_DIR=$host/backup"
+	expect_status 0 'complete valid config passes' load_instance_arg BACKUP_DIR
 	if output_has HOST_NAME=forge-1.home.test &&
+		output_has ADMIN_NAME=forge_admin &&
+		output_has NPM_SCOPE=@private-scope &&
 		output_has "BACKUP_DIR=$host/backup" &&
 		grep -qxF 'unset:' "$command_output"; then
-		pass 'complete config leaves no unset keys and returns BACKUP_DIR'
+		pass 'complete config leaves no unset keys and returns all values'
 	else
-		fail 'complete config leaves no unset keys and returns BACKUP_DIR'
+		fail 'complete config leaves no unset keys and returns all values'
 	fi
-	write_instance_env HTTP_PORT=1024 BACKUP_KEEP=999999
-	expect_status 0 'boundary port 1024 and BACKUP_KEEP 999999 pass' \
+	write_instance_env HTTP_PORT=1024 BACKUP_KEEP=999999 \
+		ADMIN_NAME=a PACKAGE_OWNER=b CARGO_REGISTRY=c NPM_SCOPE=@x
+	expect_status 0 'boundary port, BACKUP_KEEP and single-char names pass' \
 		load_instance
 
 	mkdir -p "$host_root/var/lib/forgejo-backups" "$host/unsearchable" || exit 1
@@ -118,10 +124,16 @@ test_defaults() {
 	expect_status 0 'non-root reader resolves mode 000 BACKUP_DIR' load_instance
 	chmod 700 "$host/unsearchable" || exit 1
 
-	write_instance_env "BACKUP_DIR=$host/not-on-this-host"
+	write_instance_env "BACKUP_DIR=$host/not-on-this-host" \
+		PACKAGE_OWNER=pkgs CARGO_REGISTRY=priv NPM_SCOPE=@priv
 	expect_status 0 'core loader allows missing non-default BACKUP_DIR for host move' \
-		require_instance_key --core
+		load_instance_arg --core
+	expect_status 0 'client loader validates client keys without resolving BACKUP_DIR' \
+		load_instance_arg --client
 	expect_status 1 'full loader still rejects missing BACKUP_DIR' load_instance
+	write_instance_env "BACKUP_DIR=$host/not-on-this-host" NPM_SCOPE=bad-scope
+	expect_status 1 'client loader rejects invalid client key' \
+		load_instance_arg --client
 }
 
 test_example_defines_all_keys() {
@@ -177,6 +189,22 @@ test_invalid_values() {
 		'BACKUP_KEEP must be an integer from 1 to 999999' BACKUP_KEEP=07
 	expect_invalid 'BACKUP_KEEP above 999999' \
 		'BACKUP_KEEP must be an integer from 1 to 999999' BACKUP_KEEP=1000000
+	expect_invalid 'ADMIN_NAME with space' \
+		'ADMIN_NAME must use letters, digits, - and _' 'ADMIN_NAME=forge admin'
+	expect_invalid 'PACKAGE_OWNER starting like option' \
+		'PACKAGE_OWNER must use letters, digits, - and _' PACKAGE_OWNER=--admin
+	expect_invalid 'MIRROR_OWNER trailing hyphen' \
+		'MIRROR_OWNER must use letters, digits, - and _' MIRROR_OWNER=mirror-
+	expect_invalid 'CARGO_REGISTRY with slash' \
+		'CARGO_REGISTRY must use letters, digits, - and _' CARGO_REGISTRY=a/b
+	expect_invalid 'ADMIN_EMAIL without @' \
+		'ADMIN_EMAIL is not a valid email address' ADMIN_EMAIL=admin.mail.test
+	expect_invalid 'ADMIN_EMAIL without domain dot' \
+		'ADMIN_EMAIL is not a valid email address' ADMIN_EMAIL=admin@localhost
+	expect_invalid 'NPM_SCOPE without @' \
+		'NPM_SCOPE must start with @' NPM_SCOPE=private
+	expect_invalid 'NPM_SCOPE with uppercase letter' \
+		'NPM_SCOPE must start with @' NPM_SCOPE=@Private
 	expect_invalid 'relative BACKUP_DIR' 'BACKUP_DIR is not an absolute path' \
 		BACKUP_DIR=backups
 	expect_invalid 'missing BACKUP_DIR' \
@@ -210,10 +238,10 @@ test_invalid_values() {
 	expect_invalid 'key with space before =' 'unknown key HTTP_PORT ' \
 		'HTTP_PORT = 3411'
 
-	write_instance_env HTTP_PORT=none HOST_NAME=- BACKUP_KEEP=0
+	write_instance_env HTTP_PORT=none HOST_NAME=- BACKUP_KEEP=0 NPM_SCOPE=bad
 	load_instance >"$command_output" 2>&1
 	expect 'validator reports all invalid values in one pass' test \
-		"$(grep -c 'instance.env: ' "$command_output")" -eq 3
+		"$(grep -c 'instance.env: ' "$command_output")" -eq 4
 }
 
 test_instance_file

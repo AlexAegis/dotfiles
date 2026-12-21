@@ -132,8 +132,24 @@ test_usage_and_install_errors() {
 		aegis_forgejo configure --force
 	expect_status 2 'unexpected service argument exits 2' \
 		aegis_forgejo service now
+	expect_status 2 'unknown setup flag exits 2' \
+		aegis_forgejo setup --force
+	expect_status 2 'extra setup argument exits 2' \
+		aegis_forgejo setup --no-prompt extra
+	expect_status 2 'token without role exits 2' \
+		aegis_forgejo token
+	expect_status 2 'token with invalid role exits 2' \
+		aegis_forgejo token admin
+	expect_status 2 'unexpected password argument exits 2' \
+		aegis_forgejo password secret
 	expect_status 2 'unexpected backup argument exits 2' \
 		aegis_forgejo backup now
+	expect_status 2 'export without directory exits 2' \
+		aegis_forgejo export
+	expect_status 2 'export with flag argument exits 2' \
+		aegis_forgejo export -h
+	expect_status 2 'export with extra argument exits 2' \
+		aegis_forgejo export /tmp/out extra
 	expect_status 2 'restore without archive exits 2' \
 		aegis_forgejo restore
 	expect_status 2 'restore --verify without archive exits 2' \
@@ -164,7 +180,7 @@ test_usage_and_install_errors() {
 test_read_only_commands_require_root_without_test_root() {
 	make_host no-test-root
 	for read_only_command in status 'configure --check' backup \
-		'restore --verify /tmp/archive.tar.zst'; do
+		'restore --verify /tmp/archive.tar.zst' 'export /tmp/out'; do
 		# shellcheck disable=SC2086
 		expect_status 1 "$read_only_command fails without root or test root" \
 			env -u AEGIS_FORGEJO_TEST_ROOT "PATH=$host_bin:$PATH" \
@@ -172,6 +188,7 @@ test_read_only_commands_require_root_without_test_root() {
 		expected_prefix=$read_only_command
 		case $read_only_command in
 			'restore --verify '*) expected_prefix='restore --verify' ;;
+			'export '*) expected_prefix='export' ;;
 		esac
 		expect "$expected_prefix reports root requirement" \
 			output_has "$expected_prefix requires root"

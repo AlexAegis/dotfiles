@@ -1,0 +1,188 @@
+#!/bin/sh
+# shellcheck source-path=SCRIPTDIR
+set -eu
+umask 077
+
+aegis_forgejo_library_dir=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
+# shellcheck source=library.sh
+. "$aegis_forgejo_library_dir/library.sh"
+
+case $# in
+	0) ;;
+	1)
+		if [ "$1" != --no-prompt ]; then
+			printf 'Usage: setup.sh [--no-prompt]\n' >&2
+			exit 2
+		fi
+		;;
+	*)
+		printf 'Usage: setup.sh [--no-prompt]\n' >&2
+		exit 2
+		;;
+esac
+
+setup_scratch=$(mktemp -d) ||
+	aegis_forgejo_fail 'cannot create temporary directory'
+cleanup_setup() {
+	aegis_forgejo_discard_pending_file
+	rm -rf -- "${setup_scratch:?}"
+}
+trap 'trap "" HUP INT TERM; cleanup_setup' EXIT
+trap 'trap "" HUP INT TERM; exit 1' HUP INT TERM
+
+aegis_forgejo_load_instance || exit 1
+"$aegis_forgejo_library_dir/render-app-ini.sh" --check ||
+	aegis_forgejo_fail 'invalid configuration: run aegis-forgejo configure first'
+"$aegis_forgejo_library_dir/secrets.sh" --check ||
+	aegis_forgejo_fail 'invalid configuration: run aegis-forgejo configure first'
+aegis_forgejo_wait_healthz || exit 1
+
+admin_name=$(aegis_forgejo_instance_value ADMIN_NAME)
+admin_email=$(aegis_forgejo_instance_value ADMIN_EMAIL)
+package_owner=$(aegis_forgejo_instance_value PACKAGE_OWNER)
+mirror_owner=$(aegis_forgejo_instance_value MIRROR_OWNER)
+backup_dir=$(aegis_forgejo_instance_value BACKUP_DIR)
+
+pending=0
+admin_ready=0
+api_ready=0
+token_file=$setup_scratch/api-token
+resp_file=$setup_scratch/api-response
+req_file=$setup_scratch/api-request
+err_file=$setup_scratch/cli-stderr
+
+note_pending_key() {
+	printf 'pending: set %s in %s\n' "$1" "$aegis_forgejo_instance_file"
+	pending=1
+}
+
+if [ -z "$admin_name" ]; then
+	note_pending_key ADMIN_NAME
+fi
+if [ -z "$admin_email" ]; then
+	note_pending_key ADMIN_EMAIL
+fi
+
+if [ -n "$admin_name" ] && [ -n "$admin_email" ]; then
+	admin_state=$(aegis_forgejo_check_admin_user "$admin_name")
+	case $admin_state in
+		valid) admin_ready=1 ;;
+		invalid)
+			if ! aegis_forgejo_run_cli admin user create --admin \
+				--username "$admin_name" --email "$admin_email" \
+				--random-password --must-change-password=false \
+				>/dev/null 2>"$err_file"; then
+				cat "$err_file" >&2 || true
+				aegis_forgejo_fail "cannot create admin user $admin_name"
+			fi
+			if [ "$(aegis_forgejo_check_admin_user "$admin_name")" != valid ]; then
+				aegis_forgejo_fail "admin user verification failed for $admin_name"
+			fi
+			printf 'Created admin user: %s\n' "$admin_name"
+			admin_ready=1
+			;;
+		*) aegis_forgejo_fail "cannot verify admin user $admin_name" ;;
+	esac
+fi
+
+if [ "$admin_ready" -eq 1 ]; then
+	api_state=$(aegis_forgejo_check_api_credential "$admin_name" \
+		"$token_file" "$resp_file")
+	case $api_state in
+		valid) api_ready=1 ;;
+		invalid)
+			raw_host=$(uname -n 2>/dev/null || printf host)
+			raw_host=${raw_host%%.*}
+			safe_host=$(printf '%s' "$raw_host" |
+				LC_ALL=C tr -cs 'A-Za-z0-9._-' '-' | sed 's/^-*//;s/-*$//')
+			[ -n "$safe_host" ] || safe_host=host
+			token_nonce=$(od -An -tx1 -N4 /dev/urandom | tr -d ' \n')
+			token_name=aegis-api-$safe_host-$(date -u +%Y%m%dT%H%M%SZ)-$token_nonce
+			api_scopes='write:organization,write:repository,read:package,read:user,write:admin'
+			if ! aegis_forgejo_run_cli admin user generate-access-token \
+				--username "$admin_name" --token-name "$token_name" \
+				--scopes "$api_scopes" --raw \
+				>"$setup_scratch/raw-token" 2>"$err_file"; then
+				cat "$err_file" >&2 || true
+				aegis_forgejo_fail "cannot generate API token for $admin_name"
+			fi
+			new_token=$(awk 'NF { line = $0 } END { print line }' \
+				"$setup_scratch/raw-token" | tr -d '\r')
+			aegis_forgejo_valid_token "$new_token" ||
+				aegis_forgejo_fail 'generated API token has unexpected format'
+			printf '%s' "$new_token" >"$token_file"
+			aegis_forgejo_encrypt_credential "$aegis_forgejo_api_cred_name" \
+				"$aegis_forgejo_api_cred_file" "$token_file" || exit 1
+			if [ "$(aegis_forgejo_check_api_credential "$admin_name" \
+				"$token_file" "$resp_file")" != valid ]; then
+				aegis_forgejo_fail "API credential verification failed: $aegis_forgejo_api_cred_file"
+			fi
+			printf 'Created API credential: %s\n' "$aegis_forgejo_api_cred_file"
+			api_ready=1
+			;;
+		*) aegis_forgejo_fail "cannot verify API credential $aegis_forgejo_api_cred_file" ;;
+	esac
+fi
+
+owners_backup_ready=1
+if [ -z "$backup_dir" ]; then
+	note_pending_key BACKUP_DIR
+	owners_backup_ready=0
+elif ! systemctl is-enabled --quiet "$aegis_forgejo_backup_timer_unit"; then
+	printf 'pending: enable %s (run sudo aegis-forgejo service)\n' \
+		"$aegis_forgejo_backup_timer_unit"
+	pending=1
+	owners_backup_ready=0
+fi
+
+if [ -z "$package_owner" ]; then
+	note_pending_key PACKAGE_OWNER
+fi
+if [ -z "$mirror_owner" ]; then
+	note_pending_key MIRROR_OWNER
+fi
+
+sync_private_org() {
+	org_target=$1
+	org_state=$(aegis_forgejo_check_org "$org_target" "$token_file" "$resp_file")
+	case $org_state in
+		valid) return 0 ;;
+		invalid)
+			jq -n --arg u "$org_target" '{username: $u, visibility: "private"}' \
+				>"$req_file" || aegis_forgejo_fail "cannot build request for $org_target"
+			if ! post_code=$(aegis_forgejo_api_request POST /api/v1/orgs \
+				"$token_file" "$req_file" "$resp_file"); then
+				aegis_forgejo_fail "cannot create organization $org_target"
+			fi
+			case $post_code in
+				200 | 201) ;;
+				*) aegis_forgejo_fail \
+					"cannot create organization $org_target (HTTP $post_code)" ;;
+			esac
+			if [ "$(aegis_forgejo_check_org "$org_target" \
+				"$token_file" "$resp_file")" != valid ]; then
+				aegis_forgejo_fail "organization verification failed for $org_target"
+			fi
+			printf 'Created private organization: %s\n' "$org_target"
+			;;
+		not_private)
+			aegis_forgejo_fail "organization $org_target exists but is not private"
+			;;
+		*) aegis_forgejo_fail "cannot verify organization $org_target" ;;
+	esac
+}
+
+if [ "$api_ready" -eq 1 ] && [ "$owners_backup_ready" -eq 1 ]; then
+	if [ -n "$package_owner" ]; then
+		sync_private_org "$package_owner"
+	fi
+	if [ -n "$mirror_owner" ] && [ "$mirror_owner" != "$package_owner" ]; then
+		sync_private_org "$mirror_owner"
+	fi
+fi
+
+if [ "$pending" -eq 1 ]; then
+	printf 'Continue with: sudo aegis-forgejo setup\n'
+else
+	printf 'Setup complete.\n'
+fi

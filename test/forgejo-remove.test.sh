@@ -33,8 +33,8 @@ kept_data_intact() {
 
 test_removal() {
 	make_installed_host removal
-	expect 'all 31 managed files exist before removal' test \
-		"$(installed_file_count)" -eq 31
+	expect 'all 40 managed files exist before removal' test \
+		"$(installed_file_count)" -eq 40
 	expect_status 0 'remove.sh succeeds' remove_module
 	expect 'remove.sh stops and disables forgejo.service' logged \
 		'systemctl disable --now forgejo.service'
@@ -74,11 +74,13 @@ test_removal() {
 	if output_has "  $host_root/var/lib/forgejo" &&
 		output_has "  $host_root/etc/forgejo" &&
 		output_has "  $host_root/etc/aegis-forgejo/instance.env" &&
+		output_has "  $host_root/etc/credstore.encrypted/aegis-forgejo-api" &&
 		output_has '  backup archives' &&
-		output_has '  forgejo and libnotify packages'; then
-		pass 'remove.sh lists preserved paths, archives and packages'
+		output_has '  forgejo, libnotify and jq packages' &&
+		output_has '  user npm and cargo tokens'; then
+		pass 'remove.sh lists preserved paths, credential, archives, packages and tokens'
 	else
-		fail 'remove.sh lists preserved paths, archives and packages'
+		fail 'remove.sh lists preserved paths, credential, archives, packages and tokens'
 	fi
 	expect_status 0 'repeat remove.sh succeeds when already removed' \
 		remove_module

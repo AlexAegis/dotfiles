@@ -14,9 +14,13 @@ aegis_forgejo_library_dir=$(CDPATH='' cd -- "$installed_library" && pwd)
 fail_usage() {
 	printf '%s\n' 'Usage: aegis-forgejo configure [--check]' \
 		'       aegis-forgejo service' \
+		'       aegis-forgejo setup [--no-prompt]' \
+		'       aegis-forgejo token <publish|read>' \
+		'       aegis-forgejo password' \
 		'       aegis-forgejo status' \
 		'       aegis-forgejo backup' \
-		'       aegis-forgejo restore [--verify] <archive>' >&2
+		'       aegis-forgejo restore [--verify] <archive>' \
+		'       aegis-forgejo export <directory>' >&2
 	exit 2
 }
 
@@ -82,7 +86,7 @@ case $command_name in
 			0)
 				require_root configure
 				aegis_forgejo_take_lock || exit 1
-				"$aegis_forgejo_library_dir/configure.sh"
+				exec "$aegis_forgejo_library_dir/configure.sh"
 				;;
 			1)
 				[ "$1" = --check ] || fail_usage
@@ -99,12 +103,53 @@ case $command_name in
 		check_configuration ||
 			aegis_forgejo_fail \
 				'invalid configuration: run aegis-forgejo configure first'
-		"$aegis_forgejo_library_dir/service.sh"
+		exec "$aegis_forgejo_library_dir/service.sh"
+		;;
+	setup)
+		case $# in
+			0)
+				require_root setup
+				aegis_forgejo_take_lock || exit 1
+				check_configuration ||
+					aegis_forgejo_fail \
+						'invalid configuration: run aegis-forgejo configure first'
+				exec "$aegis_forgejo_library_dir/setup.sh"
+				;;
+			1)
+				[ "$1" = --no-prompt ] || fail_usage
+				require_root setup
+				aegis_forgejo_take_lock || exit 1
+				check_configuration ||
+					aegis_forgejo_fail \
+						'invalid configuration: run aegis-forgejo configure first'
+				exec "$aegis_forgejo_library_dir/setup.sh" --no-prompt
+				;;
+			*) fail_usage ;;
+		esac
+		;;
+	token)
+		[ "$#" -eq 1 ] || fail_usage
+		case $1 in
+			publish | read) ;;
+			*) fail_usage ;;
+		esac
+		require_root token
+		aegis_forgejo_take_lock || exit 1
+		check_configuration ||
+			aegis_forgejo_fail \
+				'invalid configuration: run aegis-forgejo configure first'
+		exec "$aegis_forgejo_library_dir/token.sh" "$1"
+		;;
+	password)
+		[ "$#" -eq 0 ] || fail_usage
+		require_root password
+		aegis_forgejo_take_lock || exit 1
+		exec "$aegis_forgejo_library_dir/password.sh"
 		;;
 	status)
 		[ "$#" -eq 0 ] || fail_usage
 		require_root status
-		"$aegis_forgejo_library_dir/status.sh"
+		exec "$aegis_forgejo_library_dir/status.sh"
 		;;
 	backup)
 		[ "$#" -eq 0 ] || fail_usage
@@ -119,7 +164,7 @@ case $command_name in
 				esac
 				require_root restore
 				aegis_forgejo_take_lock || exit 1
-				"$aegis_forgejo_library_dir/restore.sh" "$1"
+				exec "$aegis_forgejo_library_dir/restore.sh" "$1"
 				;;
 			2)
 				[ "$1" = --verify ] || fail_usage
@@ -127,10 +172,18 @@ case $command_name in
 					'' | -*) fail_usage ;;
 				esac
 				require_root 'restore --verify'
-				"$aegis_forgejo_library_dir/restore.sh" --verify "$2"
+				exec "$aegis_forgejo_library_dir/restore.sh" --verify "$2"
 				;;
 			*) fail_usage ;;
 		esac
+		;;
+	export)
+		[ "$#" -eq 1 ] || fail_usage
+		case $1 in
+			'' | -*) fail_usage ;;
+		esac
+		require_root export
+		exec "$aegis_forgejo_library_dir/export.sh" "$1"
 		;;
 	*) fail_usage ;;
 esac

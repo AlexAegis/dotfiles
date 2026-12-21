@@ -5,7 +5,7 @@
 . "$(dirname -- "$0")/forgejo-helpers.sh"
 
 service_unit=forgejo.service
-step_files='0.root.pacman.sh 1.root.sh 2.root.sh 3.root.systemctl.sh 4.user.systemctl.sh r1.user.systemctl.sh r2.root.sh'
+step_files='0.root.pacman.sh 1.root.sh 2.root.sh 3.root.systemctl.sh 4.user.systemctl.sh 5.root.sh 6.user.sh r0.user.sh r1.user.systemctl.sh r2.root.sh'
 module_side_files='health-timer.sh manifest manifest.sh remove.sh'
 
 expect_lines() {
@@ -153,13 +153,23 @@ test_step_files() {
 	expect 'module contains no untested step scripts' test \
 		"$(find "$forgejo_module" -maxdepth 1 -type f -name '*.sh' -printf '%f\n' |
 			LC_ALL=C sort | tr '\n' ' ')" = "$step_files "
-	for dispatcher_step in '2.root.sh configure' '3.root.systemctl.sh service'; do
+	for dispatcher_step in '2.root.sh configure' '3.root.systemctl.sh service' \
+		'5.root.sh setup --no-prompt'; do
 		expect "step ${dispatcher_step%% *} invokes ${dispatcher_step#* }" test \
 			"$(command_lines "$forgejo_module/${dispatcher_step%% *}")" = \
 			"/usr/local/bin/aegis-forgejo ${dispatcher_step#* }"
 	done
+	expect 'step 6 invokes aegis-forgejo-client apply' test \
+		"$(command_lines "$forgejo_module/6.user.sh")" = \
+		'/usr/local/bin/aegis-forgejo-client apply'
+	expect 'removal step r0 invokes aegis-forgejo-client remove' test \
+		"$(command_lines "$forgejo_module/r0.user.sh")" = \
+		'/usr/local/bin/aegis-forgejo-client remove'
 	expect 'manifest installs aegis-forgejo dispatcher' grep -qxF \
 		'755 aegis-forgejo /usr/local/bin/aegis-forgejo' \
+		"$forgejo_resources/manifest"
+	expect 'manifest installs aegis-forgejo-client CLI' grep -qxF \
+		'755 aegis-forgejo-client /usr/local/bin/aegis-forgejo-client' \
 		"$forgejo_resources/manifest"
 	expect 'manifest installs aegis-forgejo-health CLI' grep -qxF \
 		'755 aegis-forgejo-health /usr/local/bin/aegis-forgejo-health' \
@@ -177,15 +187,18 @@ test_step_files() {
 		"$(command_lines "$forgejo_module/r2.root.sh")" = \
 		'sh ./resources/remove.sh'
 	step_packages=$(packages_of "$forgejo_module/0.root.pacman.sh")
-	if [ "$step_packages" = 'forgejo libnotify' ] &&
+	if [ "$step_packages" = 'forgejo libnotify jq' ] &&
 		[ "$(packages_of "$forgejo_module/0.root.pacman.sh.condition")" = \
 			"$step_packages" ] &&
 		grep -qxF "pacman -S --needed --noconfirm $step_packages" \
 			"$forgejo_module/0.root.pacman.sh"; then
-		pass 'pacman step and condition target forgejo and libnotify'
+		pass 'pacman step and condition target forgejo, libnotify and jq'
 	else
-		fail 'pacman step and condition target forgejo and libnotify'
+		fail 'pacman step and condition target forgejo, libnotify and jq'
 	fi
+	expect_lines "$forgejo_module/.dependencies" \
+		'module dependencies list curl, xdg and python' \
+		curl xdg python
 }
 
 test_source_rules() {
@@ -194,6 +207,7 @@ test_source_rules() {
 	checked_count=0
 	for source_file in "$forgejo_module"/*.sh "$forgejo_module"/*.condition \
 		"$forgejo_resources"/*.sh "$forgejo_resources/aegis-forgejo" \
+		"$forgejo_resources/aegis-forgejo-client" \
 		"$forgejo_resources/aegis-forgejo-health" \
 		"$repo_root"/test/forgejo-*.sh; do
 		checked_count=$((checked_count + 1))
@@ -204,6 +218,18 @@ test_source_rules() {
 		fi
 		if [ "$(wc -l <"$source_file")" -gt 420 ]; then
 			printf '    more than 420 lines: %s\n' "$source_file"
+			long_count=$((long_count + 1))
+		fi
+	done
+	for py_file in "$forgejo_resources"/*.py "$repo_root"/test/forgejo-*.py; do
+		checked_count=$((checked_count + 1))
+		if grep -n '^[[:space:]]*#' "$py_file" |
+			grep -qvE '^[0-9]+:[[:space:]]*#!/usr/bin/env python3$'; then
+			printf '    comment in: %s\n' "$py_file"
+			commented_count=$((commented_count + 1))
+		fi
+		if [ "$(wc -l <"$py_file")" -gt 420 ]; then
+			printf '    more than 420 lines: %s\n' "$py_file"
 			long_count=$((long_count + 1))
 		fi
 	done

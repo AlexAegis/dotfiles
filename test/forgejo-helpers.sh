@@ -1,5 +1,9 @@
 # shellcheck shell=sh
+# shellcheck source-path=SCRIPTDIR
 # shellcheck disable=SC2034
+
+# shellcheck source=forgejo-api-stubs.sh
+. "$(dirname -- "$0")/forgejo-api-stubs.sh"
 
 repo_root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd) || exit 1
 forgejo_module=$repo_root/modules/forgejo
@@ -173,9 +177,7 @@ chmod 755 "$stub_root/var/lib/aegis-forgejo"
 (umask 077 && : >>"$stub_root/run/aegis-forgejo.lock")
 chmod 600 "$stub_root/run/aegis-forgejo.lock"
 EOF
-	write_stub "$host_bin/curl" <<'EOF'
-exit "$(stub_value curl-status 0)"
-EOF
+	write_api_stubs "$host_bin"
 	write_stub "$host_bin/pacman" <<'EOF'
 exit "$(stub_value pacman-status 0)"
 EOF
@@ -187,14 +189,57 @@ EOF
 exit "$(stub_value notify-status 0)"
 EOF
 	write_stub "$host_root/usr/bin/forgejo" <<'EOF'
-[ "$1 $2" = 'generate secret' ] || exit 2
-case $(stub_value generator-mode ok) in
-	ok) printf 'stub-secret-value-%s' "$3" ;;
-	fails)
-		printf 'partial'
-		exit 1
+while [ "$#" -gt 0 ]; do
+	case $1 in
+		--work-path | --config | -w | -c) shift 2 ;;
+		*) break ;;
+	esac
+done
+case "${1:-} ${2:-} ${3:-}" in
+	'generate secret '*)
+		case $(stub_value generator-mode ok) in
+			ok) printf 'stub-secret-value-%s' "$3" ;;
+			fails)
+				printf 'partial'
+				exit 1
+				;;
+			silent) ;;
+		esac
 		;;
-	silent) ;;
+	'admin user list')
+		[ "$(stub_value admin-list-status 0)" -eq 0 ] || exit 1
+		printf 'ID   Username    Email                 IsActive\n'
+		if [ -f "$stub_host/stubs/admin-users" ]; then
+			cat "$stub_host/stubs/admin-users"
+		fi
+		;;
+	'admin user create')
+		[ "$(stub_value admin-create-status 0)" -eq 0 ] || exit 1
+		u=
+		e=
+		shift 3
+		while [ "$#" -gt 0 ]; do
+			case $1 in
+				--username)
+					u=$2
+					shift 2
+					;;
+				--email)
+					e=$2
+					shift 2
+					;;
+				*) shift ;;
+			esac
+		done
+		printf '1    %s %s true\n' "$u" "$e" >>"$stub_host/stubs/admin-users"
+		printf 'New user %s has been successfully created!\n' "$u"
+		;;
+	'admin user generate-access-token')
+		[ "$(stub_value token-gen-status 0)" -eq 0 ] || exit 1
+		tok=$(stub_value generated-token "stub-secret-value-token-123456")
+		printf '%s\n' "$tok"
+		;;
+	*) exit 2 ;;
 esac
 EOF
 }
@@ -222,6 +267,10 @@ aegis_forgejo() {
 	run_in_host "$host_root/usr/local/bin/aegis-forgejo" "$@"
 }
 
+aegis_forgejo_client() {
+	run_in_host "$host_root/usr/local/bin/aegis-forgejo-client" "$@"
+}
+
 aegis_forgejo_health() {
 	run_in_host "$host_root/usr/local/bin/aegis-forgejo-health" "$@"
 }
@@ -235,6 +284,39 @@ run_job() {
 write_instance_env() {
 	mkdir -p "$host_root/etc/aegis-forgejo" || exit 1
 	printf '%s\n' "$@" >"$host_root/etc/aegis-forgejo/instance.env" || exit 1
+}
+
+seed_admin_db() {
+	db_admin_u=$1
+	mkdir -p "$host_root/var/lib/forgejo/data" || exit 1
+	python3 -I - "$host_root/var/lib/forgejo/data/forgejo.db" "$db_admin_u" <<'EOF' || exit 1
+import sqlite3, sys
+con = sqlite3.connect(sys.argv[1])
+con.execute('CREATE TABLE IF NOT EXISTS "user" (id INTEGER PRIMARY KEY, name TEXT, is_admin INTEGER)')
+con.execute('DELETE FROM "user"')
+if sys.argv[2]:
+    con.execute('INSERT INTO "user" (name, is_admin) VALUES (?, 1)', (sys.argv[2],))
+con.commit()
+con.close()
+EOF
+}
+
+seed_valid_setup_stubs() {
+	admin_u=${1:-forge-admin}
+	pkg_org=${2:-packages}
+	mir_org=${3:-mirrors}
+	api_tok="${stub_secret}-api-token"
+	printf '1    %s admin@mail.test true\n' "$admin_u" >"$host/stubs/admin-users"
+	seed_admin_db "$admin_u"
+	mkdir -p "$host_root/etc/credstore.encrypted" || exit 1
+	chmod 700 "$host_root/etc/credstore.encrypted" || exit 1
+	printf 'ENC:forgejo-api:%s\n' "$api_tok" \
+		>"$host_root/etc/credstore.encrypted/aegis-forgejo-api"
+	chmod 400 "$host_root/etc/credstore.encrypted/aegis-forgejo-api" || exit 1
+	set_stub api-expected-token "$api_tok"
+	set_stub api-user-body "{\"login\":\"$admin_u\",\"is_admin\":true}"
+	set_stub "org-$pkg_org" private
+	set_stub "org-$mir_org" private
 }
 
 snapshot_host() {

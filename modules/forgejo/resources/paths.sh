@@ -9,7 +9,10 @@ aegis_forgejo_service_user=forgejo
 aegis_forgejo_service_group=forgejo
 aegis_forgejo_health_wait_seconds=120
 aegis_forgejo_lock_wait_seconds=1800
+aegis_forgejo_client_lock_wait_seconds=30
 aegis_forgejo_stamp_max_age_seconds=129600
+aegis_forgejo_api_timeout_seconds=15
+aegis_forgejo_api_url_override=
 
 if [ "$aegis_forgejo_effective_uid" != 0 ] &&
 	[ -n "${AEGIS_FORGEJO_TEST_ROOT:-}" ]; then
@@ -20,7 +23,10 @@ if [ "$aegis_forgejo_effective_uid" != 0 ] &&
 	aegis_forgejo_service_group=$aegis_forgejo_admin_group
 	aegis_forgejo_health_wait_seconds=${AEGIS_FORGEJO_TEST_HEALTH_WAIT_SECONDS:-120}
 	aegis_forgejo_lock_wait_seconds=${AEGIS_FORGEJO_TEST_LOCK_WAIT_SECONDS:-1800}
+	aegis_forgejo_client_lock_wait_seconds=${AEGIS_FORGEJO_TEST_LOCK_WAIT_SECONDS:-30}
 	aegis_forgejo_stamp_max_age_seconds=${AEGIS_FORGEJO_TEST_STAMP_MAX_AGE_SECONDS:-129600}
+	aegis_forgejo_api_timeout_seconds=${AEGIS_FORGEJO_TEST_API_TIMEOUT_SECONDS:-15}
+	aegis_forgejo_api_url_override=${AEGIS_FORGEJO_TEST_API_URL:-}
 fi
 
 aegis_forgejo_admin_owner=$aegis_forgejo_admin_user:$aegis_forgejo_admin_group
@@ -41,10 +47,14 @@ aegis_forgejo_instance_file=$aegis_forgejo_instance_dir/instance.env
 aegis_forgejo_state_dir=$aegis_forgejo_root_dir/var/lib/aegis-forgejo
 aegis_forgejo_lock_file=$aegis_forgejo_root_dir/run/aegis-forgejo.lock
 aegis_forgejo_hosts_file=$aegis_forgejo_root_dir/etc/hosts
+aegis_forgejo_credstore_dir=$aegis_forgejo_root_dir/etc/credstore.encrypted
+aegis_forgejo_api_cred_name=forgejo-api
+aegis_forgejo_api_cred_file=$aegis_forgejo_credstore_dir/aegis-forgejo-api
 
 aegis_forgejo_binary=$aegis_forgejo_root_dir/usr/bin/forgejo
 aegis_forgejo_service_unit=forgejo.service
 aegis_forgejo_backup_unit=aegis-forgejo-backup.service
+aegis_forgejo_backup_timer_unit=aegis-forgejo-backup.timer
 aegis_forgejo_health_service_unit=aegis-forgejo-health.service
 aegis_forgejo_health_timer_unit=aegis-forgejo-health.timer
 aegis_forgejo_config_dir=$aegis_forgejo_root_dir/etc/forgejo

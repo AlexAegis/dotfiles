@@ -1,3 +1,3 @@
 #!/bin/sh
 
-pacman -S --needed --noconfirm forgejo libnotify
+pacman -S --needed --noconfirm forgejo libnotify jq

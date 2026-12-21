@@ -15,3 +15,5 @@
 . "$aegis_forgejo_library_dir/lock.sh"
 # shellcheck source=stamp.sh
 . "$aegis_forgejo_library_dir/stamp.sh"
+# shellcheck source=api.sh
+. "$aegis_forgejo_library_dir/api.sh"

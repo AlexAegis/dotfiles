@@ -1,10 +1,20 @@
 #!/bin/sh
 # shellcheck source-path=SCRIPTDIR
 set -eu
+umask 077
 
 aegis_forgejo_library_dir=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 # shellcheck source=library.sh
 . "$aegis_forgejo_library_dir/library.sh"
+
+status_scratch=$(mktemp -d) ||
+	aegis_forgejo_fail 'cannot create temporary directory'
+cleanup_status() {
+	aegis_forgejo_discard_pending_file
+	rm -rf -- "${status_scratch:?}"
+}
+trap 'trap "" HUP INT TERM; cleanup_status' EXIT
+trap 'trap "" HUP INT TERM; exit 1' HUP INT TERM
 
 not_valid_count=0
 
@@ -83,6 +93,30 @@ EOF
 	[ "$archive_faults" -eq 0 ]
 }
 
+report_org_status() {
+	org_label=$1
+	org_key=$2
+	if [ "$instance_state" != valid ]; then
+		report unknown "$org_label"
+		return 0
+	fi
+	org_target=$(aegis_forgejo_instance_value "$org_key")
+	if [ -z "$org_target" ]; then
+		report 'not set' "$org_label"
+		return 0
+	fi
+	if [ "$api_cred_state" != valid ]; then
+		report unknown "$org_label $org_target"
+		return 0
+	fi
+	org_state=$(aegis_forgejo_check_org "$org_target" "$token_file" "$resp_file")
+	case $org_state in
+		valid) report valid "$org_label $org_target" ;;
+		invalid | not_private) report invalid "$org_label $org_target" ;;
+		*) report unknown "$org_label $org_target" ;;
+	esac
+}
+
 if aegis_forgejo_load_instance; then
 	instance_state=valid
 else
@@ -102,6 +136,35 @@ report_instance_check "app.ini $aegis_forgejo_app_ini" \
 	"$aegis_forgejo_library_dir/render-app-ini.sh" --check
 report_instance_check "hosts entry $aegis_forgejo_hosts_file" \
 	"$aegis_forgejo_library_dir/hosts-line.sh" --check
+
+token_file=$status_scratch/api-token
+resp_file=$status_scratch/api-response
+api_cred_state=unknown
+if [ "$instance_state" != valid ]; then
+	report unknown 'admin user'
+	report unknown "api credential $aegis_forgejo_api_cred_file"
+else
+	admin_name=$(aegis_forgejo_instance_value ADMIN_NAME)
+	if [ -z "$admin_name" ]; then
+		report 'not set' 'admin user'
+		report 'not set' "api credential $aegis_forgejo_api_cred_file"
+	else
+		api_cred_state=$(aegis_forgejo_check_api_credential "$admin_name" \
+			"$token_file" "$resp_file" credstore)
+		if [ "$api_cred_state" = valid ] &&
+			jq -e '.is_admin == true' "$resp_file" >/dev/null 2>&1; then
+			admin_state=valid
+		else
+			admin_state=$(aegis_forgejo_check_admin_user_readonly \
+				"$admin_name" "$status_scratch")
+		fi
+		report "$admin_state" "admin user $admin_name"
+		report "$api_cred_state" "api credential $aegis_forgejo_api_cred_file"
+	fi
+fi
+report_org_status 'package owner' PACKAGE_OWNER
+report_org_status 'mirror owner' MIRROR_OWNER
+
 if [ "$instance_state" != valid ]; then
 	report unknown archives
 else

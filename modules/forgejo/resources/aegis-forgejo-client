@@ -1,0 +1,304 @@
+#!/bin/sh
+# shellcheck source-path=SCRIPTDIR
+set -eu
+
+installed_library=$(dirname -- "$0")/../libexec/aegis-forgejo
+if [ ! -d "$installed_library" ] || [ ! -x "$installed_library" ]; then
+	printf 'aegis-forgejo-client: missing %s\n' "$installed_library" >&2
+	exit 1
+fi
+aegis_forgejo_library_dir=$(CDPATH='' cd -- "$installed_library" && pwd)
+# shellcheck source=library.sh
+. "$aegis_forgejo_library_dir/library.sh"
+
+fail_usage() {
+	printf '%s\n' 'Usage: aegis-forgejo-client apply' \
+		'       aegis-forgejo-client login' \
+		'       aegis-forgejo-client remove' \
+		'       aegis-forgejo-client check' >&2
+	exit 2
+}
+
+[ "$#" -eq 1 ] || fail_usage
+subcommand=$1
+case $subcommand in
+	apply | login | remove | check) ;;
+	*) fail_usage ;;
+esac
+
+[ -n "${HOME:-}" ] || {
+	printf 'aegis-forgejo-client: HOME is not set\n' >&2
+	exit 1
+}
+xdg_config_home=${XDG_CONFIG_HOME:-$HOME/.config}
+env_dir=$xdg_config_home/environment.d
+env_file=$env_dir/60-aegis-forgejo.conf
+default_xdg_npmrc=$xdg_config_home/node/npmrc
+
+# shellcheck source=client-lib.sh
+. "$aegis_forgejo_library_dir/client-lib.sh"
+
+trap 'trap "" HUP INT TERM; cleanup_client' EXIT
+trap 'trap "" HUP INT TERM; exit 1' HUP INT TERM
+
+load_client_settings() {
+	aegis_forgejo_load_client_instance || return 1
+	host_name=$(aegis_forgejo_instance_value HOST_NAME)
+	http_port=$(aegis_forgejo_instance_value HTTP_PORT)
+	package_owner=$(aegis_forgejo_instance_value PACKAGE_OWNER)
+	cargo_registry=$(aegis_forgejo_instance_value CARGO_REGISTRY)
+	npm_scope=$(aegis_forgejo_instance_value NPM_SCOPE)
+	instance_url=http://$host_name:$http_port
+	npm_url=
+	cargo_index_url=
+	cargo_env=
+	if [ -n "$package_owner" ]; then
+		npm_url=$instance_url/api/packages/$package_owner/npm/
+		cargo_index_url=sparse+$instance_url/api/packages/$package_owner/cargo/
+	fi
+	[ -z "$cargo_registry" ] || cargo_env=$(cargo_env_suffix "$cargo_registry")
+}
+
+cmd_apply() {
+	load_client_settings || exit 1
+	acquire_client_lock || exit 1
+	validate_env_file || exit 1
+	old_url=$(read_env_value "$env_file" AEGIS_FORGEJO_URL)
+	has_npm=0
+	has_npm_ecosystem=0
+	! command -v npm >/dev/null 2>&1 || {
+		has_npm=1
+		has_npm_ecosystem=1
+	}
+	if [ "$has_npm_ecosystem" -eq 0 ]; then
+		if command -v pnpm >/dev/null 2>&1 || command -v bun >/dev/null 2>&1; then
+			has_npm_ecosystem=1
+		fi
+	fi
+
+	if [ -n "$old_url" ] ||
+		{ [ -n "$package_owner" ] && [ -n "$npm_scope" ] && [ "$has_npm_ecosystem" -eq 1 ]; }; then
+		resolve_npmrc || exit 1
+		[ -z "$old_url" ] || strip_npmrc_scopes "$npmrc_path" "$old_url" || exit 1
+		strip_npmrc_scopes "$npmrc_path" "$instance_url" || exit 1
+	fi
+
+	[ -n "$package_owner" ] ||
+		printf 'pending: set PACKAGE_OWNER in %s\n' "$aegis_forgejo_instance_file"
+	[ -n "$npm_scope" ] ||
+		printf 'pending: set NPM_SCOPE in %s\n' "$aegis_forgejo_instance_file"
+	[ -n "$cargo_registry" ] ||
+		printf 'pending: set CARGO_REGISTRY in %s\n' "$aegis_forgejo_instance_file"
+
+	if [ -n "$package_owner" ] && [ -n "$npm_scope" ] &&
+		[ "$has_npm_ecosystem" -eq 1 ]; then
+		if [ "$has_npm" -eq 1 ]; then
+			mkdir -p -- "$(dirname -- "$npmrc_path")" || exit 1
+			prev_npmrc_mode=
+			[ ! -f "$npmrc_path" ] || prev_npmrc_mode=$(stat -c %a -- "$npmrc_path") || exit 1
+			NPM_CONFIG_USERCONFIG=$npmrc_path \
+				npm config set "$npm_scope:registry" "$npm_url" >/dev/null ||
+				client_fail "cannot update npm registry in $npmrc_path"
+			[ -z "$prev_npmrc_mode" ] || chmod "$prev_npmrc_mode" -- "$npmrc_path" || exit 1
+		else
+			set_npmrc_scope_direct "$npmrc_path" "$npm_scope" "$npm_url" || exit 1
+		fi
+		printf 'Updated npm config: %s\n' "$npmrc_path"
+	fi
+
+	begin_user_file "$env_file" || exit 1
+	if [ -n "$package_owner" ] && [ -n "$cargo_registry" ]; then
+		printf 'AEGIS_FORGEJO_URL=%s\nAEGIS_FORGEJO_CARGO_REGISTRY=%s\nCARGO_REGISTRIES_%s_INDEX=%s\nCARGO_REGISTRIES_%s_CREDENTIAL_PROVIDER=cargo:token\n' \
+			"$instance_url" "$cargo_registry" "$cargo_env" "$cargo_index_url" "$cargo_env" \
+			>"$client_pending" || exit 1
+	else
+		printf 'AEGIS_FORGEJO_URL=%s\n' "$instance_url" >"$client_pending" || exit 1
+	fi
+	commit_user_file "$env_file" 644 || exit 1
+	printf 'Updated environment file: %s\n' "$env_file"
+}
+
+cmd_login() {
+	load_client_settings || exit 1
+	[ -n "$package_owner" ] ||
+		client_fail "$aegis_forgejo_instance_file: PACKAGE_OWNER is not set"
+	[ -n "$cargo_registry" ] || [ -n "$npm_scope" ] ||
+		client_fail "$aegis_forgejo_instance_file: set CARGO_REGISTRY or NPM_SCOPE first"
+
+	validate_env_file || exit 1
+	[ -z "$npm_scope" ] || resolve_npmrc || exit 1
+	if [ -n "$cargo_registry" ]; then
+		load_env_for_cargo "$cargo_env" || exit 1
+		[ "$loaded_index" = "$cargo_index_url" ] &&
+			[ "$loaded_provider" = cargo:token ] ||
+			client_fail 'environment file is outdated: run aegis-forgejo-client apply'
+		command -v cargo >/dev/null 2>&1 || client_fail 'missing cargo command'
+	fi
+
+	if [ -t 0 ]; then
+		saved_tty=$(stty -g) || client_fail 'cannot read terminal settings'
+		stty -echo || client_fail 'cannot disable terminal echo'
+		printf 'Forgejo token: ' >&2
+		if ! IFS= read -r login_token; then
+			printf '\n' >&2
+			client_fail 'aborted reading token'
+		fi
+		printf '\n' >&2
+		stty "$saved_tty" 2>/dev/null || true
+		saved_tty=
+	else
+		login_token=
+		IFS= read -r login_token || [ -n "$login_token" ] ||
+			client_fail 'empty token on standard input'
+	fi
+	login_token=${login_token%"$(printf '\r')"}
+	aegis_forgejo_valid_token "$login_token" || client_fail 'invalid token format'
+
+	acquire_client_lock || exit 1
+	validate_env_file || exit 1
+	[ -z "$npm_scope" ] || resolve_npmrc || exit 1
+	if [ -n "$cargo_registry" ]; then
+		load_env_for_cargo "$cargo_env" || exit 1
+		[ "$loaded_index" = "$cargo_index_url" ] &&
+			[ "$loaded_provider" = cargo:token ] ||
+			client_fail 'environment file is outdated: run aegis-forgejo-client apply'
+		printf 'Bearer %s\n' "$login_token" |
+			cargo login --registry "$cargo_registry" ||
+			client_fail "cargo login failed for registry $cargo_registry"
+	fi
+	if [ -n "$npm_scope" ]; then
+		auth_prefix=//$host_name:$http_port/api/packages/$package_owner/npm/:_authToken=
+		begin_user_file "$npmrc_path" || exit 1
+		if [ -f "$npmrc_path" ]; then
+			LC_ALL=C awk -v prefix="$auth_prefix" \
+				'index($0, prefix) != 1 { print }' \
+				<"$npmrc_path" >"$client_pending" ||
+				client_fail "cannot read $npmrc_path"
+		fi
+		printf '%s%s\n' "$auth_prefix" "$login_token" >>"$client_pending" || exit 1
+		commit_user_file "$npmrc_path" 600 || exit 1
+		printf 'Updated npm credentials: %s\n' "$npmrc_path"
+	fi
+	login_token=
+}
+
+cmd_remove() {
+	acquire_client_lock || exit 1
+	validate_env_file || exit 1
+	old_url=$(read_env_value "$env_file" AEGIS_FORGEJO_URL)
+	old_registry=$(read_env_value "$env_file" AEGIS_FORGEJO_CARGO_REGISTRY)
+	if [ -z "$old_registry" ]; then
+		raw_suffix=$(read_env_cargo_suffix "$env_file")
+		if load_client_settings 2>/dev/null && [ -n "$cargo_registry" ]; then
+			if [ -z "$raw_suffix" ] ||
+				[ "$(cargo_env_suffix "$cargo_registry")" = "$raw_suffix" ]; then
+				old_registry=$cargo_registry
+			fi
+		fi
+		if [ -z "$old_registry" ] && [ -n "$raw_suffix" ]; then
+			old_registry=$(printf '%s\n' "$raw_suffix" |
+				LC_ALL=C tr '[:upper:]_' '[:lower:]-')
+		fi
+	fi
+
+	if [ -n "$old_url" ]; then
+		resolve_npmrc || exit 1
+		strip_npmrc_scopes "$npmrc_path" "$old_url" || exit 1
+		removed_npmrc=$npmrc_path
+	elif [ -n "${NPM_CONFIG_USERCONFIG:-}" ]; then
+		removed_npmrc=$NPM_CONFIG_USERCONFIG
+	elif [ -e "$default_xdg_npmrc" ] || [ -L "$default_xdg_npmrc" ]; then
+		removed_npmrc=$default_xdg_npmrc
+	else
+		removed_npmrc=$HOME/.npmrc
+	fi
+
+	rm -f -- "$env_file"
+	printf 'Kept credentials:\n'
+	printf '  npm token in %s (remove the //.../npm/:_authToken line manually)\n' \
+		"$removed_npmrc"
+	printf '  cargo token (remove with: cargo logout --registry %s)\n' \
+		"${old_registry:-<name>}"
+}
+
+cmd_check() {
+	load_client_settings || exit 1
+	[ -n "$package_owner" ] ||
+		client_fail "$aegis_forgejo_instance_file: PACKAGE_OWNER is not set"
+	[ -n "$npm_scope" ] ||
+		client_fail "$aegis_forgejo_instance_file: NPM_SCOPE is not set"
+	[ -n "$cargo_registry" ] ||
+		client_fail "$aegis_forgejo_instance_file: CARGO_REGISTRY is not set"
+	validate_env_file || exit 1
+	resolve_npmrc || exit 1
+
+	faults=0
+	checked_tools=0
+	if load_env_for_cargo "$cargo_env" 2>/dev/null &&
+		[ "$loaded_url" = "$instance_url" ] &&
+		[ "$loaded_index" = "$cargo_index_url" ] &&
+		[ "$loaded_provider" = cargo:token ]; then
+		printf 'valid: environment %s\n' "$env_file"
+	else
+		printf 'invalid: environment %s\n' "$env_file"
+		faults=$((faults + 1))
+	fi
+
+	for npm_tool in npm pnpm; do
+		if ! command -v "$npm_tool" >/dev/null 2>&1; then
+			printf 'skipped: %s (not installed)\n' "$npm_tool"
+			continue
+		fi
+		checked_tools=$((checked_tools + 1))
+		resolved=$(NPM_CONFIG_USERCONFIG=$npmrc_path \
+			"$npm_tool" config get "$npm_scope:registry" 2>/dev/null || true)
+		if [ "$resolved" = "$npm_url" ]; then
+			printf 'valid: %s %s -> %s\n' "$npm_tool" "$npm_scope" "$resolved"
+		else
+			printf 'invalid: %s %s -> %s (expected %s)\n' \
+				"$npm_tool" "$npm_scope" "${resolved:-unset}" "$npm_url"
+			faults=$((faults + 1))
+		fi
+	done
+
+	if command -v bun >/dev/null 2>&1; then
+		checked_tools=$((checked_tools + 1))
+		if bun_resolved=$(resolve_bun_scope "$npmrc_path" "$npm_scope") &&
+			[ "$bun_resolved" = "$npm_url" ]; then
+			printf 'valid: bun %s -> %s\n' "$npm_scope" "$bun_resolved"
+		else
+			printf 'invalid: bun %s -> %s (expected %s)\n' \
+				"$npm_scope" "${bun_resolved:-unset}" "$npm_url"
+			faults=$((faults + 1))
+		fi
+	else
+		printf 'skipped: bun (not installed)\n'
+	fi
+
+	if command -v cargo >/dev/null 2>&1; then
+		checked_tools=$((checked_tools + 1))
+		if [ "${loaded_index:-}" != "$cargo_index_url" ]; then
+			printf 'invalid: cargo %s -> %s (expected %s)\n' \
+				"$cargo_registry" "${loaded_index:-unset}" "$cargo_index_url"
+			faults=$((faults + 1))
+		elif [ "${loaded_provider:-}" != cargo:token ]; then
+			printf 'invalid: cargo %s credential provider -> %s (expected cargo:token)\n' \
+				"$cargo_registry" "${loaded_provider:-unset}"
+			faults=$((faults + 1))
+		else
+			printf 'valid: cargo %s -> %s\n' "$cargo_registry" "$loaded_index"
+		fi
+	else
+		printf 'skipped: cargo (not installed)\n'
+	fi
+
+	[ "$checked_tools" -gt 0 ] || client_fail 'no supported package managers found'
+	[ "$faults" -eq 0 ]
+}
+
+case $subcommand in
+	apply) cmd_apply ;;
+	login) cmd_login ;;
+	remove) cmd_remove ;;
+	check) cmd_check ;;
+esac

@@ -5,7 +5,8 @@
 : "${aegis_forgejo_instance_dir:?}"
 
 aegis_forgejo_instance_kinds='HOST_NAME:host_name HTTP_PORT:port
-BACKUP_KEEP:kept_count BACKUP_DIR:backup_dir'
+BACKUP_KEEP:kept_count ADMIN_NAME:name ADMIN_EMAIL:email PACKAGE_OWNER:name
+MIRROR_OWNER:name CARGO_REGISTRY:name NPM_SCOPE:scope BACKUP_DIR:backup_dir'
 aegis_forgejo_unset_keys=
 
 aegis_forgejo_kind_of() {
@@ -73,6 +74,7 @@ aegis_forgejo_backup_dir_fault() {
 }
 
 aegis_forgejo_value_fault() {
+	name_pattern='[A-Za-z0-9]([A-Za-z0-9_-]{0,38}[A-Za-z0-9])?'
 	label_pattern='[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?'
 	case $1 in
 		host_name)
@@ -91,6 +93,19 @@ aegis_forgejo_value_fault() {
 		kept_count)
 			aegis_forgejo_matches "$2" '[1-9][0-9]{0,5}' ||
 				printf 'must be an integer from 1 to 999999\n'
+			;;
+		name)
+			aegis_forgejo_matches "$2" "$name_pattern" ||
+				printf 'must use letters, digits, - and _ (1 to 40 chars)\n'
+			;;
+		email)
+			aegis_forgejo_matches "$2" \
+				"[A-Za-z0-9][A-Za-z0-9._%+-]*@$label_pattern(\.$label_pattern)+" ||
+				printf 'is not a valid email address\n'
+			;;
+		scope)
+			aegis_forgejo_matches "$2" '@[a-z0-9]([a-z0-9_-]{0,38}[a-z0-9])?' ||
+				printf 'must start with @ and use lowercase letters, digits, - and _\n'
 			;;
 		backup_dir) aegis_forgejo_backup_dir_fault "$2" ;;
 		*) printf 'has no validator\n' ;;
@@ -172,6 +187,11 @@ aegis_forgejo_load_instance_mode() {
 					*" $instance_key "*) ;;
 					*) continue ;;
 				esac
+			elif [ "$validate_mode" = client ]; then
+				case " $instance_required_keys PACKAGE_OWNER CARGO_REGISTRY NPM_SCOPE " in
+					*" $instance_key "*) ;;
+					*) continue ;;
+				esac
 			fi
 			instance_fault=$(aegis_forgejo_value_fault \
 				"${instance_pair#*:}" "$instance_value")
@@ -200,4 +220,8 @@ aegis_forgejo_load_instance() {
 
 aegis_forgejo_load_core_instance() {
 	aegis_forgejo_load_instance_mode defaults
+}
+
+aegis_forgejo_load_client_instance() {
+	aegis_forgejo_load_instance_mode client
 }
