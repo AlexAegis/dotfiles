@@ -8,9 +8,9 @@ pub mod session;
 pub mod tray;
 mod window;
 
+pub use display_text::MAX_TITLE_CHARACTERS;
 pub use prompt::{
-    Actions, EntryKind, Field, FieldValue, MAX_TITLE_CHARACTERS, Prompt, PromptDetails, ReadStatus,
-    Target,
+    Actions, EntryKind, Field, FieldValue, Prompt, PromptDetails, ReadStatus, Target,
 };
 pub use window::{
     Command, CommandHandle, CommandResult, CommandSender, Decision, Outcome, START_COMMAND,

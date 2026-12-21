@@ -1,13 +1,16 @@
 use std::sync::Arc;
 
-pub const MAX_TITLE_CHARACTERS: usize = 144;
-
 use crate::{
     display_text::user_text,
     question::Question,
     review::{DeclineDeadline, Judgment},
 };
 
+/// A prompt revision issued by one window. Clone the target from the displayed
+/// prompt when a gesture starts. An ID alone can refer to a later revision.
+///
+/// Equality compares the ID and revision bytes. A revision can change and then
+/// revert between updates. Use [`Target::same_issue`] to check continuity.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Target {
     id: String,
@@ -28,6 +31,9 @@ impl Target {
         &self.id
     }
 
+    /// True for clones of the same issued target. A fresh issue after an
+    /// interruption or an observed revision change has a new allocation,
+    /// even if the bytes match. Reconstructing the target loses this identity.
     #[must_use]
     pub fn same_issue(&self, other: &Self) -> bool {
         self.id == other.id && Arc::ptr_eq(&self.revision, &other.revision)

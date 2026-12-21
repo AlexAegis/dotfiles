@@ -12,7 +12,7 @@ use ratatui::{
 };
 use syntect::parsing::{ParseState, Scope, ScopeStack, SyntaxReference, SyntaxSet};
 
-use crate::display_text::visible_line;
+use crate::display_text::{line_diff, visible_line};
 
 /// Code with a longer line shows without colors: some syntaxes take
 /// seconds for one line of the longest request.
@@ -20,10 +20,6 @@ const LONGEST_COLORED_LINE: usize = 4096;
 /// The longest time that the colors of one piece of code take. The lines
 /// after it show without colors.
 pub const LONGEST_COLOR_TIME: Duration = Duration::from_millis(250);
-/// Above this product of the line counts of both texts without their common
-/// first and last lines, a diff shows those old lines and then those new
-/// ones, without a search for their common lines.
-const LONGEST_DIFF_TABLE: usize = 4_000_000;
 /// The paint of each kind of code. The innermost scope that a prefix fits
 /// sets the paint, by the first such prefix in this list. The colors are
 /// those of the terminal. A comment is dim and has no color: the dark gray
@@ -188,85 +184,18 @@ pub fn code_lines_with_clock(
 /// after a blank.
 #[must_use]
 pub fn diff_lines(old: &str, new: &str) -> Vec<Line<'static>> {
-    let old: Vec<&str> = old.split('\n').collect();
-    let new: Vec<&str> = new.split('\n').collect();
-    let start = old
-        .iter()
-        .zip(&new)
-        .take_while(|(old, new)| old == new)
-        .count();
-    let end = old[start..]
-        .iter()
-        .rev()
-        .zip(new[start..].iter().rev())
-        .take_while(|(old, new)| old == new)
-        .count();
-    let kept = |lines: &[&str]| -> Vec<Line<'static>> {
-        lines
-            .iter()
-            .map(|text| Line::from(painted(&format!(" {text}"), Style::new())))
-            .collect()
-    };
-    let mut lines = kept(&old[..start]);
-    for change in changes(&old[start..old.len() - end], &new[start..new.len() - end]) {
-        let (mark, text, style) = match change {
-            Change::Removed(text) => ('-', text, Style::new().fg(Color::Red)),
-            Change::Added(text) => ('+', text, Style::new().fg(Color::Green)),
-            Change::Kept(text) => (' ', text, Style::new()),
-        };
-        lines.push(Line::from(painted(&format!("{mark}{text}"), style)));
-    }
-    lines.extend(kept(&old[old.len() - end..]));
-    lines
+    line_diff(old, new)
+        .map(|(mark, text)| {
+            let style = match mark {
+                '-' => Style::new().fg(Color::Red),
+                '+' => Style::new().fg(Color::Green),
+                _ => Style::new(),
+            };
+            Line::from(painted(&format!("{mark}{text}"), style))
+        })
+        .collect()
 }
 
 fn painted(text: &str, style: Style) -> Span<'static> {
     Span::styled(visible_line(text), style)
-}
-
-enum Change<'a> {
-    Removed(&'a str),
-    Added(&'a str),
-    Kept(&'a str),
-}
-
-/// The changes from the old lines to the new ones, with the longest common
-/// run of lines kept.
-fn changes<'a>(old: &[&'a str], new: &[&'a str]) -> Vec<Change<'a>> {
-    if old.len().saturating_mul(new.len()) > LONGEST_DIFF_TABLE {
-        return old
-            .iter()
-            .map(|line| Change::Removed(line))
-            .chain(new.iter().map(|line| Change::Added(line)))
-            .collect();
-    }
-    let width = new.len() + 1;
-    let mut common = vec![0_u32; (old.len() + 1) * width];
-    for (i, old_line) in old.iter().enumerate().rev() {
-        for (j, new_line) in new.iter().enumerate().rev() {
-            common[i * width + j] = if old_line == new_line {
-                common[(i + 1) * width + j + 1] + 1
-            } else {
-                common[(i + 1) * width + j].max(common[i * width + j + 1])
-            };
-        }
-    }
-    let mut changes = Vec::new();
-    let (mut i, mut j) = (0, 0);
-    while i < old.len() || j < new.len() {
-        if i < old.len() && j < new.len() && old[i] == new[j] {
-            changes.push(Change::Kept(old[i]));
-            i += 1;
-            j += 1;
-        } else if j == new.len()
-            || (i < old.len() && common[(i + 1) * width + j] >= common[i * width + j + 1])
-        {
-            changes.push(Change::Removed(old[i]));
-            i += 1;
-        } else {
-            changes.push(Change::Added(new[j]));
-            j += 1;
-        }
-    }
-    changes
 }
