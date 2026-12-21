@@ -129,6 +129,24 @@ fn should_not_repeat_the_input_text_that_is_the_title() {
 }
 
 #[test]
+fn should_not_repeat_antigravity_tool_summary_that_is_the_title() {
+    let mut prompt = listed(
+        "1-1",
+        "agent",
+        "run_command",
+        &json!({ "CommandLine": "ls", "toolSummary": "List files" }),
+        None,
+    );
+    prompt.entry.host = "antigravity".to_owned();
+    prompt.entry.title = Some("List files".to_owned());
+    let (state, _) = state_with(vec![prompt]);
+    let lines = screen(&state, 5);
+    assert_shows(&lines, "││List files ");
+    assert_shows(&lines, "CommandLine: ls");
+    assert!(!lines.iter().any(|line| line.contains("toolSummary")));
+}
+
+#[test]
 fn should_show_a_command_of_many_lines_line_by_line() {
     let script = listed(
         "1-1",

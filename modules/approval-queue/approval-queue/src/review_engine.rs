@@ -12,7 +12,10 @@ const REVIEW_LIMIT_MILLIS: u64 = 125_000;
 
 pub(crate) enum ReviewEffect {
     Advance(JudgeEvent),
-    RequestSlot { offer_token: bool },
+    RequestSlot {
+        offer_token: bool,
+        require_open_list: bool,
+    },
     Approve(GivenVerdict),
 }
 
@@ -60,6 +63,7 @@ impl ReviewEngine {
             JudgeState::InReview { judging: false, .. } => {
                 return Some(ReviewEffect::RequestSlot {
                     offer_token: self.policy.approval == ApprovalScope::Once,
+                    require_open_list: self.policy.requires_open_list_to_judge(),
                 });
             }
             JudgeState::InReview { judging: true, .. } if elapsed >= REVIEW_LIMIT_MILLIS => {
@@ -105,6 +109,9 @@ impl ReviewEngine {
     }
 
     pub fn holds_back_no_list_grace(&self) -> bool {
+        if self.policy.requires_open_list_to_judge() {
+            return self.deadline().is_some();
+        }
         !self.state().is_final() || self.deadline().is_some()
     }
 

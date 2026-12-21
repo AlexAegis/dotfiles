@@ -266,8 +266,9 @@ For single-request rejection, the deadlines in `judge_deadlines.rs` count
 from the verdict time, even while no list is open.
 
 - `dangerous`: decline 12.5 s after the verdict.
-- `suspicious` in the modes `auto` and `bypassPermissions`: decline 65 s after
-  the verdict, a wait of 60 s and then 5 s. In other modes: no decline.
+- `suspicious` in the Claude Code modes `auto` and `bypassPermissions`: decline
+  65 s after the verdict, a wait of 60 s and then 5 s. In other modes and in
+  `antigravity`: no decline.
 - At a deadline, the service writes the decline through the hard link of
   `answers/<id>.json`, so the first answer wins. Its message names the judge,
   such as `The judge declined: <reason>`.
@@ -289,11 +290,14 @@ The grace of a `list_only` prompt, see [Requests](readme.md#requests):
 
 - Starts only when the judge state is final and no deadline of the judge runs.
   `none` counts as final. From then on it counts as today.
+- Exception for manual `antigravity` prompts (requests not eligible for
+  one-time approval). Without an open list, they take no judge slot and start
+  the 3 s grace at once unless a `dangerous` decline deadline runs.
 - A running deadline ends the prompt, also with no list open.
 - A `list_only` question dialog has no `judge` field: `No list is open` at 3 s,
   as today.
 - A `list_only` prompt of an old hook: `No list is open` at 5 s, the window of
-  2 s and then the grace of 3 s.
+  2 s and then the grace of 3 s (3 s for manual `antigravity`).
 
 ## Title
 
@@ -722,7 +726,8 @@ New reviews use these controls. A fill requires a decline deadline.
   [Notify](readme.md#notify).
 - Waiting for a final verdict would delay the ping by up to 157 s.
 - A `list_only` prompt without an open list waits through the review, because
-  its grace starts later.
+  its grace starts later. Manual `antigravity` prompts are an exception and
+  start the grace at once.
 
 ### Modules
 

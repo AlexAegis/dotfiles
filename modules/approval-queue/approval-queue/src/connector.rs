@@ -9,6 +9,8 @@ use crate::{
     review_policy::{ApprovalScope, ReviewPolicy},
 };
 
+mod antigravity;
+
 const SANDBOX_SHELL: &str = "OpenCode: shell (sandbox)";
 const HOST_SHELL: &str = "OpenCode: shell (host)";
 
@@ -17,6 +19,7 @@ impl Entry {
         match self.host.as_str() {
             "claude-code" => claude_code(&self.mode, &self.tool, &self.input),
             "opencode" => opencode(&self.mode, &self.tool, &self.input),
+            "antigravity" => antigravity::policy(&self.mode, &self.tool, &self.input, &self.folder),
             #[cfg(test)]
             "test-shell" => test_connector::policy(self),
             _ => ReviewPolicy::MANUAL,
@@ -37,6 +40,11 @@ impl Entry {
     }
 
     pub(crate) fn summary(&self) -> serde_json::Result<String> {
+        if self.host == "antigravity"
+            && let Some(text) = antigravity::summary(&self.tool, &self.input)
+        {
+            return Ok(text);
+        }
         self.nested_command()
             .or_else(|| {
                 ["command", "file_path"]
@@ -47,6 +55,9 @@ impl Entry {
     }
 
     pub(crate) fn fields(&self) -> Vec<Field> {
+        if self.host == "antigravity" {
+            return antigravity::fields(&self.tool, &self.input);
+        }
         let text = |name: &str| self.input.get(name).and_then(Value::as_str);
         let edit = self.tool == "Edit"
             && !self.input.contains_key("change")
@@ -130,15 +141,82 @@ fn shell_command(input: &Map<String, Value>) -> Option<&str> {
     input.get("arguments")?.get("command")?.as_str()
 }
 
-fn is_bound_host_command(command: &str) -> bool {
-    if command.contains([';', '&', '|', '<', '>', '`', '$', '\n', '\r']) {
+const SHELL_METACHARS: [char; 18] = [
+    ';', '&', '|', '<', '>', '`', '$', '\\', '{', '}', '*', '?', '[', ']', '(', ')', '\'', '"',
+];
+
+fn has_forbidden_shell_chars(command: &str) -> bool {
+    command
+        .bytes()
+        .any(|byte| (byte < b' ' && byte != b'\t') || byte == 0x7f)
+        || command.contains(SHELL_METACHARS)
+}
+
+fn has_assignment_tilde(word: &str) -> bool {
+    let Some((name, value)) = word.split_once('=') else {
+        return false;
+    };
+    let name = name.strip_suffix('+').unwrap_or(name);
+    let mut chars = name.chars();
+    let valid_name = chars
+        .next()
+        .is_some_and(|ch| ch.is_ascii_alphabetic() || ch == '_')
+        && chars.all(|ch| ch.is_ascii_alphanumeric() || ch == '_');
+    valid_name && (value.starts_with('~') || value.contains(":~"))
+}
+
+fn is_plain_host_arg(word: &str) -> bool {
+    !word.is_empty() && !word.starts_with(['#', '~']) && !has_assignment_tilde(word)
+}
+
+fn is_plain_git_dir(path: &str) -> bool {
+    is_plain_host_arg(path) && !path.starts_with('-')
+}
+
+fn is_forbidden_push_arg(word: &str) -> bool {
+    if !is_plain_host_arg(word) {
+        return true;
+    }
+    let name = word.split('=').next().unwrap_or(word);
+    let option = name
+        .strip_prefix("--no-")
+        .or_else(|| name.strip_prefix("--"));
+    option.is_some_and(|opt| {
+        !opt.is_empty() && ("exec".starts_with(opt) || "receive-pack".starts_with(opt))
+    })
+}
+
+pub(super) fn is_bound_host_command(command: &str) -> bool {
+    if has_forbidden_shell_chars(command) {
         return false;
     }
-    let mut words = command.split_ascii_whitespace();
-    matches!(
-        (words.next(), words.next()),
-        (Some("aegis_worktree"), Some("remove")) | (Some("git"), Some("push"))
-    )
+    let mut words = command.split([' ', '\t']).filter(|part| !part.is_empty());
+    match words.next() {
+        Some("aegis_worktree") => words.next() == Some("remove") && words.all(is_plain_host_arg),
+        Some("git") => {
+            let mut next = words.next();
+            while let Some(flag) = next {
+                if flag == "-C" {
+                    let Some(path) = words.next() else {
+                        return false;
+                    };
+                    if !is_plain_git_dir(path) {
+                        return false;
+                    }
+                    next = words.next();
+                } else if let Some(path) = flag.strip_prefix("-C") {
+                    if !is_plain_git_dir(path) {
+                        return false;
+                    }
+                    next = words.next();
+                } else {
+                    break;
+                }
+            }
+            next == Some("push") && words.all(|word| !is_forbidden_push_arg(word))
+        }
+        _ => false,
+    }
 }
 
 fn bound_shell(tool: &str, input: &Map<String, Value>) -> bool {

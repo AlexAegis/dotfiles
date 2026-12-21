@@ -53,6 +53,10 @@ fn should_approve_the_same_delegated_call_once_with_either_rejection_scope() {
         (shell("safe-once"), true),
         (host_shell("safe-once", "git push origin feat"), true),
         (
+            host_shell("safe-once", "git -C /project/wt push origin feat"),
+            true,
+        ),
+        (
             host_shell("safe-once", "aegis_worktree remove /project/wt"),
             true,
         ),
@@ -135,7 +139,14 @@ fn should_require_the_complete_opencode_shell_envelope() {
     for command in [
         "pwd",
         "aegis_worktree list",
+        "aegis_worktree remove ~-",
+        "aegis_worktree remove foo+=~/wt",
         "git checkout feat",
+        "git -C /tmp\\ push reset --hard",
+        "git -C {/tmp,-c,core.fsmonitor=evil,status} push",
+        "git push origin feat #comment",
+        "git push --receive-pack=evil /local HEAD",
+        "git push --exec=evil /local HEAD",
         "git push origin feat && id",
     ] {
         let queue = Queue::new();

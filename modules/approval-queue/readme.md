@@ -73,8 +73,9 @@ right one.
     the session waits for and the count of the others.
 - Right: the selected prompt in full: user, harness, permission mode, session,
   folder, the reason of a guard hook that asked, the state of the judge, the
-  title and the input of the tool. A `description` of the input that equals
-  the title is not shown again. The border counts the lines above and below.
+  title and the input of the tool. A `description` or `toolSummary` of the
+  input that equals the title is not shown again. The border counts the lines
+  above and below.
   With no prompt: `No prompt waits`, or, while the queue is stopped, first the
   command that starts it, so that a small pane still shows it.
   - A verdict shows as a badge of 3 lines in the upper-right corner, one line
@@ -104,12 +105,17 @@ right one.
     inside). `d` or Enter on the focused `Dismiss` button dismisses it locally
     with the same key-release and focus-loss rules as prompt answers. `a` and
     `m` show a notice instead.
-  - Shell commands have the colors of a shell script.
-  - The content of a `Write` call has the colors of the language that the
-    extension of its file names, from the default syntaxes of `syntect`. A
-    TypeScript file has the colors of JavaScript. The content of a file with
-    another extension, or without one, has no colors.
-  - The two texts of an `Edit` call show as one diff under `change`: `-` and red
+  - Shell commands (`Bash`, OpenCode shell tools and Antigravity
+    `run_command`) have the colors of a shell script. An Antigravity
+    `run_command` outside the sandbox also shows `sandbox: Run outside sandbox`.
+  - The content of `Write` and Antigravity `write_file` / `write_to_file` calls
+    has the colors of the language that the extension of its file names, from
+    the default syntaxes of `syntect`. A TypeScript file has the colors of
+    JavaScript. The content of a file with another extension, or without one,
+    has no colors.
+  - The two texts of `Edit` and Antigravity `edit_file` (`Target`/`Replacement`
+    or `Edits`), `replace_file_content` and `multi_replace_file_content` calls
+    show as diffs under `change` (or numbered `change N` entries): `-` and red
     for a line of only the old text, `+` and green for a line of only the new
     one. A line of both texts shows after a blank. When the product of the line
     counts of both texts without their common first and last lines is above
@@ -519,8 +525,11 @@ The judge can answer eligible prompts even without an open list. After 3
 seconds without a list, the service returns `{"error":"No list is open"}` for
 an unanswered prompt. The hook ends and the terminal shows the prompt.
 For a permission prompt, the 3 seconds start only when the judge state is
-final and no decline deadline runs. A permission prompt without a judge gets
-the reply after 5 seconds, including the 2-second wait for `started`.
+final and no decline deadline runs. Without a judge, it gets the reply after
+5 seconds, including the 2-second wait for `started`. Manual `antigravity`
+prompts (requests not eligible for one-time approval) are an exception.
+Without an open list, they take no judge slot and return `No list is open`
+after 3 seconds unless a `dangerous` decline deadline runs.
 
 `user` has the form of an account name: lowercase letters, digits, `_` and `-`.
 The service compares it with the sender of the connection. It refuses the name
@@ -580,16 +589,28 @@ The service offers one-time approval in these cases:
 - `claude-code`: a nonblank `Bash` command in `auto` mode.
 - `opencode`: a bound `OpenCode: shell (sandbox)` (`execution.mode` `sandbox`)
   or `OpenCode: shell (host)` (`execution.mode` `host`, plain
-  `aegis_worktree remove` or `git push` without shell metacharacters) request in
-  `safe-once` mode. The action must be `aegis_hook_ask` (so
-  `aegis_unsandboxed_shell` stays manual). The sole resource must match the full
-  nonblank command. `execution.cwd` must be an absolute working directory. The
-  connector checks the native call and execution plan.
+  `aegis_worktree remove` or `git [-C <path>] push` without shell
+  metacharacters) request in `safe-once` mode. The action must be
+  `aegis_hook_ask` (so `aegis_unsandboxed_shell` stays manual). The sole
+  resource must match the full nonblank command. `execution.cwd` must be an
+  absolute working directory. The connector checks the native call and
+  execution plan.
+- `antigravity`: a `run_command` request in `safe-once` mode with a nonblank
+  NUL-free `CommandLine`, an absolute NUL-free `folder` and an absent or
+  absolute NUL-free `Cwd`. `BypassSandbox` must be absent or boolean.
+  `execution.mode` must be `sandbox` (with `BypassSandbox` and `bound_host`
+  absent or `false`) or `host` with `bound_host: true` for plain
+  `aegis_worktree remove` or `git [-C <path>] push` without shell
+  metacharacters. File edits, reads and `review` mode stay manual.
 
 For `opencode`, `go` includes `manual_decline: true` even with a token.
 Rejection can affect other requests in the same message. `review` uses the
 same controls as `safe-once` without a token. Legacy `default` reviews keep
 both buttons active until the owner answers.
+
+For `antigravity`, `go` omits `manual_decline`: single-call rejection leaves
+sibling tool calls independent. `dangerous` verdicts decline after
+12.5 seconds. `suspicious` verdicts stay manual.
 
 States and controls for new reviews. Fills apply only to timed declines:
 
@@ -610,11 +631,12 @@ States and controls for new reviews. Fills apply only to timed declines:
 - A prompt without a judge, such as one of a hook before the judge, has the
   state `none` after the 2 seconds, with active buttons.
 
-Deadlines for single-request declines (`claude-code`), from the verdict time,
-even when no list is open:
+Deadlines for single-request declines (`claude-code` and `antigravity`), from
+the verdict time, even when no list is open:
 
 - `dangerous`: the service declines the prompt after 12.5 seconds.
-- `suspicious` in the auto modes: the service declines it after 65 seconds.
+- `suspicious` in the `claude-code` auto modes: the service declines it after
+  65 seconds.
 - The decline is an answer file with the message
   `The judge declined: <reason>`, or `The judge declined` for an empty reason.
   The first answer applies: an answer of the owner before the deadline wins.

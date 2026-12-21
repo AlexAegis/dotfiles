@@ -11,6 +11,7 @@ const APPROVAL_DELAY_MILLIS: u64 = 10_000;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ApprovalScope {
     Manual,
+    ManualWhenListOpen,
     Once,
 }
 
@@ -29,6 +30,10 @@ impl ReviewPolicy {
         batch_rejection: false,
         legacy_controls: false,
     };
+
+    pub fn requires_open_list_to_judge(self) -> bool {
+        self.approval == ApprovalScope::ManualWhenListOpen
+    }
 
     pub fn go(self, token: Option<u128>) -> ServiceLine {
         if self.batch_rejection {

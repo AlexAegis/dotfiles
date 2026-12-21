@@ -259,3 +259,29 @@ fn should_hold_back_the_no_list_grace_until_the_review_ends_without_a_deadline()
     review.take_line(Some(verdict(Verdict::Suspicious)), at(300));
     assert!(!review.holds_back_no_list_grace());
 }
+
+#[test]
+fn should_withhold_judge_slot_for_closed_list_manual_antigravity_and_acquire_when_list_opens() {
+    let (_runtime_folder, queue) = queue();
+    let mut prompt = entry("run_command");
+    prompt.host = "antigravity".into();
+    prompt.mode = "review".into();
+    prompt.list_only = true;
+    prompt.judge = Some(Judgment {
+        state: JudgeState::Waiting,
+        at: ADDED,
+    });
+    let waiting = queue.add(&prompt).unwrap();
+    let mut review = JudgeReview::of(&queue, waiting.id(), &prompt, 0);
+    assert!(!review.holds_back_no_list_grace());
+    assert_eq!(
+        review.take_line(Some(JudgeLine::Started), at(100)),
+        [ServiceLine::Accepted]
+    );
+    assert!(!review.holds_back_no_list_grace());
+    assert_eq!(review.tick(at(200)), []);
+    assert!(!review.holds_slot());
+    let _open = queue.open_list().unwrap();
+    assert_eq!(review.tick(at(300)), [ServiceLine::Go]);
+    assert!(review.holds_slot());
+}

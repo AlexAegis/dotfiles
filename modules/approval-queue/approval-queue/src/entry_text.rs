@@ -197,7 +197,8 @@ pub(crate) fn detail(entry: &PromptDetails, has_badge_column: bool) -> (Vec<Line
         let name = visible_line(&field.name);
         match &field.value {
             FieldValue::Text(text)
-                if field.name == "description" && visible_line(text) == title => {}
+                if matches!(field.name.as_str(), "description" | "toolSummary")
+                    && visible_line(text) == title => {}
             FieldValue::Text(text) => {
                 let mut field = Vec::new();
                 push_field(&mut field, &name, text);

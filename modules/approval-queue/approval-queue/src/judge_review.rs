@@ -203,7 +203,16 @@ impl<'a> JudgeReview<'a> {
         lines: &mut Vec<ServiceLine>,
     ) {
         let (event, token) = match effect {
-            ReviewEffect::RequestSlot { offer_token } => {
+            ReviewEffect::RequestSlot {
+                offer_token,
+                require_open_list,
+            } => {
+                if require_open_list
+                    && self.request.list_only
+                    && !self.queue.has_open_list().unwrap_or(false)
+                {
+                    return;
+                }
                 let Some(slot) = self.queue.take_judge_slot() else {
                     return;
                 };
