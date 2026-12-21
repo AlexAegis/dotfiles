@@ -4,7 +4,7 @@ set -e
 
 root=$(cd "$(dirname "$0")/.." && pwd)
 tmp=$(mktemp -d)
-trap 'rm -rf -- "${tmp:?}"' EXIT
+trap 'trap "" HUP INT TERM; rm -rf -- "${tmp:?}"' EXIT
 trap 'trap "" HUP INT TERM; exit 1' HUP INT TERM
 
 git -C "$root" -c core.quotePath=false ls-files --stage >"$tmp/stage"
@@ -62,6 +62,26 @@ while IFS="$(printf '\t')" read -r path name; do
 		failures=$((failures + 1))
 	fi
 done <"$tmp/gm-pairs"
+
+if ! git -C "$root" config --file .gitmodules --get-regexp \
+	'^submodule\..*\.ignore$' >"$tmp/ignore"; then
+	printf 'FAIL: missing or unreadable submodule ignore settings\n' >&2
+	exit 1
+fi
+LC_ALL=C sort "$tmp/ignore" >"$tmp/actual"
+for path in modules/ai-prompts modules/pont; do
+	name=$(awk -F '\t' -v path="$path" '$1 == path { print $2 }' "$tmp/gm-pairs")
+	[ -n "$name" ] || {
+		printf 'FAIL: missing submodule at %s\n' "$path" >&2
+		exit 1
+	}
+	printf 'submodule.%s.ignore all\n' "$name"
+done >"$tmp/keys"
+LC_ALL=C sort "$tmp/keys" >"$tmp/expected"
+if ! diff -u "$tmp/expected" "$tmp/actual"; then
+	printf 'FAIL: unexpected submodule ignore settings\n' >&2
+	failures=$((failures + 1))
+fi
 
 if [ "$failures" -ne 0 ]; then
 	printf '%s .gitmodules check(s) failed\n' "$failures" >&2

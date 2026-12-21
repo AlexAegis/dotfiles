@@ -5,7 +5,7 @@ set -e
 root=$(cd "$(dirname "$0")/.." && pwd)
 script="$root/modules/pont-extra/XDG_BIN_HOME.pont-extra/pontupgrade"
 tmp=$(mktemp -d)
-trap 'rm -rf -- "${tmp:?}"' EXIT
+trap 'trap "" HUP INT TERM; rm -rf -- "${tmp:?}"' EXIT
 trap 'trap "" HUP INT TERM; exit 1' HUP INT TERM
 
 mkdir -p "$tmp/bin" "$tmp/bin/dir-hook"

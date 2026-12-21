@@ -2,6 +2,7 @@
 	path = modules/pont
 	url = https://www.github.com/AlexAegis/pont
 	branch = master
+	ignore = all
 [submodule "modules/wallpapers"]
 	path = modules/wallpapers
 	url = https://www.github.com/AlexAegis/wallpapers
@@ -26,3 +27,4 @@
 	path = modules/ai-prompts
 	url = git@github.com:AlexAegis/ai-prompts.git
 	branch = master
+	ignore = all
