@@ -34,6 +34,7 @@ regex-automata = { version = "=0.4.18", default-features = false, features = [
     "meta",
     "unicode-gencat",
 ] }
+rune = { git = "https://github.com/anomalyco/rune", branch = "dev", default-features = false }
 rustix = { version = "1.1.6", features = ["net", "process"] }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
@@ -56,6 +57,12 @@ workspace = true
 default = ["tui", "tray"]
 tui = ["dep:command_center_tui"]
 tray = ["dep:command_center_tray"]
+rune = ["dep:command_center_rune"]
+rune-devtools = ["rune", "command_center_rune/devtools", "dep:rune"]
+
+[[bin]]
+name = "aegis_command_center_rune"
+required-features = ["rune"]
 
 [[bin]]
 name = "aegis_command_center"
@@ -67,8 +74,10 @@ required-features = ["tray"]
 
 [dependencies]
 command_center_backend.workspace = true
+command_center_rune = { path = "crates/command_center_rune", optional = true }
 command_center_tui = { path = "crates/command_center_tui", optional = true }
 command_center_tray = { path = "crates/command_center_tray", optional = true }
+rune = { workspace = true, optional = true }
 
 [dev-dependencies]
 anyhow.workspace = true
@@ -274,6 +283,10 @@ required-features = ["tui"]
 [[test]]
 name = "review_effects_test"
 required-features = ["tui"]
+
+[[test]]
+name = "rune_projection_test"
+required-features = ["rune-devtools"]
 
 [[test]]
 name = "service_questions_test"
