@@ -1,8 +1,12 @@
 # shellcheck shell=sh
 
 : "${aegis_forgejo_example_file:?}" "${aegis_forgejo_instance_file:?}"
+: "${aegis_forgejo_work_dir:?}" "${aegis_forgejo_config_dir:?}"
+: "${aegis_forgejo_instance_dir:?}"
 
-aegis_forgejo_instance_kinds='HOST_NAME:host_name HTTP_PORT:port'
+aegis_forgejo_instance_kinds='HOST_NAME:host_name HTTP_PORT:port
+BACKUP_KEEP:kept_count BACKUP_DIR:backup_dir'
+aegis_forgejo_unset_keys=
 
 aegis_forgejo_kind_of() {
 	for instance_pair in $aegis_forgejo_instance_kinds; do
@@ -14,8 +18,58 @@ aegis_forgejo_kind_of() {
 	return 1
 }
 
+aegis_forgejo_newline='
+'
+
 aegis_forgejo_matches() {
+	case $1 in
+		*"$aegis_forgejo_newline"*) return 1 ;;
+	esac
 	printf '%s\n' "$1" | LC_ALL=C grep -Eqx -- "$2"
+}
+
+aegis_forgejo_resolved_dir() {
+	[ -d "$1" ] && readlink -e -- "$1"
+}
+
+aegis_forgejo_backup_dir_fault() {
+	case $1 in
+		/*) ;;
+		*)
+			printf 'is not an absolute path\n'
+			return 0
+			;;
+	esac
+	backup_dir_resolved=$(aegis_forgejo_resolved_dir "$1") || {
+		printf 'does not exist or is not a directory\n'
+		return 0
+	}
+	if [ "$backup_dir_resolved" = / ]; then
+		printf 'must not be /\n'
+		return 0
+	fi
+	for saved_dir in "$aegis_forgejo_work_dir" "$aegis_forgejo_config_dir" \
+		"$aegis_forgejo_instance_dir"; do
+		saved_resolved=$(readlink -m -- "$saved_dir") || {
+			printf 'cannot resolve backed-up directory %s\n' "$saved_dir"
+			return 0
+		}
+		case "$backup_dir_resolved/" in
+			"$saved_resolved"/*)
+				printf 'must not be inside backed-up directory %s\n' \
+					"$saved_resolved"
+				return 0
+				;;
+		esac
+		case "$saved_resolved/" in
+			"$backup_dir_resolved"/*)
+				printf 'must not contain backed-up directory %s\n' \
+					"$saved_resolved"
+				return 0
+				;;
+		esac
+	done
+	return 0
 }
 
 aegis_forgejo_value_fault() {
@@ -34,6 +88,11 @@ aegis_forgejo_value_fault() {
 				printf 'must be a port between 1024 and 65535\n'
 			fi
 			;;
+		kept_count)
+			aegis_forgejo_matches "$2" '[1-9][0-9]{0,5}' ||
+				printf 'must be an integer from 1 to 999999\n'
+			;;
+		backup_dir) aegis_forgejo_backup_dir_fault "$2" ;;
 		*) printf 'has no validator\n' ;;
 	esac
 	return 0
@@ -66,7 +125,18 @@ aegis_forgejo_instance_value() {
 	eval "printf '%s\\n' \"\$aegis_forgejo_instance_$1\""
 }
 
-aegis_forgejo_load_instance() {
+aegis_forgejo_require_instance_value() {
+	required_value=$(aegis_forgejo_instance_value "$1") || return 1
+	if [ -z "$required_value" ]; then
+		aegis_forgejo_error "$aegis_forgejo_instance_file: $1 is not set"
+		return 1
+	fi
+	printf '%s\n' "$required_value"
+}
+
+aegis_forgejo_load_instance_mode() {
+	validate_mode=$1
+	aegis_forgejo_unset_keys=
 	for instance_source in "$aegis_forgejo_example_file" \
 		"$aegis_forgejo_instance_file"; do
 		[ -r "$instance_source" ] || {
@@ -78,13 +148,18 @@ aegis_forgejo_load_instance() {
 		unset "aegis_forgejo_instance_${instance_pair%%:*}"
 	done
 	aegis_forgejo_read_instance_file "$aegis_forgejo_example_file" || return 1
+	instance_required_keys=
 	for instance_pair in $aegis_forgejo_instance_kinds; do
-		eval "instance_key_state=\${aegis_forgejo_instance_${instance_pair%%:*}+set}"
+		instance_key=${instance_pair%%:*}
+		eval "instance_key_state=\${aegis_forgejo_instance_$instance_key+set}
+			instance_value=\${aegis_forgejo_instance_$instance_key-}"
 		[ -n "$instance_key_state" ] || {
 			aegis_forgejo_error \
-				"$aegis_forgejo_example_file: missing default for ${instance_pair%%:*}"
+				"$aegis_forgejo_example_file: missing default for $instance_key"
 			return 1
 		}
+		[ -z "$instance_value" ] ||
+			instance_required_keys="$instance_required_keys $instance_key"
 	done
 	aegis_forgejo_read_instance_file "$aegis_forgejo_instance_file" || return 1
 	instance_fault_count=0
@@ -92,11 +167,23 @@ aegis_forgejo_load_instance() {
 		instance_key=${instance_pair%%:*}
 		eval "instance_value=\$aegis_forgejo_instance_$instance_key"
 		if [ -n "$instance_value" ]; then
+			if [ "$validate_mode" = defaults ]; then
+				case " $instance_required_keys " in
+					*" $instance_key "*) ;;
+					*) continue ;;
+				esac
+			fi
 			instance_fault=$(aegis_forgejo_value_fault \
 				"${instance_pair#*:}" "$instance_value")
 			instance_fault=${instance_fault:+$instance_fault: $instance_value}
 		else
-			instance_fault='is empty'
+			case " $instance_required_keys " in
+				*" $instance_key "*) instance_fault='is empty' ;;
+				*)
+					instance_fault=
+					aegis_forgejo_unset_keys="$aegis_forgejo_unset_keys $instance_key"
+					;;
+			esac
 		fi
 		[ -z "$instance_fault" ] || {
 			aegis_forgejo_error \
@@ -105,4 +192,12 @@ aegis_forgejo_load_instance() {
 		}
 	done
 	[ "$instance_fault_count" -eq 0 ]
+}
+
+aegis_forgejo_load_instance() {
+	aegis_forgejo_load_instance_mode all
+}
+
+aegis_forgejo_load_core_instance() {
+	aegis_forgejo_load_instance_mode defaults
 }

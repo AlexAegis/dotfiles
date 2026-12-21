@@ -18,6 +18,24 @@ trap 'trap "" HUP INT TERM; rm -rf -- "${scratch:?}"' EXIT
 trap 'trap "" HUP INT TERM; exit 1' HUP INT TERM
 command_output=$scratch/command-output
 
+git rev-parse --local-env-vars >"$scratch/git-vars" 2>/dev/null || :
+while IFS= read -r git_var; do
+	[ -n "$git_var" ] || continue
+	unset "$git_var"
+done <"$scratch/git-vars"
+unset GIT_CEILING_DIRECTORIES GIT_AUTHOR_NAME GIT_AUTHOR_EMAIL \
+	GIT_AUTHOR_DATE GIT_COMMITTER_NAME GIT_COMMITTER_EMAIL GIT_COMMITTER_DATE
+mkdir -p "$scratch/git-home" "$scratch/git-config" || exit 1
+
+run_isolated_git() {
+	env "HOME=$scratch/git-home" "XDG_CONFIG_HOME=$scratch/git-config" \
+		GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null \
+		GIT_CONFIG_NOSYSTEM=1 \
+		GIT_AUTHOR_NAME=test GIT_AUTHOR_EMAIL=test@example.invalid \
+		GIT_COMMITTER_NAME=test GIT_COMMITTER_EMAIL=test@example.invalid \
+		git -c commit.gpgsign=false "$@"
+}
+
 pass() {
 	printf 'ok: %s\n' "$1"
 }
@@ -82,28 +100,87 @@ make_empty_host() {
 		"$host_root/usr/bin" || exit 1
 	: >"$host_log" || exit 1
 	write_stub "$host_bin/systemctl" <<'EOF'
+if [ "${1:-}" = --user ]; then
+	shift
+fi
 case $1 in
-	is-active) exit "$(stub_value service-active-status 3)" ;;
-	is-enabled) exit "$(stub_value unit-enabled-status 0)" ;;
+	is-active)
+		unit=${3:-${2:-}}
+		if [ -f "$stub_host/stubs/active-$unit" ]; then
+			exit "$(cat "$stub_host/stubs/active-$unit")"
+		fi
+		exit "$(stub_value service-active-status 3)"
+		;;
+	is-enabled)
+		unit=${3:-${2:-}}
+		if [ -f "$stub_host/stubs/enabled-$unit" ]; then
+			exit "$(cat "$stub_host/stubs/enabled-$unit")"
+		fi
+		exit "$(stub_value unit-enabled-status 0)"
+		;;
 	show)
+		if [ -f "$stub_host/stubs/show-fail-once" ]; then
+			rm -f -- "$stub_host/stubs/show-fail-once"
+			exit 1
+		fi
 		case " $* " in
 			*' LoadState '*) stub_value unit-load-state loaded ;;
 			*' ExecMainStartTimestamp '*) stub_value service-started-at '' ;;
+			*' InvocationID '*) stub_value invocation-id '' ;;
 		esac
 		;;
-	enable | start | restart | disable) exit "$(stub_value "$1-status" 0)" ;;
+	start)
+		if [ -f "$stub_host/stubs/check-lock-on-start" ]; then
+			if flock -n "$stub_root/run/aegis-forgejo.lock" true 2>/dev/null; then
+				printf 'lock-free-on-start\n' >>"$stub_host/commands.log"
+			else
+				printf 'lock-held-on-start\n' >>"$stub_host/commands.log"
+			fi
+		fi
+		if [ -f "$stub_host/stubs/next-invocation-id" ]; then
+			cp "$stub_host/stubs/next-invocation-id" \
+				"$stub_host/stubs/invocation-id"
+		fi
+		exit "$(stub_value start-status 0)"
+		;;
+	disable)
+		if [ -f "$stub_host/stubs/update-enabled-on-disable" ]; then
+			unit=${3:-${2:-}}
+			[ -z "$unit" ] || printf '1\n' >"$stub_host/stubs/enabled-$unit"
+		fi
+		exit "$(stub_value disable-status 0)"
+		;;
+	stop)
+		if [ -f "$stub_host/stubs/resume-on-stop-backup" ] &&
+			[ "${2:-}" = aegis-forgejo-backup.service ]; then
+			"$stub_root/usr/local/libexec/aegis-forgejo/resume.sh" || exit $?
+		fi
+		exit "$(stub_value stop-status 0)"
+		;;
+	daemon-reload | enable | restart | reset-failed)
+		exit "$(stub_value "$1-status" 0)"
+		;;
 esac
 EOF
 	write_stub "$host_bin/systemd-tmpfiles" <<'EOF'
 [ "$(stub_value tmpfiles-status 0)" -eq 0 ] || exit 1
 mkdir -p "$stub_root/var/lib/aegis-forgejo"
-: >>"$stub_root/run/aegis-forgejo.lock"
+chmod 755 "$stub_root/var/lib/aegis-forgejo"
+(umask 077 && : >>"$stub_root/run/aegis-forgejo.lock")
+chmod 600 "$stub_root/run/aegis-forgejo.lock"
 EOF
 	write_stub "$host_bin/curl" <<'EOF'
 exit "$(stub_value curl-status 0)"
 EOF
 	write_stub "$host_bin/pacman" <<'EOF'
 exit "$(stub_value pacman-status 0)"
+EOF
+	write_stub "$host_bin/journalctl" <<'EOF'
+stub_value journal-output ''
+exit "$(stub_value journalctl-status 0)"
+EOF
+	write_stub "$host_bin/notify-send" <<'EOF'
+exit "$(stub_value notify-status 0)"
 EOF
 	write_stub "$host_root/usr/bin/forgejo" <<'EOF'
 [ "$1 $2" = 'generate secret' ] || exit 2
@@ -120,7 +197,8 @@ EOF
 
 run_in_host() {
 	env "PATH=$host_bin:$PATH" "AEGIS_FORGEJO_TEST_ROOT=$host_root" \
-		AEGIS_FORGEJO_TEST_HEALTH_WAIT_SECONDS=1 "$@"
+		AEGIS_FORGEJO_TEST_HEALTH_WAIT_SECONDS=1 \
+		AEGIS_FORGEJO_TEST_LOCK_WAIT_SECONDS=1 "$@"
 }
 
 make_host() {
@@ -130,6 +208,10 @@ make_host() {
 
 aegis_forgejo() {
 	run_in_host "$host_root/usr/local/bin/aegis-forgejo" "$@"
+}
+
+aegis_forgejo_health() {
+	run_in_host "$host_root/usr/local/bin/aegis-forgejo-health" "$@"
 }
 
 run_job() {

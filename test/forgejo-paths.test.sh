@@ -33,13 +33,15 @@ value_of() {
 
 test_non_root_honors_test_root() {
 	paths=$(print_paths "AEGIS_FORGEJO_TEST_ROOT=$test_root" \
-		AEGIS_FORGEJO_TEST_HEALTH_WAIT_SECONDS=7) || exit 1
+		AEGIS_FORGEJO_TEST_HEALTH_WAIT_SECONDS=7 \
+		AEGIS_FORGEJO_TEST_LOCK_WAIT_SECONDS=5 \
+		AEGIS_FORGEJO_TEST_STAMP_MAX_AGE_SECONDS=60) || exit 1
 	prefixed_paths=$(printf '%s\n' "$paths" | grep -E "$path_names" |
 		grep -v '^aegis_forgejo_root_dir=')
 	path_count=$(printf '%s\n' "$prefixed_paths" | grep -c . || true)
 	outside_count=$(printf '%s\n' "$prefixed_paths" |
 		grep -cvF -- "$test_root/" || true)
-	if [ "$path_count" -ge 15 ] && [ "$outside_count" -eq 0 ] &&
+	if [ "$path_count" -ge 16 ] && [ "$outside_count" -eq 0 ] &&
 		[ "$(value_of "$paths" root_dir)" = "$test_root" ]; then
 		pass "all $path_count managed paths are prefixed under AEGIS_FORGEJO_TEST_ROOT"
 	else
@@ -51,6 +53,10 @@ test_non_root_honors_test_root() {
 		"$(id -un):$(id -un)"
 	expect 'non-root test root honors AEGIS_FORGEJO_TEST_HEALTH_WAIT_SECONDS' test \
 		"$(value_of "$paths" health_wait_seconds)" = 7
+	expect 'non-root test root honors AEGIS_FORGEJO_TEST_LOCK_WAIT_SECONDS' test \
+		"$(value_of "$paths" lock_wait_seconds)" = 5
+	expect 'non-root test root honors AEGIS_FORGEJO_TEST_STAMP_MAX_AGE_SECONDS' test \
+		"$(value_of "$paths" stamp_max_age_seconds)" = 60
 }
 
 assert_real_paths() {
@@ -64,10 +70,13 @@ assert_real_paths() {
 		[ "$(value_of "$2" hosts_file)" = /etc/hosts ] &&
 		[ "$(value_of "$2" binary)" = /usr/bin/forgejo ] &&
 		[ "$(value_of "$2" share_dir)" = /usr/local/share/aegis-forgejo ] &&
+		[ "$(value_of "$2" user_units_dir)" = /etc/systemd/user ] &&
 		[ "$(value_of "$2" admin_user)" = root ] &&
 		[ "$(value_of "$2" service_user)" = forgejo ] &&
 		[ "$(value_of "$2" service_group)" = forgejo ] &&
 		[ "$(value_of "$2" health_wait_seconds)" = 120 ] &&
+		[ "$(value_of "$2" lock_wait_seconds)" = 1800 ] &&
+		[ "$(value_of "$2" stamp_max_age_seconds)" = 129600 ] &&
 		! printf '%s\n' "$2" | grep -qF -- "$test_root"; then
 		pass "$1"
 	else
@@ -79,7 +88,9 @@ assert_real_paths() {
 test_root_ignores_overrides() {
 	paths=$(print_paths "PATH=$root_bin:$PATH" \
 		"AEGIS_FORGEJO_TEST_ROOT=$test_root" \
-		AEGIS_FORGEJO_TEST_HEALTH_WAIT_SECONDS=7) || exit 1
+		AEGIS_FORGEJO_TEST_HEALTH_WAIT_SECONDS=7 \
+		AEGIS_FORGEJO_TEST_LOCK_WAIT_SECONDS=5 \
+		AEGIS_FORGEJO_TEST_STAMP_MAX_AGE_SECONDS=60) || exit 1
 	expect 'stubbed id reports uid 0' test \
 		"$(value_of "$paths" effective_uid)" = 0
 	assert_real_paths \
@@ -88,9 +99,11 @@ test_root_ignores_overrides() {
 
 test_non_root_without_test_root_uses_real_paths() {
 	paths=$(print_paths -u AEGIS_FORGEJO_TEST_ROOT \
-		AEGIS_FORGEJO_TEST_HEALTH_WAIT_SECONDS=7) || exit 1
+		AEGIS_FORGEJO_TEST_HEALTH_WAIT_SECONDS=7 \
+		AEGIS_FORGEJO_TEST_LOCK_WAIT_SECONDS=5 \
+		AEGIS_FORGEJO_TEST_STAMP_MAX_AGE_SECONDS=60) || exit 1
 	assert_real_paths \
-		'unset AEGIS_FORGEJO_TEST_ROOT keeps real paths and default timeout' "$paths"
+		'unset AEGIS_FORGEJO_TEST_ROOT keeps real paths and default timeouts' "$paths"
 }
 
 test_non_root_honors_test_root

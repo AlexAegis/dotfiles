@@ -1,0 +1,13 @@
+[Unit]
+Description=Back up Forgejo data and configuration
+After=local-fs.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/libexec/aegis-forgejo/backup.sh
+ExecStartPost=/usr/local/libexec/aegis-forgejo/write-stamp.sh backup
+ExecStopPost=/usr/local/libexec/aegis-forgejo/resume.sh
+TimeoutStartSec=45min
+TimeoutStopSec=35min
+Nice=10
+IOSchedulingClass=best-effort

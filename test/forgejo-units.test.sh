@@ -5,8 +5,8 @@
 . "$(dirname -- "$0")/forgejo-helpers.sh"
 
 service_unit=forgejo.service
-step_files='0.root.pacman.sh 1.root.sh 2.root.sh 3.root.systemctl.sh r2.root.sh'
-module_side_files='manifest manifest.sh remove.sh'
+step_files='0.root.pacman.sh 1.root.sh 2.root.sh 3.root.systemctl.sh 4.user.systemctl.sh r1.user.systemctl.sh r2.root.sh'
+module_side_files='health-timer.sh manifest manifest.sh remove.sh'
 
 expect_lines() {
 	file=$1
@@ -47,6 +47,35 @@ test_restart_hook() {
 		"aegis_forgejo_service_unit=$service_unit" "$forgejo_resources/paths.sh"
 }
 
+test_systemd_units() {
+	expect_lines "$forgejo_resources/aegis-forgejo-backup.service" \
+		'backup service defines oneshot, backup, stamp and resume hooks' \
+		'Type=oneshot' \
+		'ExecStart=/usr/local/libexec/aegis-forgejo/backup.sh' \
+		'ExecStartPost=/usr/local/libexec/aegis-forgejo/write-stamp.sh backup' \
+		'ExecStopPost=/usr/local/libexec/aegis-forgejo/resume.sh' \
+		'TimeoutStartSec=45min' \
+		'TimeoutStopSec=35min'
+
+	expect_lines "$forgejo_resources/aegis-forgejo-backup.timer" \
+		'backup timer runs nightly with Persistent=true' \
+		'OnCalendar=*-*-* 03:30:00' \
+		'Persistent=true' \
+		'WantedBy=timers.target'
+
+	expect_lines "$forgejo_resources/user/aegis-forgejo-health.service" \
+		'health user service runs aegis-forgejo-health --notify after graphical session' \
+		'After=graphical-session.target' \
+		'Type=oneshot' \
+		'ExecStart=/usr/local/bin/aegis-forgejo-health --notify'
+
+	expect_lines "$forgejo_resources/user/aegis-forgejo-health.timer" \
+		'health user timer runs daily with Persistent=true' \
+		'OnCalendar=daily' \
+		'Persistent=true' \
+		'WantedBy=timers.target'
+}
+
 test_unit_list() {
 	units=$forgejo_resources/units
 	malformed_count=$(grep -cvE '^[a-z0-9@-]+\.(service|timer) (enable|-) ([a-z-]+|-)$' \
@@ -58,12 +87,29 @@ test_unit_list() {
 	fi
 	expect 'units list enables forgejo.service' grep -qxF \
 		"$service_unit enable -" "$units"
+	expect 'units list enables aegis-forgejo-backup.timer with backup stamp' \
+		grep -qxF 'aegis-forgejo-backup.timer enable backup' "$units"
 	listed_units=$(cut -d ' ' -f 1 "$units" | grep -vxF "$service_unit" |
 		LC_ALL=C sort)
-	unit_files=$(find "$forgejo_resources" -type f \
+	unit_files=$(find "$forgejo_resources" -maxdepth 1 -type f \
 		\( -name '*.service' -o -name '*.timer' \) -printf '%f\n' | LC_ALL=C sort)
-	expect 'units list matches unit files shipped in resources' \
+	expect 'units list matches system unit files shipped in resources' \
 		test "$listed_units" = "$unit_files"
+
+	stamp_mismatch_count=0
+	while read -r unit_name _ unit_stamp _; do
+		[ "$unit_stamp" != - ] || continue
+		service_file=$forgejo_resources/${unit_name%.timer}.service
+		if ! grep -Fxq -- \
+			"ExecStartPost=/usr/local/libexec/aegis-forgejo/write-stamp.sh $unit_stamp" \
+			"$service_file"; then
+			printf '    stamp mismatch for %s (%s)\n' "$unit_name" "$unit_stamp"
+			stamp_mismatch_count=$((stamp_mismatch_count + 1))
+		fi
+	done <"$units"
+	expect 'unit stamp names match ExecStartPost write-stamp.sh arguments' \
+		test "$stamp_mismatch_count" -eq 0
+
 	expect_lines "$forgejo_resources/tmpfiles.conf" \
 		'tmpfiles.conf defines state directory and lock file' \
 		'd /var/lib/aegis-forgejo 0755 root root -' \
@@ -115,21 +161,30 @@ test_step_files() {
 	expect 'manifest installs aegis-forgejo dispatcher' grep -qxF \
 		'755 aegis-forgejo /usr/local/bin/aegis-forgejo' \
 		"$forgejo_resources/manifest"
+	expect 'manifest installs aegis-forgejo-health CLI' grep -qxF \
+		'755 aegis-forgejo-health /usr/local/bin/aegis-forgejo-health' \
+		"$forgejo_resources/manifest"
 	expect 'step 1 runs manifest.sh install' test \
 		"$(command_lines "$forgejo_module/1.root.sh")" = \
 		'sh ./resources/manifest.sh install'
-	expect 'removal step runs remove.sh' test \
+	expect 'step 4 enables user health timer' test \
+		"$(command_lines "$forgejo_module/4.user.systemctl.sh")" = \
+		'sh ./resources/health-timer.sh enable'
+	expect 'removal step r1 disables user health timer' test \
+		"$(command_lines "$forgejo_module/r1.user.systemctl.sh")" = \
+		'sh ./resources/health-timer.sh disable'
+	expect 'removal step r2 runs remove.sh' test \
 		"$(command_lines "$forgejo_module/r2.root.sh")" = \
 		'sh ./resources/remove.sh'
 	step_packages=$(packages_of "$forgejo_module/0.root.pacman.sh")
-	if [ "$step_packages" = forgejo ] &&
+	if [ "$step_packages" = 'forgejo libnotify' ] &&
 		[ "$(packages_of "$forgejo_module/0.root.pacman.sh.condition")" = \
 			"$step_packages" ] &&
 		grep -qxF "pacman -S --needed --noconfirm $step_packages" \
 			"$forgejo_module/0.root.pacman.sh"; then
-		pass 'pacman step and condition target forgejo package'
+		pass 'pacman step and condition target forgejo and libnotify'
 	else
-		fail 'pacman step and condition target forgejo package'
+		fail 'pacman step and condition target forgejo and libnotify'
 	fi
 }
 
@@ -139,6 +194,7 @@ test_source_rules() {
 	checked_count=0
 	for source_file in "$forgejo_module"/*.sh "$forgejo_module"/*.condition \
 		"$forgejo_resources"/*.sh "$forgejo_resources/aegis-forgejo" \
+		"$forgejo_resources/aegis-forgejo-health" \
 		"$repo_root"/test/forgejo-*.sh; do
 		checked_count=$((checked_count + 1))
 		if grep -n '^[[:space:]]*#' "$source_file" |
@@ -158,6 +214,7 @@ test_source_rules() {
 }
 
 test_restart_hook
+test_systemd_units
 test_unit_list
 test_manifest_covers_resources
 test_step_files

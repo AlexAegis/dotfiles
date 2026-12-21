@@ -1,0 +1,7 @@
+[Unit]
+Description=Check Forgejo service and timer health
+After=graphical-session.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/aegis-forgejo-health --notify

@@ -14,27 +14,15 @@ aegis_forgejo_library_dir=$(CDPATH='' cd -- "$installed_library" && pwd)
 fail_usage() {
 	printf '%s\n' 'Usage: aegis-forgejo configure [--check]' \
 		'       aegis-forgejo service' \
-		'       aegis-forgejo status' >&2
+		'       aegis-forgejo status' \
+		'       aegis-forgejo backup' \
+		'       aegis-forgejo restore [--verify] <archive>' >&2
 	exit 2
 }
 
 require_root() {
 	[ "$aegis_forgejo_effective_uid" = 0 ] || [ -n "$aegis_forgejo_root_dir" ] ||
 		aegis_forgejo_fail "$1 requires root"
-}
-
-configure() {
-	for needed_file in "$aegis_forgejo_template_file" \
-		"$aegis_forgejo_example_file"; do
-		[ -r "$needed_file" ] || aegis_forgejo_fail "missing $needed_file"
-	done
-	"$aegis_forgejo_library_dir/instance-file.sh" || exit 1
-	aegis_forgejo_load_instance || exit 1
-	systemd-tmpfiles --create "$aegis_forgejo_tmpfiles_file" ||
-		aegis_forgejo_fail "cannot apply $aegis_forgejo_tmpfiles_file"
-	"$aegis_forgejo_library_dir/secrets.sh" || exit 1
-	"$aegis_forgejo_library_dir/render-app-ini.sh" || exit 1
-	"$aegis_forgejo_library_dir/hosts-line.sh" || exit 1
 }
 
 check_configuration() {
@@ -46,19 +34,66 @@ check_configuration() {
 	[ "$check_fault_count" -eq 0 ]
 }
 
-command_name=${1:-}
-[ "$#" -eq 0 ] || shift
-case "$command_name $*" in
-	'configure ')
-		require_root configure
-		aegis_forgejo_take_lock || exit 1
-		configure
+run_backup_unit() {
+	prev_id_ok=0
+	if prev_invocation_id=$(systemctl show -p InvocationID --value \
+		"$aegis_forgejo_backup_unit" 2>/dev/null); then
+		prev_id_ok=1
+	else
+		prev_invocation_id=
+	fi
+	backup_status=0
+	systemctl start "$aegis_forgejo_backup_unit" || backup_status=$?
+	invocation_id=
+	new_id_ok=0
+	if [ "$prev_id_ok" -eq 1 ] &&
+		invocation_id=$(systemctl show -p InvocationID --value \
+			"$aegis_forgejo_backup_unit" 2>/dev/null) &&
+		[ -n "$invocation_id" ] &&
+		[ "$invocation_id" != "$prev_invocation_id" ]; then
+		new_id_ok=1
+	fi
+	if [ "$backup_status" -eq 0 ]; then
+		journal_output=
+		if [ "$new_id_ok" -eq 1 ]; then
+			journal_output=$(journalctl "_SYSTEMD_INVOCATION_ID=$invocation_id" \
+				--no-pager -o cat || true)
+		fi
+		if [ -n "$journal_output" ]; then
+			printf '%s\n' "$journal_output"
+		else
+			printf 'Backup unit succeeded: %s\n' "$aegis_forgejo_backup_unit"
+		fi
+		return 0
+	fi
+	if [ "$new_id_ok" -eq 1 ]; then
+		journalctl "_SYSTEMD_INVOCATION_ID=$invocation_id" \
+			--no-pager -o cat >&2 || true
+	fi
+	aegis_forgejo_fail "backup unit failed: $aegis_forgejo_backup_unit"
+}
+
+[ "$#" -ge 1 ] || fail_usage
+command_name=$1
+shift
+case $command_name in
+	configure)
+		case $# in
+			0)
+				require_root configure
+				aegis_forgejo_take_lock || exit 1
+				"$aegis_forgejo_library_dir/configure.sh"
+				;;
+			1)
+				[ "$1" = --check ] || fail_usage
+				require_root 'configure --check'
+				check_configuration
+				;;
+			*) fail_usage ;;
+		esac
 		;;
-	'configure --check')
-		require_root 'configure --check'
-		check_configuration
-		;;
-	'service ')
+	service)
+		[ "$#" -eq 0 ] || fail_usage
 		require_root service
 		aegis_forgejo_take_lock || exit 1
 		check_configuration ||
@@ -66,9 +101,36 @@ case "$command_name $*" in
 				'invalid configuration: run aegis-forgejo configure first'
 		"$aegis_forgejo_library_dir/service.sh"
 		;;
-	'status ')
+	status)
+		[ "$#" -eq 0 ] || fail_usage
 		require_root status
 		"$aegis_forgejo_library_dir/status.sh"
+		;;
+	backup)
+		[ "$#" -eq 0 ] || fail_usage
+		require_root backup
+		run_backup_unit
+		;;
+	restore)
+		case $# in
+			1)
+				case $1 in
+					'' | -*) fail_usage ;;
+				esac
+				require_root restore
+				aegis_forgejo_take_lock || exit 1
+				"$aegis_forgejo_library_dir/restore.sh" "$1"
+				;;
+			2)
+				[ "$1" = --verify ] || fail_usage
+				case $2 in
+					'' | -*) fail_usage ;;
+				esac
+				require_root 'restore --verify'
+				"$aegis_forgejo_library_dir/restore.sh" --verify "$2"
+				;;
+			*) fail_usage ;;
+		esac
 		;;
 	*) fail_usage ;;
 esac

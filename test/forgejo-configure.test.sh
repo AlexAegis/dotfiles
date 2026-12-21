@@ -127,11 +127,29 @@ test_dispatcher_requires_libexec_dir() {
 test_usage_and_install_errors() {
 	make_host usage
 	expect_status 2 'missing subcommand exits 2' aegis_forgejo
-	expect_status 2 'unknown subcommand exits 2' aegis_forgejo restore
+	expect_status 2 'unknown subcommand exits 2' aegis_forgejo unknown-command
 	expect_status 2 'unknown configure flag exits 2' \
 		aegis_forgejo configure --force
 	expect_status 2 'unexpected service argument exits 2' \
 		aegis_forgejo service now
+	expect_status 2 'unexpected backup argument exits 2' \
+		aegis_forgejo backup now
+	expect_status 2 'restore without archive exits 2' \
+		aegis_forgejo restore
+	expect_status 2 'restore --verify without archive exits 2' \
+		aegis_forgejo restore --verify
+	expect_status 2 'restore with short flag exits 2' \
+		aegis_forgejo restore -h
+	expect_status 2 'restore with dash archive exits 2' \
+		aegis_forgejo restore -
+	expect_status 2 'restore --verify with unknown option exits 2' \
+		aegis_forgejo restore --verify --unknown
+	expect_status 2 'restore --verify with dash archive exits 2' \
+		aegis_forgejo restore --verify -
+	expect_status 2 'restore with unknown option exits 2' \
+		aegis_forgejo restore --force /tmp/a.tar.zst
+	expect_status 2 'restore with extra argument exits 2' \
+		aegis_forgejo restore /tmp/a.tar.zst extra
 	expect 'usage errors invoke no commands' test ! -s "$host_log"
 
 	mkdir -p "$host/alone/bin" || exit 1
@@ -145,13 +163,18 @@ test_usage_and_install_errors() {
 
 test_read_only_commands_require_root_without_test_root() {
 	make_host no-test-root
-	for read_only_command in status 'configure --check'; do
+	for read_only_command in status 'configure --check' backup \
+		'restore --verify /tmp/archive.tar.zst'; do
 		# shellcheck disable=SC2086
 		expect_status 1 "$read_only_command fails without root or test root" \
 			env -u AEGIS_FORGEJO_TEST_ROOT "PATH=$host_bin:$PATH" \
 			"$host_root/usr/local/bin/aegis-forgejo" $read_only_command
-		expect "$read_only_command reports root requirement" \
-			output_has "$read_only_command requires root"
+		expected_prefix=$read_only_command
+		case $read_only_command in
+			'restore --verify '*) expected_prefix='restore --verify' ;;
+		esac
+		expect "$expected_prefix reports root requirement" \
+			output_has "$expected_prefix requires root"
 	done
 }
 

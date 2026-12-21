@@ -8,15 +8,28 @@ cat >"$scratch/load-instance.sh" <<'EOF' || exit 1
 . "$1/paths.sh"
 . "$1/messages.sh"
 . "$1/instance.sh"
-aegis_forgejo_load_instance || exit 1
-for key in HOST_NAME HTTP_PORT; do
+if [ "${2:-}" = --core ]; then
+	aegis_forgejo_load_core_instance || exit 1
+else
+	aegis_forgejo_load_instance || exit 1
+fi
+for key in HOST_NAME HTTP_PORT BACKUP_KEEP BACKUP_DIR; do
 	printf '%s=%s\n' "$key" "$(aegis_forgejo_instance_value "$key")"
 done
+printf 'unset:%s\n' "$aegis_forgejo_unset_keys"
+if [ -n "${2:-}" ] && [ "$2" != --core ]; then
+	aegis_forgejo_require_instance_value "$2"
+fi
 EOF
 
 load_instance() {
 	run_in_host sh "$scratch/load-instance.sh" \
 		"$host_root/usr/local/libexec/aegis-forgejo"
+}
+
+require_instance_key() {
+	run_in_host sh "$scratch/load-instance.sh" \
+		"$host_root/usr/local/libexec/aegis-forgejo" "$1"
 }
 
 expect_invalid() {
@@ -51,16 +64,23 @@ test_defaults() {
 	make_host defaults
 	run_job instance-file.sh >/dev/null || exit 1
 	expect_status 0 'example config passes validation' load_instance
-	if output_has HOST_NAME=localhost && output_has HTTP_PORT=3300; then
-		pass 'example supplies default HOST_NAME and HTTP_PORT'
+	if output_has HOST_NAME=localhost && output_has HTTP_PORT=3300 &&
+		output_has BACKUP_KEEP=14; then
+		pass 'example supplies default HOST_NAME, HTTP_PORT and BACKUP_KEEP'
 	else
-		fail 'example supplies default HOST_NAME and HTTP_PORT'
+		fail 'example supplies default HOST_NAME, HTTP_PORT and BACKUP_KEEP'
 	fi
+	expect 'unset keys list records BACKUP_DIR' output_has 'unset: BACKUP_DIR'
+	expect_status 1 'require_instance_value fails when BACKUP_DIR is unset' \
+		require_instance_key BACKUP_DIR
+	expect 'require_instance_value reports unset key' \
+		output_has 'BACKUP_DIR is not set'
 
-	write_instance_env '# older config missing HTTP_PORT' '' HOST_NAME=forge.test
-	expect_status 0 'instance.env omitting optional keys passes' \
+	write_instance_env '# older config missing newer keys' '' HOST_NAME=forge.test
+	expect_status 0 'instance.env omitting newer keys passes' \
 		load_instance
-	if output_has HOST_NAME=forge.test && output_has HTTP_PORT=3300; then
+	if output_has HOST_NAME=forge.test && output_has HTTP_PORT=3300 &&
+		output_has BACKUP_KEEP=14 && output_has 'unset: BACKUP_DIR'; then
 		pass 'omitted keys inherit defaults from instance.env.example'
 	else
 		fail 'omitted keys inherit defaults from instance.env.example'
@@ -72,14 +92,36 @@ test_defaults() {
 		"$host_root/usr/local/libexec/aegis-forgejo"
 	expect 'loader ignores exported environment variables' output_has HTTP_PORT=3300
 
-	write_instance_env HOST_NAME=forge-1.home.test HTTP_PORT=65535
-	expect_status 0 'multi-label hostname and port 65535 pass' \
+	mkdir -p "$host/backup" || exit 1
+	write_instance_env HOST_NAME=forge-1.home.test HTTP_PORT=65535 \
+		BACKUP_KEEP=1 "BACKUP_DIR=$host/backup"
+	expect_status 0 'complete valid config passes' \
+		require_instance_key BACKUP_DIR
+	if output_has HOST_NAME=forge-1.home.test &&
+		output_has "BACKUP_DIR=$host/backup" &&
+		grep -qxF 'unset:' "$command_output"; then
+		pass 'complete config leaves no unset keys and returns BACKUP_DIR'
+	else
+		fail 'complete config leaves no unset keys and returns BACKUP_DIR'
+	fi
+	write_instance_env HTTP_PORT=1024 BACKUP_KEEP=999999
+	expect_status 0 'boundary port 1024 and BACKUP_KEEP 999999 pass' \
 		load_instance
-	expect 'loader returns values from instance.env' output_has \
-		HOST_NAME=forge-1.home.test
-	write_instance_env HTTP_PORT=1024
-	expect_status 0 'port 1024 passes validation' \
+
+	mkdir -p "$host_root/var/lib/forgejo-backups" "$host/unsearchable" || exit 1
+	write_instance_env "BACKUP_DIR=$host_root/var/lib/forgejo-backups"
+	expect_status 0 'sibling directory sharing prefix with work dir passes' \
 		load_instance
+
+	chmod 000 "$host/unsearchable" || exit 1
+	write_instance_env "BACKUP_DIR=$host/unsearchable"
+	expect_status 0 'non-root reader resolves mode 000 BACKUP_DIR' load_instance
+	chmod 700 "$host/unsearchable" || exit 1
+
+	write_instance_env "BACKUP_DIR=$host/not-on-this-host"
+	expect_status 0 'core loader allows missing non-default BACKUP_DIR for host move' \
+		require_instance_key --core
+	expect_status 1 'full loader still rejects missing BACKUP_DIR' load_instance
 }
 
 test_example_defines_all_keys() {
@@ -103,6 +145,9 @@ test_example_defines_all_keys() {
 
 test_invalid_values() {
 	make_host invalid
+	mkdir -p "$host_root/var/lib/forgejo/data" "$host_root/etc/forgejo" \
+		"$host/backup" || exit 1
+	ln -s "$host_root/var/lib/forgejo/data" "$host/link-into-work" || exit 1
 	expect_invalid 'empty hostname' 'HOST_NAME is empty' HOST_NAME=
 	expect_invalid 'hostname with space' 'HOST_NAME is not a valid hostname' \
 		'HOST_NAME=forge test'
@@ -125,16 +170,50 @@ test_invalid_values() {
 	expect_invalid 'port with leading zero' \
 		'HTTP_PORT must be a port between 1024 and 65535' HTTP_PORT=03300
 	expect_invalid 'empty port' 'HTTP_PORT is empty' HTTP_PORT=
+	expect_invalid 'empty BACKUP_KEEP' 'BACKUP_KEEP is empty' BACKUP_KEEP=
+	expect_invalid 'BACKUP_KEEP 0' \
+		'BACKUP_KEEP must be an integer from 1 to 999999' BACKUP_KEEP=0
+	expect_invalid 'BACKUP_KEEP with leading zero' \
+		'BACKUP_KEEP must be an integer from 1 to 999999' BACKUP_KEEP=07
+	expect_invalid 'BACKUP_KEEP above 999999' \
+		'BACKUP_KEEP must be an integer from 1 to 999999' BACKUP_KEEP=1000000
+	expect_invalid 'relative BACKUP_DIR' 'BACKUP_DIR is not an absolute path' \
+		BACKUP_DIR=backups
+	expect_invalid 'missing BACKUP_DIR' \
+		'BACKUP_DIR does not exist or is not a directory' \
+		"BACKUP_DIR=$host/missing-dir"
+	expect_invalid 'root BACKUP_DIR' 'BACKUP_DIR must not be /' BACKUP_DIR=/
+	expect_invalid 'path resolving to root BACKUP_DIR' \
+		'BACKUP_DIR must not be /' BACKUP_DIR=/usr/..
+	expect_invalid 'BACKUP_DIR equal to config directory' \
+		'BACKUP_DIR must not be inside backed-up directory' \
+		"BACKUP_DIR=$host_root/etc/forgejo"
+	expect_invalid 'BACKUP_DIR inside work directory' \
+		'BACKUP_DIR must not be inside backed-up directory' \
+		"BACKUP_DIR=$host_root/var/lib/forgejo/data"
+	expect_invalid 'symlink BACKUP_DIR pointing into work directory' \
+		'BACKUP_DIR must not be inside backed-up directory' \
+		"BACKUP_DIR=$host/link-into-work"
+	expect_invalid 'BACKUP_DIR equal to instance directory' \
+		'BACKUP_DIR must not be inside backed-up directory' \
+		"BACKUP_DIR=$host_root/etc/aegis-forgejo"
+	expect_invalid 'BACKUP_DIR containing backed-up directory' \
+		'BACKUP_DIR must not contain backed-up directory' \
+		"BACKUP_DIR=$host_root/etc"
+	printf 'not-a-dir\n' >"$host/regular-file"
+	expect_invalid 'regular file as BACKUP_DIR' \
+		'BACKUP_DIR does not exist or is not a directory' \
+		"BACKUP_DIR=$host/regular-file"
 	expect_invalid 'unknown key' ':2: unknown key SSH_PORT' \
 		HTTP_PORT=3411 SSH_PORT=22
 	expect_invalid 'line without =' ':1: expected KEY=value' HTTP_PORT
 	expect_invalid 'key with space before =' 'unknown key HTTP_PORT ' \
 		'HTTP_PORT = 3411'
 
-	write_instance_env HTTP_PORT=none HOST_NAME=-
+	write_instance_env HTTP_PORT=none HOST_NAME=- BACKUP_KEEP=0
 	load_instance >"$command_output" 2>&1
 	expect 'validator reports all invalid values in one pass' test \
-		"$(grep -c 'instance.env: ' "$command_output")" -eq 2
+		"$(grep -c 'instance.env: ' "$command_output")" -eq 3
 }
 
 test_instance_file

@@ -21,12 +21,16 @@ print_files_changed_since_start() {
 	done
 }
 
-aegis_forgejo_load_instance || exit 1
+aegis_forgejo_load_core_instance || exit 1
 [ -r "$aegis_forgejo_units_file" ] ||
 	aegis_forgejo_fail "missing $aegis_forgejo_units_file"
 
+systemctl daemon-reload ||
+	aegis_forgejo_fail 'cannot reload systemd units'
+
 while read -r unit_name unit_enabling _; do
 	[ "$unit_enabling" = enable ] || continue
+	[ "$unit_name" = "$aegis_forgejo_service_unit" ] || continue
 	systemctl enable "$unit_name" </dev/null ||
 		aegis_forgejo_fail "cannot enable $unit_name"
 done <"$aegis_forgejo_units_file"
@@ -57,4 +61,12 @@ ${aegis_forgejo_health_wait_seconds}s: $health_url \
 (see journalctl -u $aegis_forgejo_service_unit)"
 	sleep 1
 done
+
+while read -r unit_name unit_enabling _; do
+	[ "$unit_enabling" = enable ] || continue
+	[ "$unit_name" != "$aegis_forgejo_service_unit" ] || continue
+	systemctl enable --now "$unit_name" </dev/null ||
+		aegis_forgejo_fail "cannot enable and start $unit_name"
+done <"$aegis_forgejo_units_file"
+
 printf 'Forgejo ready: %s\n' "$health_url"

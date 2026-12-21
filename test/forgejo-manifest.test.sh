@@ -106,8 +106,8 @@ test_step_and_condition() {
 	: >"$host_log"
 	expect_status 1 'step 0 condition skips run when forgejo package is installed' \
 		in_module sh -c '. ./0.root.pacman.sh.condition'
-	expect 'step 0 condition queries pacman -Q forgejo' logged \
-		'pacman -Q forgejo'
+	expect 'step 0 condition queries pacman -Q forgejo libnotify' logged \
+		'pacman -Q forgejo libnotify'
 	set_stub pacman-status 1
 	expect_status 0 'step 0 condition requests run when forgejo package is absent' \
 		in_module sh -c '. ./0.root.pacman.sh.condition'

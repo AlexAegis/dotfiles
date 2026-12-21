@@ -1,0 +1,63 @@
+#!/bin/sh
+# shellcheck source-path=SCRIPTDIR
+set -eu
+
+installed_library=$(dirname -- "$0")/../libexec/aegis-forgejo
+if [ ! -d "$installed_library" ] || [ ! -x "$installed_library" ]; then
+	printf 'aegis-forgejo-health: missing %s\n' "$installed_library" >&2
+	exit 1
+fi
+aegis_forgejo_library_dir=$(CDPATH='' cd -- "$installed_library" && pwd)
+# shellcheck source=library.sh
+. "$aegis_forgejo_library_dir/library.sh"
+
+notify=0
+case $# in
+	0) ;;
+	1)
+		if [ "$1" != --notify ]; then
+			printf 'Usage: aegis-forgejo-health [--notify]\n' >&2
+			exit 2
+		fi
+		notify=1
+		;;
+	*)
+		printf 'Usage: aegis-forgejo-health [--notify]\n' >&2
+		exit 2
+		;;
+esac
+
+problems=
+add_problem() {
+	printf 'aegis-forgejo-health: %s\n' "$1" >&2
+	if [ -z "$problems" ]; then
+		problems=$1
+	else
+		problems="$problems
+$1"
+	fi
+}
+
+if ! systemctl is-active --quiet "$aegis_forgejo_service_unit"; then
+	add_problem "$aegis_forgejo_service_unit is not active"
+fi
+
+if [ -r "$aegis_forgejo_units_file" ]; then
+	while read -r _ _ unit_stamp _; do
+		[ -n "${unit_stamp:-}" ] && [ "$unit_stamp" != - ] || continue
+		if ! stamp_fault=$(aegis_forgejo_stamp_fault "$unit_stamp"); then
+			add_problem "stamp $unit_stamp $stamp_fault"
+		fi
+	done <"$aegis_forgejo_units_file"
+else
+	add_problem "missing unit list $aegis_forgejo_units_file"
+fi
+
+[ -z "$problems" ] && exit 0
+
+if [ "$notify" -eq 1 ]; then
+	notify-send --urgency=critical --app-name=aegis-forgejo \
+		'Forgejo health check failed' "$problems" ||
+		printf 'aegis-forgejo-health: notify-send failed\n' >&2
+fi
+exit 1

@@ -20,7 +20,7 @@ make_installed_host() {
 
 installed_file_count() {
 	find "$host_root/usr/local" "$host_root/etc/tmpfiles.d" \
-		"$host_root/etc/pacman.d" -type f | wc -l
+		"$host_root/etc/pacman.d" "$host_root/etc/systemd" -type f | wc -l
 }
 
 kept_data_intact() {
@@ -33,11 +33,33 @@ kept_data_intact() {
 
 test_removal() {
 	make_installed_host removal
-	expect 'all 20 managed files exist before removal' test \
-		"$(installed_file_count)" -eq 20
+	expect 'all 31 managed files exist before removal' test \
+		"$(installed_file_count)" -eq 31
 	expect_status 0 'remove.sh succeeds' remove_module
 	expect 'remove.sh stops and disables forgejo.service' logged \
 		'systemctl disable --now forgejo.service'
+	expect 'remove.sh stops and disables aegis-forgejo-backup.timer' logged \
+		'systemctl disable --now aegis-forgejo-backup.timer'
+	expect 'remove.sh stops static aegis-forgejo-backup.service without disable' \
+		logged 'systemctl stop aegis-forgejo-backup.service'
+	expect 'remove.sh does not call disable on static aegis-forgejo-backup.service' \
+		sh -c '! grep -qxF "systemctl disable --now aegis-forgejo-backup.service" "$1"' \
+		_ "$host_log"
+	timer_line=$(grep -nFx 'systemctl disable --now aegis-forgejo-backup.timer' \
+		"$host_log" | head -n 1 | cut -d: -f1)
+	service_line=$(grep -nFx 'systemctl disable --now forgejo.service' \
+		"$host_log" | head -n 1 | cut -d: -f1)
+	static_line=$(grep -nFx 'systemctl stop aegis-forgejo-backup.service' \
+		"$host_log" | head -n 1 | cut -d: -f1)
+	if [ -n "$timer_line" ] && [ -n "$service_line" ] && [ -n "$static_line" ] &&
+		[ "$timer_line" -lt "$service_line" ] &&
+		[ "$service_line" -lt "$static_line" ]; then
+		pass 'remove.sh stops timers, then enabled services, then static units'
+	else
+		fail 'remove.sh stops timers, then enabled services, then static units'
+	fi
+	expect 'remove.sh reloads systemd units after manifest removal' logged \
+		'systemctl daemon-reload'
 	expect 'remove.sh removes managed hosts entry and keeps existing lines' test \
 		"$(cat "$host_root/etc/hosts")" = '10.0.0.7 printer'
 	if [ "$(installed_file_count)" -eq 0 ] &&
@@ -53,13 +75,25 @@ test_removal() {
 	if output_has "  $host_root/var/lib/forgejo" &&
 		output_has "  $host_root/etc/forgejo" &&
 		output_has "  $host_root/etc/aegis-forgejo/instance.env" &&
-		output_has '  forgejo package'; then
-		pass 'remove.sh lists preserved paths and package'
+		output_has '  backup archives' &&
+		output_has '  forgejo and libnotify packages'; then
+		pass 'remove.sh lists preserved paths, archives and packages'
 	else
-		fail 'remove.sh lists preserved paths and package'
+		fail 'remove.sh lists preserved paths, archives and packages'
 	fi
 	expect_status 0 'repeat remove.sh succeeds when already removed' \
 		remove_module
+}
+
+test_removal_while_backup_unit_triggers_resume() {
+	make_installed_host resume-hook
+	set_stub enabled-forgejo.service 0
+	set_stub update-enabled-on-disable 1
+	set_stub resume-on-stop-backup 1
+	expect_status 0 'remove.sh completes without deadlock when stop runs resume.sh' \
+		remove_module
+	expect 'resume.sh triggered during removal does not restart forgejo.service' \
+		sh -c '! grep -q "^systemctl start forgejo.service$" "$1"' _ "$host_log"
 }
 
 test_failed_unit_disable_preserves_files() {
@@ -68,7 +102,7 @@ test_failed_unit_disable_preserves_files() {
 	snapshot_before=$(snapshot_host)
 	expect_status 1 'remove.sh fails when systemctl disable fails' remove_module
 	expect 'remove.sh error notes that no files were removed' \
-		output_has 'cannot stop and disable forgejo.service (no files removed)'
+		output_has 'cannot stop and disable aegis-forgejo-backup.timer (no files removed)'
 	expect 'remove.sh leaves all files unchanged when unit disable fails' \
 		test "$(snapshot_host)" = "$snapshot_before"
 }
@@ -93,6 +127,7 @@ test_installed_units_list() {
 	expect_status 0 'remove.sh succeeds with extra unit in installed list' \
 		remove_module
 	if logged 'systemctl disable --now job.timer' &&
+		logged 'systemctl disable --now aegis-forgejo-backup.timer' &&
 		logged 'systemctl disable --now forgejo.service'; then
 		pass 'remove.sh disables every unit in installed list'
 	else
@@ -103,8 +138,12 @@ test_installed_units_list() {
 	rm -f -- "$host_root/usr/local/share/aegis-forgejo/units"
 	expect_status 0 'remove.sh succeeds when installed units list is missing' \
 		remove_module
-	expect 'remove.sh falls back to module units list' \
-		logged 'systemctl disable --now forgejo.service'
+	if logged 'systemctl disable --now forgejo.service' &&
+		logged 'systemctl disable --now aegis-forgejo-backup.timer'; then
+		pass 'remove.sh falls back to module units list'
+	else
+		fail 'remove.sh falls back to module units list'
+	fi
 }
 
 test_removal_with_invalid_instance_env() {
@@ -123,6 +162,7 @@ test_removal_with_invalid_instance_env() {
 }
 
 test_removal
+test_removal_while_backup_unit_triggers_resume
 test_failed_unit_disable_preserves_files
 test_missing_unit_is_skipped
 test_installed_units_list

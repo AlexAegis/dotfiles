@@ -16,7 +16,7 @@ esac
 
 [ -r "$aegis_forgejo_template_file" ] ||
 	aegis_forgejo_fail "missing $aegis_forgejo_template_file"
-aegis_forgejo_load_instance || exit 1
+aegis_forgejo_load_core_instance || exit 1
 
 host_name=$(aegis_forgejo_instance_value HOST_NAME)
 http_port=$(aegis_forgejo_instance_value HTTP_PORT)
