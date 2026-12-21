@@ -86,10 +86,10 @@ pub fn permission_request() -> String {
         "host": "claude-code",
         "user": USER,
         "session": "0a1b",
-        "folder": "/home/agent/git/pont",
+        "folder": "/project/example",
         "mode": "default",
         "tool": "Bash",
-        "input": { "command": "git worktree remove /home/agent/.local/state/worktrees/x" },
+        "input": { "command": "git worktree remove /project/worktrees/x" },
         "reason": "Removal of a worktree",
         "list_only": false,
     })
@@ -127,6 +127,7 @@ impl ListInTerminal {
             .arg(env!("CARGO_BIN_EXE_aegis_command_center"))
             .env("XDG_RUNTIME_DIR", runtime_folder)
             .env("TERM", "xterm-256color")
+            .env_remove("NO_COLOR")
             .stdin(terminal.try_clone().unwrap())
             .stdout(terminal.try_clone().unwrap())
             .stderr(terminal)
