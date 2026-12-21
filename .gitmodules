@@ -28,3 +28,13 @@
 	url = git@github.com:AlexAegis/ai-prompts.git
 	branch = master
 	ignore = all
+[submodule "modules/b-side"]
+	path = modules/b-side
+	url = git@github.com:AlexAegis/b-side.git
+	branch = master
+	ignore = all
+[submodule "modules/compute-router"]
+	path = modules/compute-router
+	url = git@github.com:AlexAegis/compute-router.git
+	branch = master
+	ignore = all
