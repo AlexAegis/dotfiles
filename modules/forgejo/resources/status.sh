@@ -55,12 +55,11 @@ check_archives() {
 			"backup directory must be mode 700 owned by $aegis_forgejo_admin_owner: $backup_dir"
 		return 1
 	}
-	raw_archives=$(LC_ALL=C find "$backup_dir" -maxdepth 1 \
-		-name 'forgejo-[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]T[0-9][0-9][0-9][0-9][0-9][0-9]Z.tar.zst' \
-		-printf '%f\n') || {
+	archive_pattern='forgejo-[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]T[0-9][0-9][0-9][0-9][0-9][0-9]Z.tar.zst'
+	if ! raw_archives=$(LC_ALL=C find "$backup_dir" -maxdepth 1 -name "$archive_pattern" -printf '%f\n'); then
 		aegis_forgejo_error "cannot list backup directory: $backup_dir"
 		return 1
-	}
+	fi
 	archive_count=0
 	archive_faults=0
 	if [ -n "$raw_archives" ]; then

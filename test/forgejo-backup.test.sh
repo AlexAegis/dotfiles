@@ -8,6 +8,21 @@ real_date=$(command -v date) || exit 1
 real_zstd=$(command -v zstd) || exit 1
 real_find=$(command -v find) || exit 1
 
+cat >"$scratch/disable-service.sh" <<'EOF' || exit 1
+sleep "$1"
+printf '1\n' >"$2/stubs/enabled-forgejo.service"
+if [ -n "${3:-}" ]; then
+	exec sleep "$3"
+fi
+EOF
+
+archive_has_expected_files() {
+	archive_list=$(tar -I zstd -tf "$1") &&
+		printf '%s\n' "$archive_list" | grep -qxF var/lib/forgejo/data/forgejo.db-wal &&
+		printf '%s\n' "$archive_list" | grep -qxF etc/forgejo/app.ini &&
+		printf '%s\n' "$archive_list" | grep -qxF etc/aegis-forgejo/instance.env
+}
+
 install_stamp_date_stub() {
 	{
 		printf '#!/bin/sh\nstub_host="%s"\nreal_date="%s"\n' \
@@ -91,12 +106,8 @@ test_backup_retention_and_cleanup() {
 		! -e "$host/backup/.forgejo-20260101T000000Z.tar.zst.tmp.abc"
 	expect 'backup preserves foreign files in BACKUP_DIR' test \
 		"$(cat "$host/backup/notes.txt")" = keep-me
-	expect 'archive contains forgejo.db-wal, app.ini and instance.env' sh -c \
-		'list=$(tar -I zstd -tf "$1") &&
-		printf "%s\n" "$list" | grep -qxF var/lib/forgejo/data/forgejo.db-wal &&
-		printf "%s\n" "$list" | grep -qxF etc/forgejo/app.ini &&
-		printf "%s\n" "$list" | grep -qxF etc/aegis-forgejo/instance.env' \
-		_ "$archive1"
+	expect 'archive contains forgejo.db-wal, app.ini and instance.env' \
+		archive_has_expected_files "$archive1"
 
 	: >"$host_log"
 	expect_status 1 'same-second duplicate archive name is refused' \
@@ -267,7 +278,7 @@ test_resume_and_stamp_and_dispatcher() {
 	expect_status 0 'resume.sh succeeds when forgejo.service is disabled' \
 		run_job resume.sh
 	expect 'resume.sh skips starting disabled forgejo.service' \
-		sh -c '! grep -q "^systemctl start " "$1"' _ "$host_log"
+		not_logged_regex '^systemctl start '
 
 	: >"$host_log"
 	set_stub enabled-forgejo.service 0
@@ -286,12 +297,12 @@ test_resume_and_stamp_and_dispatcher() {
 		run_in_host flock "$host_root/run/aegis-forgejo.lock" \
 		"$host_root/usr/local/libexec/aegis-forgejo/resume.sh"
 	expect 'locked resume.sh never calls systemctl start' \
-		sh -c '! grep -q "^systemctl start " "$1"' _ "$host_log"
+		not_logged_regex '^systemctl start '
 
 	: >"$host_log"
 	set_stub enabled-forgejo.service 0
-	run_in_host flock "$host_root/run/aegis-forgejo.lock" sh -c \
-		'sleep 1; printf "1\n" >"$1/stubs/enabled-forgejo.service"' _ "$host" &
+	run_in_host flock "$host_root/run/aegis-forgejo.lock" \
+		sh "$scratch/disable-service.sh" 1 "$host" &
 	holder_pid=$!
 	sleep 0.2
 	expect_status 0 'resume.sh waits for lock and observes disable transition' \
@@ -299,13 +310,12 @@ test_resume_and_stamp_and_dispatcher() {
 		"$host_root/usr/local/libexec/aegis-forgejo/resume.sh"
 	wait "$holder_pid" || exit 1
 	expect 'resume.sh skips start when service disabled under lock' \
-		sh -c '! grep -q "^systemctl start " "$1"' _ "$host_log"
+		not_logged_regex '^systemctl start '
 
 	: >"$host_log"
 	set_stub enabled-forgejo.service 0
-	flock -F "$host_root/run/aegis-forgejo.lock" sh -c \
-		'sleep 0.5; printf "1\n" >"$1/stubs/enabled-forgejo.service"; exec sleep 4' \
-		_ "$host" >/dev/null 2>&1 &
+	flock -F "$host_root/run/aegis-forgejo.lock" \
+		sh "$scratch/disable-service.sh" 0.5 "$host" 4 >/dev/null 2>&1 &
 	holder_pid=$!
 	sleep 0.1
 	expect_status 0 'resume.sh exits during held lock when service is disabled' \
@@ -318,7 +328,7 @@ test_resume_and_stamp_and_dispatcher() {
 	expect 'lock holder released lock immediately on kill' \
 		flock -n "$host_root/run/aegis-forgejo.lock" true
 	expect 'tick-disabled resume.sh never calls systemctl start' \
-		sh -c '! grep -q "^systemctl start " "$1"' _ "$host_log"
+		not_logged_regex '^systemctl start '
 
 	: >"$host_log"
 	set_stub enabled-forgejo.service 0
@@ -379,7 +389,7 @@ EOF
 	expect_status 1 'aegis-forgejo backup exits 1 when start fails before new run' \
 		aegis_forgejo backup
 	expect 'stale InvocationID does not print previous run log' \
-		sh -c '! grep -qF "stale-old-run" "$1"' _ "$command_output"
+		output_lacks 'stale-old-run'
 
 	set_stub show-fail-once 1
 	set_stub invocation-id inv-123
@@ -387,7 +397,7 @@ EOF
 	expect_status 1 'aegis-forgejo backup exits 1 when initial InvocationID lookup fails' \
 		aegis_forgejo backup
 	expect 'failed initial lookup never prints previous InvocationID log' \
-		sh -c '! grep -qF "OLD JOURNAL ENTRY" "$1"' _ "$command_output"
+		output_lacks 'OLD JOURNAL ENTRY'
 }
 
 test_backup_validates_before_stopping_service

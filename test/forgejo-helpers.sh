@@ -73,6 +73,10 @@ output_has() {
 	grep -qF -- "$1" "$command_output"
 }
 
+output_lacks() {
+	! grep -qF -- "$1" "$command_output"
+}
+
 write_stub() {
 	{
 		printf '#!/bin/sh\nstub_host="%s"\nstub_root="%s"\n' "$host" "$host_root"
@@ -201,6 +205,14 @@ run_in_host() {
 		AEGIS_FORGEJO_TEST_LOCK_WAIT_SECONDS=1 "$@"
 }
 
+run_in_dir() {
+	(
+		target_dir=$1
+		shift
+		CDPATH='' cd -- "$target_dir" && "$@"
+	)
+}
+
 make_host() {
 	make_empty_host "$1"
 	run_in_host sh "$forgejo_resources/manifest.sh" install || exit 1
@@ -231,6 +243,14 @@ snapshot_host() {
 
 logged() {
 	grep -qxF -- "$1" "$host_log"
+}
+
+not_logged() {
+	! grep -qxF -- "$1" "$host_log"
+}
+
+not_logged_regex() {
+	! grep -q -- "$1" "$host_log"
 }
 
 logs_expose_secret() {

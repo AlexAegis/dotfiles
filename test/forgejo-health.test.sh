@@ -154,7 +154,7 @@ test_health_timer_step_scripts() {
 	make_host timer-steps
 	: >"$host_log"
 	expect_status 0 'step 4 enables and starts user health timer' \
-		run_in_host sh -c 'cd "$1" && sh ./4.user.systemctl.sh' _ "$forgejo_module"
+		run_in_dir "$forgejo_module" run_in_host sh ./4.user.systemctl.sh
 	expect 'step 4 reloads user systemd units' \
 		logged 'systemctl --user daemon-reload'
 	expect 'step 4 enables user health timer' \
@@ -162,7 +162,7 @@ test_health_timer_step_scripts() {
 
 	: >"$host_log"
 	expect_status 0 'removal step r1 disables user health timer and service' \
-		run_in_host sh -c 'cd "$1" && sh ./r1.user.systemctl.sh' _ "$forgejo_module"
+		run_in_dir "$forgejo_module" run_in_host sh ./r1.user.systemctl.sh
 	expect 'removal step r1 disables user health timer' \
 		logged 'systemctl --user disable --now aegis-forgejo-health.timer'
 	expect 'removal step r1 stops user health service' \
@@ -175,7 +175,7 @@ test_health_timer_step_scripts() {
 	: >"$host_log"
 	set_stub unit-load-state not-found
 	expect_status 0 'removal step r1 skips missing user health units' \
-		run_in_host sh -c 'cd "$1" && sh ./r1.user.systemctl.sh' _ "$forgejo_module"
+		run_in_dir "$forgejo_module" run_in_host sh ./r1.user.systemctl.sh
 	if ! grep -q 'disable --now' "$host_log" &&
 		! grep -q 'systemctl --user stop ' "$host_log"; then
 		pass 'missing user units skip disable and stop'

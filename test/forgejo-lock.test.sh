@@ -18,6 +18,56 @@ else
 fi
 EOF
 
+cat >"$scratch/fd-lock-probe.sh" <<'EOF' || exit 1
+aegis_forgejo_library_dir=$1
+probe_op=$2
+pid_mode=$3
+fd_names=$4
+fd3_mode=$5
+lock_file=${6:-}
+other_file=${7:-}
+
+case $fd3_mode in
+	single)
+		exec 3<"$lock_file" || exit 1
+		chmod 000 "$lock_file" || exit 1
+		LISTEN_FDS=1
+		;;
+	second)
+		exec 3<"$other_file" 4<"$lock_file" || exit 1
+		chmod 000 "$lock_file" || exit 1
+		LISTEN_FDS=2
+		;;
+	closed)
+		exec 3<&-
+		LISTEN_FDS=1
+		;;
+	*) exit 2 ;;
+esac
+
+if [ "$pid_mode" = self ]; then
+	LISTEN_PID=$$
+else
+	LISTEN_PID=$(($$ + 1))
+fi
+
+if [ "$fd_names" = unset ]; then
+	unset LISTEN_FDNAMES
+else
+	LISTEN_FDNAMES=$fd_names
+fi
+
+. "$aegis_forgejo_library_dir/library.sh"
+rc=0
+if [ "$probe_op" = wait ]; then
+	aegis_forgejo_wait_lock || rc=$?
+else
+	aegis_forgejo_take_lock || rc=$?
+fi
+[ -z "$lock_file" ] || chmod 600 "$lock_file"
+exit "$rc"
+EOF
+
 run_lock_probe() {
 	run_in_host sh "$scratch/lock-probe.sh" \
 		"$host_root/usr/local/libexec/aegis-forgejo" "$@"
@@ -83,59 +133,55 @@ test_wait_lock_timeout_and_passed_fd() {
 	chmod 600 "$host_root/run/aegis-forgejo.lock" || exit 1
 
 	expect_status 0 'passed OpenFile fd works even when lock path is mode 000' \
-		run_in_host sh -c \
-		'exec 3<"$1"; chmod 000 "$1"; aegis_forgejo_library_dir=$2; LISTEN_PID=$$; LISTEN_FDS=1; LISTEN_FDNAMES=aegis-forgejo-lock; . "$2/library.sh"; rc=0; aegis_forgejo_take_lock || rc=$?; chmod 600 "$1"; exit "$rc"' \
-		_ "$host_root/run/aegis-forgejo.lock" \
-		"$host_root/usr/local/libexec/aegis-forgejo"
+		run_in_host sh "$scratch/fd-lock-probe.sh" \
+		"$host_root/usr/local/libexec/aegis-forgejo" \
+		take self aegis-forgejo-lock single "$host_root/run/aegis-forgejo.lock"
 
 	expect_status 0 'passed OpenFile fd works with unset LISTEN_FDNAMES and wait mode' \
-		run_in_host sh -c \
-		'exec 3<"$1"; chmod 000 "$1"; aegis_forgejo_library_dir=$2; LISTEN_PID=$$; LISTEN_FDS=1; unset LISTEN_FDNAMES; . "$2/library.sh"; rc=0; aegis_forgejo_wait_lock || rc=$?; chmod 600 "$1"; exit "$rc"' \
-		_ "$host_root/run/aegis-forgejo.lock" \
-		"$host_root/usr/local/libexec/aegis-forgejo"
+		run_in_host sh "$scratch/fd-lock-probe.sh" \
+		"$host_root/usr/local/libexec/aegis-forgejo" \
+		wait self unset single "$host_root/run/aegis-forgejo.lock"
 
 	: >"$host/other-lock" || exit 1
 	expect_status 0 'passed OpenFile fd selects fd 4 when LISTEN_FDS=2' \
-		run_in_host sh -c \
-		'exec 3<"$3" 4<"$1"; chmod 000 "$1"; aegis_forgejo_library_dir=$2; LISTEN_PID=$$; LISTEN_FDS=2; LISTEN_FDNAMES=other:aegis-forgejo-lock; . "$2/library.sh"; rc=0; aegis_forgejo_take_lock || rc=$?; chmod 600 "$1"; exit "$rc"' \
-		_ "$host_root/run/aegis-forgejo.lock" \
-		"$host_root/usr/local/libexec/aegis-forgejo" "$host/other-lock"
+		run_in_host sh "$scratch/fd-lock-probe.sh" \
+		"$host_root/usr/local/libexec/aegis-forgejo" \
+		take self other:aegis-forgejo-lock second \
+		"$host_root/run/aegis-forgejo.lock" "$host/other-lock"
 
 	expect_status 1 'passed OpenFile fd fails on contended fd 4 while fd 3 is free' \
-		with_lock_busy sh -c \
-		'exec 3<"$3" 4<"$1"; chmod 000 "$1"; aegis_forgejo_library_dir=$2; LISTEN_PID=$$; LISTEN_FDS=2; LISTEN_FDNAMES=other:aegis-forgejo-lock; . "$2/library.sh"; rc=0; aegis_forgejo_take_lock || rc=$?; chmod 600 "$1"; exit "$rc"' \
-		_ "$host_root/run/aegis-forgejo.lock" \
-		"$host_root/usr/local/libexec/aegis-forgejo" "$host/other-lock"
+		with_lock_busy sh "$scratch/fd-lock-probe.sh" \
+		"$host_root/usr/local/libexec/aegis-forgejo" \
+		take self other:aegis-forgejo-lock second \
+		"$host_root/run/aegis-forgejo.lock" "$host/other-lock"
 
 	expect_status 1 'passed OpenFile fd fails when lock is busy and path is mode 000' \
-		with_lock_busy sh -c \
-		'exec 3<"$1"; chmod 000 "$1"; aegis_forgejo_library_dir=$2; LISTEN_PID=$$; LISTEN_FDS=1; LISTEN_FDNAMES=aegis-forgejo-lock; . "$2/library.sh"; rc=0; aegis_forgejo_take_lock || rc=$?; chmod 600 "$1"; exit "$rc"' \
-		_ "$host_root/run/aegis-forgejo.lock" \
-		"$host_root/usr/local/libexec/aegis-forgejo"
+		with_lock_busy sh "$scratch/fd-lock-probe.sh" \
+		"$host_root/usr/local/libexec/aegis-forgejo" \
+		take self aegis-forgejo-lock single "$host_root/run/aegis-forgejo.lock"
 
 	expect_status 1 'passed OpenFile fd ignores mismatched LISTEN_PID' \
-		run_in_host sh -c \
-		'exec 3<"$1"; chmod 000 "$1"; aegis_forgejo_library_dir=$2; LISTEN_PID=999999; LISTEN_FDS=1; LISTEN_FDNAMES=aegis-forgejo-lock; . "$2/library.sh"; rc=0; aegis_forgejo_take_lock || rc=$?; chmod 600 "$1"; exit "$rc"' \
-		_ "$host_root/run/aegis-forgejo.lock" \
-		"$host_root/usr/local/libexec/aegis-forgejo"
+		run_in_host sh "$scratch/fd-lock-probe.sh" \
+		"$host_root/usr/local/libexec/aegis-forgejo" \
+		take other aegis-forgejo-lock single "$host_root/run/aegis-forgejo.lock"
 
 	expect_status 1 'non-blocking lock reports flock error on closed passed fd' \
-		run_in_host sh -c \
-		'exec 3<&-; aegis_forgejo_library_dir=$1; LISTEN_PID=$$; LISTEN_FDS=1; LISTEN_FDNAMES=aegis-forgejo-lock; . "$1/library.sh"; aegis_forgejo_take_lock' \
-		_ "$host_root/usr/local/libexec/aegis-forgejo"
+		run_in_host sh "$scratch/fd-lock-probe.sh" \
+		"$host_root/usr/local/libexec/aegis-forgejo" \
+		take self aegis-forgejo-lock closed
 	expect 'closed passed fd take_lock reports flock exit 65' \
 		output_has '(flock exit 65)'
 	expect 'closed passed fd take_lock does not report lock busy' \
-		sh -c '! grep -qF "lock busy" "$1"' _ "$command_output"
+		output_lacks 'lock busy'
 
 	expect_status 1 'waiting lock reports flock error on closed passed fd' \
-		run_in_host sh -c \
-		'exec 3<&-; aegis_forgejo_library_dir=$1; LISTEN_PID=$$; LISTEN_FDS=1; LISTEN_FDNAMES=aegis-forgejo-lock; . "$1/library.sh"; aegis_forgejo_wait_lock' \
-		_ "$host_root/usr/local/libexec/aegis-forgejo"
+		run_in_host sh "$scratch/fd-lock-probe.sh" \
+		"$host_root/usr/local/libexec/aegis-forgejo" \
+		wait self aegis-forgejo-lock closed
 	expect 'closed passed fd wait_lock reports flock exit 65' \
 		output_has '(flock exit 65)'
 	expect 'closed passed fd wait_lock does not report timeout' \
-		sh -c '! grep -qF "lock wait timed out" "$1"' _ "$command_output"
+		output_lacks 'lock wait timed out'
 }
 
 test_read_only_commands_ignore_lock() {

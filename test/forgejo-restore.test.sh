@@ -229,11 +229,11 @@ test_restore_swap_recovery_and_host_move() {
 	cp "$good_archive" "$host/colon-dir/2026-12-21T03:30:00Z.tar.zst" || exit 1
 	set_stub restore-stamp 20261221T063000Z
 	expect_status 0 'restore --verify handles relative archive name with colons' \
-		run_in_host sh -c 'cd "$1" && "$2" restore --verify 2026-12-21T03:30:00Z.tar.zst' \
-		_ "$host/colon-dir" "$host_root/usr/local/bin/aegis-forgejo"
+		run_in_dir "$host/colon-dir" aegis_forgejo restore --verify \
+		2026-12-21T03:30:00Z.tar.zst
 	expect_status 0 'restore handles relative archive name with colons' \
-		run_in_host sh -c 'cd "$1" && "$2" restore 2026-12-21T03:30:00Z.tar.zst' \
-		_ "$host/colon-dir" "$host_root/usr/local/bin/aegis-forgejo"
+		run_in_dir "$host/colon-dir" aegis_forgejo restore \
+		2026-12-21T03:30:00Z.tar.zst
 
 	make_archive_host partial-swap
 	{

@@ -43,8 +43,7 @@ test_removal() {
 	expect 'remove.sh stops static aegis-forgejo-backup.service without disable' \
 		logged 'systemctl stop aegis-forgejo-backup.service'
 	expect 'remove.sh does not call disable on static aegis-forgejo-backup.service' \
-		sh -c '! grep -qxF "systemctl disable --now aegis-forgejo-backup.service" "$1"' \
-		_ "$host_log"
+		not_logged 'systemctl disable --now aegis-forgejo-backup.service'
 	timer_line=$(grep -nFx 'systemctl disable --now aegis-forgejo-backup.timer' \
 		"$host_log" | head -n 1 | cut -d: -f1)
 	service_line=$(grep -nFx 'systemctl disable --now forgejo.service' \
@@ -93,7 +92,7 @@ test_removal_while_backup_unit_triggers_resume() {
 	expect_status 0 'remove.sh completes without deadlock when stop runs resume.sh' \
 		remove_module
 	expect 'resume.sh triggered during removal does not restart forgejo.service' \
-		sh -c '! grep -q "^systemctl start forgejo.service$" "$1"' _ "$host_log"
+		not_logged 'systemctl start forgejo.service'
 }
 
 test_failed_unit_disable_preserves_files() {
