@@ -42,6 +42,8 @@ pub enum Command {
 pub enum Outcome {
     Recorded,
     Refused(String),
+    /// The worker lost the result or the close deadline expired. The command
+    /// may still take effect. Do not retry it automatically.
     Indeterminate,
 }
 
@@ -62,10 +64,16 @@ pub struct Snapshot {
     pub errors: Vec<String>,
 }
 
+/// Changes since the previous receive. Only the latest snapshot survives
+/// coalescing. A result can arrive before its effects appear in a snapshot.
 #[derive(Debug, Default)]
 pub struct Update {
     pub snapshot: Option<Snapshot>,
+    /// The snapshot became stale or the worker failed, even if a fresh
+    /// snapshot followed. Cancel gestures that started before the interruption.
     pub interrupted: bool,
+    /// IDs that changed revision or left the queue, including changes that
+    /// reverted before delivery.
     pub changed_prompts: BTreeSet<String>,
     pub notices: Vec<String>,
     pub departures: BTreeMap<String, Judgment>,
@@ -82,6 +90,8 @@ pub trait CommandSender: Send + Sync {
     fn submit(&self, command: Command) -> Result<u64, SubmitError>;
 }
 
+/// Submission half of a [`Subscription`]. Clones share its queue and sequence
+/// numbers. They do not keep the window open or receive results.
 #[derive(Clone)]
 pub struct CommandHandle(Arc<dyn CommandSender>);
 
@@ -91,15 +101,36 @@ impl CommandHandle {
         Self(sender)
     }
 
+    /// See [`Subscription::submit`]. A handle outliving its window returns
+    /// [`SubmitError::Unavailable`].
     pub fn submit(&self, command: Command) -> Result<u64, SubmitError> {
         self.0.submit(command)
     }
 }
 
+/// One window's update stream and command queue. Use a single receiver.
+/// Keep receiving while commands are pending. Dropping the window requests
+/// shutdown without waiting for results.
 pub trait Subscription: Send + Sync {
+    /// Take all pending changes, waiting up to `timeout` for the first.
+    /// `None` means no update was available. A fresh snapshot enables
+    /// submission and issues the targets for this window. A stale snapshot
+    /// disables submission until a fresh one arrives.
     fn receive(&self, timeout: Duration) -> Option<Update>;
+    /// Enqueue without waiting for execution. Success returns a sequence
+    /// number, even when the worker will refuse a stale target. Submit the
+    /// original [`Target`] from this window. Errors enqueue nothing.
+    ///
+    /// Each accepted command has one result, in submission order, delivered
+    /// by [`Self::receive`] or [`Self::close`]. Unread results count towards
+    /// the queue limit.
     fn submit(&self, command: Command) -> Result<u64, SubmitError>;
+    /// Share submission with another thread while the receiver waits.
     fn commands(&self) -> CommandHandle;
+    /// Stop accepting commands and wait up to `timeout` for queued work.
+    /// Return all unread results, marking outstanding commands
+    /// [`Outcome::Indeterminate`] on timeout. A command in progress can
+    /// finish after this call returns.
     fn close(self: Box<Self>, timeout: Duration) -> Vec<CommandResult>;
 }
 
