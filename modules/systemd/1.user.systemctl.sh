@@ -1,7 +1,9 @@
 #!/bin/sh
+set -eu
 
-systemctl enable --user --now user-service-watcher.service
-systemctl enable --user --now environment-watcher.service
-# Don't put --now here, can't enable without instance name.
-# And they will be only started by other services
-systemctl enable --user daemon-reload.service
+systemctl --user daemon-reload
+systemctl --user enable user-service-watcher.service \
+	environment-watcher.service \
+	daemon-reload.service
+systemctl --user try-restart user-service-watcher.service \
+	environment-watcher.service
