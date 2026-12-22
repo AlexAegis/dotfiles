@@ -341,7 +341,7 @@ test_workflow_definition() {
 			if (!queue_step("test --locked -p approval-queue --no-default-features") ||
 				!queue_step("test --locked -p command_center_backend") ||
 				!queue_step("test --locked -p command_center_rune --no-default-features") ||
-				!queue_step("test --locked -p approval-queue --features rune-devtools --test rune_projection_test") ||
+				!queue_step("test --locked -p approval-queue --features rune-devtools --test rune_projection_test --test rune_queue_test") ||
 				!queue_step("build --locked -p approval-queue --bins") ||
 				!queue_step("build --locked -p approval-queue --features rune --bin aegis_command_center_rune")) exit 1
 		}

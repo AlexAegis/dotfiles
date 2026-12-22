@@ -151,10 +151,10 @@ jobs:
         if: ${{ !cancelled() && steps.cache.outcome == 'success' }}
         working-directory: modules/approval-queue/approval-queue
         run: cargo test --locked -p command_center_rune --no-default-features
-      - name: Test the native view with projected requests
+      - name: Test the native view with projected requests and disposable queues
         if: ${{ !cancelled() && steps.cache.outcome == 'success' }}
         working-directory: modules/approval-queue/approval-queue
-        run: cargo test --locked -p approval-queue --features rune-devtools --test rune_projection_test
+        run: cargo test --locked -p approval-queue --features rune-devtools --test rune_projection_test --test rune_queue_test
       - name: Build the installed programs
         if: ${{ !cancelled() && steps.cache.outcome == 'success' }}
         working-directory: modules/approval-queue/approval-queue
