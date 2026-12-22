@@ -214,8 +214,7 @@ fn should_show_the_session_and_tool_in_the_visible_queue_row() {
             replace(&mut rt, snapshot);
             for (key, session) in [("prompt/1", "build-do"), ("prompt/other", "second-q")] {
                 if key == "prompt/other" {
-                    tap(&mut rt, Key::Tab);
-                    tap(&mut rt, Key::Tab);
+                    tap(&mut rt, Key::Down);
                     settle(&mut rt);
                 }
                 let [x, y, w, h] = rect(&rt, key);

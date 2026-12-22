@@ -96,8 +96,8 @@ fn should_redraw_after_hidden_commits_before_promoting_an_update() {
     };
     board.poll(1.0, 0, 0, snapshot("visible"));
     board.poll(2.0, 1, 0, snapshot("new"));
-    board.hidden(0, None);
-    assert!(board.hidden(0, snapshot("hidden")));
+    board.hidden(2.1, 0, None);
+    assert!(board.hidden(2.2, 0, snapshot("hidden")));
     assert!(board.poll(3.0, 3, 0, None));
     assert_eq!(board.drawn().unwrap().snapshot.errors, ["visible"]);
     board.poll(4.0, 3, 0, None);

@@ -189,6 +189,7 @@ fn should_report_only_pending_failures_before_finishing_cleanup() {
             waits,
             release,
             timeouts,
+            ..
         },
     ) = paused(vec![
         result(34, Outcome::Refused("late".into())),

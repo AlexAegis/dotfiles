@@ -1,4 +1,4 @@
-use super::Client;
+use crate::Client;
 use command_center_api::{
     Actions, EntryKind, Field, FieldValue, Prompt, PromptDetails, ReadStatus, Snapshot, Target,
     Update,

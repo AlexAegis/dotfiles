@@ -1,4 +1,6 @@
-use crate::{Board, feed::Feed, queue};
+#[cfg(test)]
+use crate::Board;
+use crate::{Client, feed::Feed, queue};
 use command_center_api::{Window, review::millis_of};
 use rune::{App, AppSpec, QuitCleanup, Tx, Waker};
 use std::{
@@ -8,7 +10,7 @@ use std::{
 };
 
 #[cfg(any(test, feature = "devtools"))]
-mod scenes;
+use crate::scenes;
 #[cfg(test)]
 mod tests;
 
@@ -16,15 +18,12 @@ const APP_ID: &str = "io.github.alexaegis.aegis_command_center_rune";
 const SIZE: (f32, f32) = (1240.0, 800.0);
 const CLEANUP: Duration = Duration::from_millis(2500);
 
-enum Connection {
+#[derive(Default)]
+pub(crate) enum Connection {
     Starting(Window),
     Connected(Feed),
+    #[default]
     Offline,
-}
-
-struct Client {
-    board: Board,
-    connection: Connection,
 }
 
 fn setup(client: &mut Client, wake: Waker) {
@@ -37,7 +36,10 @@ fn setup(client: &mut Client, wake: Waker) {
         match Feed::start(window, wake, |line| {
             let _ = writeln!(std::io::stderr(), "{line}");
         }) {
-            Ok(feed) => client.connection = Connection::Connected(feed),
+            Ok(feed) => {
+                client.commands = Some(feed.commands.clone());
+                client.connection = Connection::Connected(feed);
+            }
             Err(error) => {
                 let mut snapshot = command_center_api::Snapshot {
                     stale: true,
@@ -61,18 +63,38 @@ fn setup(client: &mut Client, wake: Waker) {
 }
 
 fn poll(client: &mut Client, clock: f64, tx: &mut Tx) -> bool {
-    let Connection::Connected(feed) = &client.connection else {
+    if client.board.gestures.closing() {
         return false;
-    };
-    let now = millis_of(SystemTime::now());
-    let update = feed.take();
-    if !tx.window_visible() {
-        return client.board.hidden(now, update);
     }
-    let changed = client
-        .board
-        .poll(clock, rune::commit_generation(), now, update);
-    if let Some(delay) = client.board.next_wake() {
+    client.buttons.poll();
+    let (now, update) = match &client.connection {
+        Connection::Connected(feed) => (millis_of(SystemTime::now()), feed.take()),
+        _ => (client.board.newest().map_or(0, |p| p.now_millis), None),
+    };
+    let blocked = client.board.text_blocked();
+    let editing = client.board.editing();
+    let visible = tx.window_visible();
+    let mut changed = if visible {
+        client
+            .board
+            .poll(clock, rune::commit_generation(), now, update)
+            | client.buttons.take_instructions_changed()
+    } else {
+        client.board.hidden(clock, now, update)
+    };
+    if editing && !client.board.editing() {
+        client.editor = rune::TextEdit::default();
+        tx.blur();
+    } else if editing && blocked && !client.board.text_blocked() {
+        tx.focus("draft", false);
+        changed = true;
+    }
+    if visible
+        && let Some(delay) = client.board.next_wake()
+        && (matches!(client.connection, Connection::Connected(_))
+            || editing
+            || client.board.gestures.shake.is_some())
+    {
         tx.wake_after(delay);
     }
     changed
@@ -80,18 +102,32 @@ fn poll(client: &mut Client, clock: f64, tx: &mut Tx) -> bool {
 
 fn cleanup(client: &mut Client, token: QuitCleanup, _: &mut Tx) {
     match std::mem::replace(&mut client.connection, Connection::Offline) {
-        Connection::Connected(feed) => feed.close(Vec::new(), move || token.finish()),
+        Connection::Connected(feed) => {
+            feed.close(client.board.gestures.pending(), move || token.finish());
+        }
         _ => token.finish(),
     }
 }
 
+fn window_event(client: &mut Client, event: &rune::WindowEvent, tx: &mut Tx) -> bool {
+    match event {
+        rune::WindowEvent::PointerButton {
+            button, pressed, ..
+        } => {
+            client.buttons.transition(*button, *pressed, tx);
+            false
+        }
+        rune::WindowEvent::Touch { id, phase, .. } => {
+            client.buttons.touch(*id, *phase, tx);
+            false
+        }
+        rune::WindowEvent::Focused(false) => client.buttons.lost_focus(),
+        _ => false,
+    }
+}
+
 fn app(connection: Connection) -> App<Client> {
-    let mut spec =
-        AppSpec::without_init("aegis_command_center_rune", SIZE, |client: &Client, cx| {
-            queue(&client.board, cx.window_size().0, |client: &mut Client| {
-                &mut client.board
-            })
-        });
+    let mut spec = AppSpec::without_init("aegis_command_center_rune", SIZE, queue);
     spec.setup = Some(setup);
     spec.poll = Some(poll);
     #[cfg(any(test, feature = "devtools"))]
@@ -100,11 +136,32 @@ fn app(connection: Connection) -> App<Client> {
     }
     App::new(spec)
         .with_state(Client {
-            board: Board::default(),
+            buttons: if matches!(connection, Connection::Offline) {
+                crate::buttons::Buttons::default()
+            } else {
+                crate::buttons::Buttons::native()
+            },
             connection,
+            ..Client::default()
         })
-        .tab_visits_controls(true)
+        .on_window_event(window_event)
+        .on_key_capture(Client::key_down)
+        .on_key_up_capture(Client::key_up)
+        .on_ime(Client::ime)
+        .on_quit(|client, _| {
+            client.board.gestures.close();
+            client.commands = None;
+        })
         .on_quit_cleanup(CLEANUP, cleanup)
+}
+
+#[cfg(feature = "devtools")]
+#[must_use]
+pub fn headless(window: Window) -> rune::Runtime<Client> {
+    let mut rt =
+        app(Connection::Starting(window)).headless_runtime(SIZE, rune::Env::new(true, 1.0));
+    rt.state.buttons = crate::buttons::Buttons::default();
+    rt
 }
 
 fn connect<E: From<io::Error>>(

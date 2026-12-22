@@ -11,6 +11,7 @@ use rune::{
 };
 use std::time::Instant;
 
+mod input;
 mod prompt_tests;
 mod queue_tests;
 
@@ -174,9 +175,7 @@ fn tap(rt: &mut Runtime<Client>, key: Key) {
 }
 
 fn click(rt: &mut Runtime<Client>, key: &str) {
-    let (x, y) = rt.find(key).unwrap();
-    rt.pointer_down(x, y);
-    rt.pointer_up(x, y);
+    input::pointer::primary(rt, key);
     rt.frame(FRAME);
 }
 
@@ -188,18 +187,14 @@ fn texts(rt: &Runtime<Client>) -> Vec<String> {
 }
 
 #[test]
-fn should_select_by_keyboard_and_pointer_while_decisions_stay_disabled() {
+fn should_select_by_keyboard_and_pointer_and_announce_available_actions() {
     let mut rt = display(sample());
-    tap(&mut rt, Key::Tab);
-    tap(&mut rt, Key::Tab);
-    let focused = rt.elements().into_iter().find(|element| element.focused);
-    assert_eq!(focused.and_then(|e| e.key).as_deref(), Some("prompt/2"));
-    tap(&mut rt, Key::Text(" ".into()));
-    assert!(
-        texts(&rt)
-            .iter()
-            .any(|text| text == "Which formats should the build produce?")
+    tap(&mut rt, Key::Down);
+    assert_eq!(
+        rt.state.board.newest().unwrap().selection.as_deref(),
+        Some("prompt/2")
     );
+    assert!(texts(&rt).contains(&"Which formats should the build produce?".into()));
     for (row, label) in [
         ("prompt/2", "Send answers"),
         ("notice/build", "Dismiss"),
@@ -224,13 +219,12 @@ fn should_select_by_keyboard_and_pointer_while_decisions_stay_disabled() {
         let action = control(&tree, label).unwrap();
         assert_eq!(action["name"].as_str(), Some(label));
         assert_eq!(action["role"].as_str(), Some("button"));
-        assert!(
-            action["states"]
-                .as_array()
-                .unwrap()
+        let disabled = action["states"].as_array().is_some_and(|states| {
+            states
                 .iter()
                 .any(|state| state.as_str() == Some("disabled"))
-        );
+        });
+        assert_eq!(disabled, row == "prompt/1", "{action}");
     }
 }
 

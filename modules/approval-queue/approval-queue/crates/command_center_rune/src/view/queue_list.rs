@@ -1,5 +1,5 @@
 use crate::{
-    Board, Item, Page,
+    Client, Item, Page,
     theme::{HEADING, Ink, LABEL, NOTICE, SMALL, bright, tint},
 };
 use command_center_api::display_text::{age, origin_label, visible_line, visible_preview};
@@ -71,7 +71,7 @@ fn request_row(item: Item<'_>) -> RequestRow {
     }
 }
 
-pub fn view<S: 'static>(page: &Page, ink: &Ink, access: fn(&mut S) -> &mut Board) -> El {
+pub fn view(page: &Page, ink: &Ink, drafting: bool) -> El {
     let mut list = col()
         .key("requests")
         .w_full()
@@ -99,7 +99,7 @@ pub fn view<S: 'static>(page: &Page, ink: &Ink, access: fn(&mut S) -> &mut Board
             let selected_key = key.clone();
             header = header
                 .key("selected-request")
-                .on_mount(move |_: &mut S, tx| {
+                .on_mount(move |_: &mut Client, tx| {
                     tx.scroll_into_view(selected_key.clone());
                     tx.live_only();
                 });
@@ -136,7 +136,9 @@ pub fn view<S: 'static>(page: &Page, ink: &Ink, access: fn(&mut S) -> &mut Board
             .key(key.clone())
             .role("button")
             .a11y_selected(selected)
-            .focusable(true)
+            .focusable(!drafting)
+            .preserve_focus_on_press(drafting)
+            .aria_disabled(drafting)
             .focus_ring(2.0, -3.0, ink.text)
             .hover_fill(if selected { tint(hue) } else { ink.surface })
             .label(name)
@@ -160,8 +162,8 @@ pub fn view<S: 'static>(page: &Page, ink: &Ink, access: fn(&mut S) -> &mut Board
                     .truncate(),
             )
             .child(metadata)
-            .on_press(move |state: &mut S| {
-                access(state).select(key.clone(), rune::commit_generation());
+            .on_press(move |client: &mut Client| {
+                client.board.select(key.clone(), rune::commit_generation());
             });
         list = list.child(entry);
     }

@@ -12,6 +12,7 @@ use std::{
 pub const LIMIT: Duration = Duration::from_secs(5);
 
 pub struct Controls {
+    pub submitted: Receiver<Command>,
     pub waits: Receiver<Duration>,
     pub release: Sender<Option<Update>>,
     pub timeouts: Receiver<Duration>,
@@ -21,7 +22,9 @@ pub fn paused(results: Vec<CommandResult>) -> (Window, Controls) {
     let (received, waits) = mpsc::channel();
     let (release, updates) = mpsc::channel();
     let (closed, timeouts) = mpsc::channel();
+    let (submit, submitted) = mpsc::channel();
     let window = FakeWindow {
+        commands: CommandHandle::new(Arc::new(Recorder(Mutex::new((0, submit))))),
         received,
         updates: Mutex::new(updates),
         closed,
@@ -30,6 +33,7 @@ pub fn paused(results: Vec<CommandResult>) -> (Window, Controls) {
     (
         Box::new(window),
         Controls {
+            submitted,
             waits,
             release,
             timeouts,
@@ -38,28 +42,32 @@ pub fn paused(results: Vec<CommandResult>) -> (Window, Controls) {
 }
 
 struct FakeWindow {
+    commands: CommandHandle,
     received: Sender<Duration>,
     updates: Mutex<Receiver<Option<Update>>>,
     closed: Sender<Duration>,
     results: Vec<CommandResult>,
 }
 
-struct ReadOnly;
+struct Recorder(Mutex<(u64, Sender<Command>)>);
 
-impl CommandSender for ReadOnly {
-    fn submit(&self, _: Command) -> Result<u64, SubmitError> {
-        panic!("read-only client submitted a command")
+impl CommandSender for Recorder {
+    fn submit(&self, command: Command) -> Result<u64, SubmitError> {
+        let mut recorder = self.0.lock().unwrap();
+        recorder.1.send(command).unwrap();
+        recorder.0 += 1;
+        Ok(recorder.0)
     }
 }
 
 impl Subscription for FakeWindow {
     fn receive(&self, timeout: Duration) -> Option<Update> {
-        self.received.send(timeout).unwrap();
-        self.updates.lock().unwrap().recv_timeout(LIMIT).unwrap()
+        self.received.send(timeout).ok()?;
+        self.updates.lock().unwrap().recv_timeout(LIMIT).ok()?
     }
 
     fn commands(&self) -> CommandHandle {
-        CommandHandle::new(Arc::new(ReadOnly))
+        self.commands.clone()
     }
 
     fn submit(&self, command: Command) -> Result<u64, SubmitError> {
@@ -67,7 +75,7 @@ impl Subscription for FakeWindow {
     }
 
     fn close(self: Box<Self>, timeout: Duration) -> Vec<CommandResult> {
-        self.closed.send(timeout).unwrap();
+        let _ = self.closed.send(timeout);
         self.results
     }
 }

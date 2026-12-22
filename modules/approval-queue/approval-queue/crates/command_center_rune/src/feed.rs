@@ -16,7 +16,7 @@ mod tests;
 
 const RECEIVE_WAIT: Duration = Duration::from_millis(250);
 const CLOSE_WAIT: Duration = Duration::from_secs(2);
-const RESULT_LIMIT: usize = 32;
+const RESULT_LIMIT: usize = crate::gestures::CAPACITY;
 
 #[derive(Default)]
 struct Delivery {
@@ -40,7 +40,13 @@ impl Inbox {
             delivery.update = Some(fresh);
             return;
         };
-        if fresh.snapshot.is_some() {
+        if fresh.snapshot.is_some()
+            || (fresh.interrupted
+                && update
+                    .snapshot
+                    .as_ref()
+                    .is_some_and(|s| !s.stale && !s.stopped))
+        {
             update.snapshot = fresh.snapshot;
         }
         update.interrupted |= fresh.interrupted;
@@ -86,7 +92,9 @@ impl CloseReport {
             match result.map(|r| &r.outcome) {
                 Some(Outcome::Recorded) => {}
                 Some(Outcome::Refused(message)) => (self.report)(message),
-                Some(Outcome::Indeterminate) | None => (self.report)("Command outcome unknown"),
+                Some(Outcome::Indeterminate) | None => {
+                    (self.report)(crate::gestures::UNKNOWN_OUTCOME);
+                }
             }
         }
     }
@@ -120,11 +128,16 @@ impl Drop for Close {
 pub(crate) struct Feed {
     inbox: Inbox,
     close: Sender<Close>,
-    commands: CommandHandle,
+    pub(crate) commands: CommandHandle,
     report: Reporter,
 }
 
 impl Feed {
+    #[cfg(test)]
+    pub fn set_reporter(&mut self, report: Reporter) {
+        self.report = report;
+    }
+
     pub fn start(
         window: Window,
         wake: Waker,

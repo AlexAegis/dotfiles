@@ -7,13 +7,13 @@ use command_center_backend::{
     listed_entry::ListedEntry,
     request::{MAX_REQUEST_BYTES, Request},
 };
-use command_center_rune::{Board, queue};
+use command_center_rune::{Board, Client, queue};
 use rune::{Env, Runtime};
 use serde_json::{Value, json};
 
 const NOW: u64 = 1_800_000_000_000;
 
-fn render(tool: &str, input: &Value, title: Option<&str>, width: f32) -> Runtime<Board> {
+fn render(tool: &str, input: &Value, title: Option<&str>, width: f32) -> Runtime<Client> {
     let host = if tool.starts_with("OpenCode:") {
         "opencode"
     } else {
@@ -57,8 +57,8 @@ fn render(tool: &str, input: &Value, title: Option<&str>, width: f32) -> Runtime
         }),
     );
     let mut rt = Runtime::new(
-        board,
-        |board, cx| queue(board, cx.window_size().0, |s| s),
+        Client::from(board),
+        queue,
         (width, 800.0),
         Env::new(true, 1.0),
     );
@@ -66,7 +66,7 @@ fn render(tool: &str, input: &Value, title: Option<&str>, width: f32) -> Runtime
     rt
 }
 
-fn count(rt: &Runtime<Board>, value: &str) -> usize {
+fn count(rt: &Runtime<Client>, value: &str) -> usize {
     rt.elements()
         .iter()
         .filter(|e| e.text.as_deref() == Some(value))

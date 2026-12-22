@@ -1,21 +1,31 @@
-use super::{actions, api_text, fields, kind_label, questions, verdict};
+use super::{actions, api_text, draft, fields, kind_label, questions, verdict};
 use crate::{
-    Item, Page,
+    Client, Item, Page,
     theme::{BODY, CAUTION, DISPLAY, HEADING, Ink, LABEL, MONO, NOTICE, SMALL, bright},
 };
 use command_center_api::{FieldValue, PromptDetails, display_text::age};
-use rune::{El, ScrollSpec, col, row, text};
+use rune::{Cx, El, ScrollSpec, col, row, text};
 
-pub fn view(page: &Page, ink: &Ink) -> El {
+pub fn view(client: &Client, page: &Page, ink: &Ink, cx: &Cx<Client>) -> El {
     let detail = col().key("detail").grow(1.0).min_w(0.0).min_h(0.0);
+    if client.board.draft.as_ref().is_some_and(|d| d.departed) {
+        return detail.justify_center().child(draft::view(client, ink));
+    }
     let Some(item) = page.selected() else {
         return detail
             .center()
             .child(text("No requests waiting").font(DISPLAY).color(ink.dim));
     };
+    let scroll_key = item.scroll_key(page);
     let mut content = col().w_full().gap(14.0).padding(20.0);
     match item {
-        Item::Prompt(p) => content = prompt(content, &p.details, page.now_millis, ink),
+        Item::Prompt(p) => {
+            let viewport = page
+                .question()
+                .and_then(|_| cx.layout(&scroll_key))
+                .unwrap_or_default();
+            content = prompt(content, &p.details, page, ink, client, viewport);
+        }
         Item::Notification(n) => {
             let data = &n.notification;
             let notice = &data.content;
@@ -55,11 +65,17 @@ pub fn view(page: &Page, ink: &Ink) -> El {
             }
         }
     }
-    let scroll_key = match item {
-        Item::Prompt(_) => format!("details/{}", item.key()),
-        Item::Notification(n) => {
-            format!("details/{}/{}", item.key(), n.notification.incident_sent_at)
-        }
+    let bottom = if client.board.draft.is_some() {
+        draft::view(client, ink)
+    } else {
+        actions::view(
+            client,
+            page,
+            item,
+            ink,
+            cx.window_size().0,
+            cx.is_reduced_motion(),
+        )
     };
     detail
         .child(
@@ -71,10 +87,18 @@ pub fn view(page: &Page, ink: &Ink) -> El {
                 .scroll(ScrollSpec::default())
                 .child(content),
         )
-        .child(actions::view(page, item, ink))
+        .child(bottom)
 }
 
-fn prompt(mut content: El, d: &PromptDetails, now: u64, ink: &Ink) -> El {
+fn prompt(
+    mut content: El,
+    d: &PromptDetails,
+    page: &Page,
+    ink: &Ink,
+    client: &Client,
+    viewport: [f32; 4],
+) -> El {
+    let now = page.now_millis;
     let (kind, hue) = kind_label(d.kind);
     let mut header = row()
         .center_y()
@@ -129,8 +153,17 @@ fn prompt(mut content: El, d: &PromptDetails, now: u64, ink: &Ink) -> El {
                 .wrap_anywhere(),
         );
     }
-    for question in d.questions.iter().flatten() {
-        content = content.child(questions::view(question, ink));
+    if let Some(question) = page.question() {
+        content = content.child(questions::view(question, page, client, ink, viewport));
+    }
+    if let Some(message) = page.answers().and_then(|a| a.message.as_deref()) {
+        content = content
+            .child(text("Message").font(LABEL).color(ink.dim))
+            .child(
+                api_text::line(message, BODY, ink.text)
+                    .w_full()
+                    .wrap_anywhere(),
+            );
     }
     let file_path = d.fields.iter().find_map(|field| match &field.value {
         FieldValue::File { path, .. } => Some(path),
