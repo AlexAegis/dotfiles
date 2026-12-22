@@ -4,6 +4,9 @@
 
 Contains pacman related config
 
+`make` builds of AUR packages use half of the CPU threads, so that the system
+stays responsive.
+
 ## Mirrors
 
 Edit the mirrorlist file, and place the closest one on the top

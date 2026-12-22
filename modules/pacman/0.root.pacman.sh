@@ -9,6 +9,10 @@ sed -i 's/#ParallelDownloads.*/ParallelDownloads = 12/g' /etc/pacman.conf
 
 # Otherwise every source built AUR package gets a `-debug` twin
 sed -i '/^OPTIONS=/ s/!\?debug/!debug/' /etc/makepkg.conf
+
+half_of_cpu_threads=$((($(nproc) + 1) / 2))
+sed -i "s/^#\?MAKEFLAGS=.*/MAKEFLAGS=\"-j$half_of_cpu_threads\"/" /etc/makepkg.conf
+
 # Some useful scripts like `paccache`
 pacman -Syu --needed --noconfirm pacman-contrib
 
