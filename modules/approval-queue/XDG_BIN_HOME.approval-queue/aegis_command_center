@@ -1,3 +1,121 @@
 #!/bin/sh
 
-exec "${XDG_DATA_HOME:?}/approval-queue/bin/aegis_command_center" "$@"
+set -eu
+
+case "${XDG_DATA_HOME:-}" in
+	/*) data_home=$XDG_DATA_HOME ;;
+	*)
+		case "${HOME:-}" in
+			/*) data_home=$HOME/.local/share ;;
+			*)
+				printf '%s\n' 'XDG_DATA_HOME and HOME are not absolute paths' >&2
+				exit 1
+				;;
+		esac
+		;;
+esac
+root=$data_home/approval-queue
+launcher_dir=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd) || exit 1
+launcher=$launcher_dir/$(basename -- "$0")
+
+if [ ! -d "$root" ] || [ ! -r "$root" ] || [ ! -x "$root" ]; then
+	printf 'Approval queue root is missing or unreadable: %s\n' "$root" >&2
+	exit 1
+fi
+
+command exec 8>>"$root/launch.lock" || {
+	printf 'Cannot open approval-queue launch lock: %s\n' "$root/launch.lock" >&2
+	exit 1
+}
+flock -s 8 || {
+	printf 'Cannot lock approval-queue launch lock: %s\n' "$root/launch.lock" >&2
+	exit 1
+}
+
+bin_dir=$root/bin
+if [ ! -d "$bin_dir" ] || [ ! -r "$bin_dir" ] || [ ! -x "$bin_dir" ]; then
+	printf 'Approval queue directory is missing or unreadable: %s\n' "$bin_dir" >&2
+	exit 1
+fi
+native_dir=$bin_dir/native
+if [ -e "$native_dir" ] || [ -L "$native_dir" ]; then
+	if [ ! -d "$native_dir" ] || [ ! -r "$native_dir" ] || [ ! -x "$native_dir" ]; then
+		printf 'Approval queue native directory is unreadable: %s\n' "$native_dir" >&2
+		exit 1
+	fi
+fi
+
+terminal_bin=$bin_dir/aegis_command_center
+native_bin=$native_dir/aegis_command_center
+
+has_terminal=no
+if [ -f "$terminal_bin" ] && [ -x "$terminal_bin" ]; then
+	has_terminal=yes
+elif [ -e "$terminal_bin" ] || [ -L "$terminal_bin" ]; then
+	printf 'Approval queue terminal executable is invalid: %s\n' "$terminal_bin" >&2
+	exit 1
+fi
+
+has_native=no
+if [ -f "$native_bin" ] && [ -x "$native_bin" ]; then
+	has_native=yes
+elif [ -e "$native_bin" ] || [ -L "$native_bin" ]; then
+	printf 'Approval queue native executable is invalid: %s\n' "$native_bin" >&2
+	exit 1
+fi
+
+if [ "$has_terminal" = yes ] && [ "$has_native" = yes ]; then
+	printf 'Approval queue installation is ambiguous: both terminal and native binaries exist in %s\n' "$bin_dir" >&2
+	exit 1
+elif [ "$has_terminal" = yes ]; then
+	install_kind=terminal
+	target=$terminal_bin
+elif [ "$has_native" = yes ]; then
+	install_kind=native
+	target=$native_bin
+else
+	printf 'Approval queue executable is missing in %s\n' "$bin_dir" >&2
+	exit 1
+fi
+
+if [ "$#" -eq 0 ]; then
+	if [ "$install_kind" = terminal ]; then
+		exec "$target"
+	fi
+	rc=0
+	systemd-run --user --collect "$launcher" --native 8>&- || rc=$?
+	exit "$rc"
+fi
+
+case "$1" in
+	--desktop)
+		shift
+		if [ "$install_kind" = terminal ]; then
+			rc=0
+			ghostty --class=io.github.alexaegis.aegis_command_center \
+				--title=aegis_command_center \
+				-e "$launcher" --terminal "$@" 8>&- || rc=$?
+			exit "$rc"
+		fi
+		exec "$target" "$@"
+		;;
+	--terminal)
+		shift
+		if [ "$install_kind" != terminal ]; then
+			printf '%s\n' 'Refused --terminal launch on native approval-queue installation' >&2
+			exit 1
+		fi
+		exec "$target" "$@"
+		;;
+	--native)
+		shift
+		if [ "$install_kind" != native ]; then
+			printf '%s\n' 'Refused --native launch on terminal approval-queue installation' >&2
+			exit 1
+		fi
+		exec "$target" "$@"
+		;;
+	*)
+		exec "$target" "$@"
+		;;
+esac

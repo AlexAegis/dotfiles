@@ -1,4 +1,11 @@
+mod first_install_test;
 mod harness;
+mod launcher_lock_test;
+mod launcher_test;
 mod recovery_test;
 mod restart_test;
 mod rollback_recovery_test;
+mod row3_recovery_test;
+mod startup_test;
+mod systemctl_stub;
+mod windows;

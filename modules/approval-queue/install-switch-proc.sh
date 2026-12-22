@@ -1,22 +1,34 @@
 # shellcheck shell=sh
 
 : "${root:?}" "${runtime:?}" "${previous:?}" "${rollback:?}" \
-	"${programs:?}" "${window_program:?}" "${service_glob:?}" "${reopen_tui:?}"
-
-unit_active() {
-	if systemctl --user is-active --quiet "$1"; then
-		printf 'yes\n'
-	else
-		case "$?" in
-			3 | 4) printf 'no\n' ;;
-			*) return 1 ;;
-		esac
-	fi
-}
+	"${programs:?}" "${window_program:?}" "${service_glob:?}"
 
 queue_busy() {
 	[ "${quiet_busy:-no}" = yes ] || printf 'Queue busy or unavailable: %s\n' "$1" >&2
 	return 1
+}
+
+acquire_launch_lock() {
+	if [ "${launch_lock_held:-no}" = yes ]; then
+		return 0
+	fi
+	command exec 8>>"$root/launch.lock" || {
+		queue_busy "$root/launch.lock" || :
+		return 1
+	}
+	if ! flock -n 8; then
+		command exec 8>&- || :
+		queue_busy "$root/launch.lock" || :
+		return 1
+	fi
+	launch_lock_held=yes
+}
+
+release_launch_lock() {
+	if [ "${launch_lock_held:-no}" = yes ]; then
+		command exec 8>&- || :
+		launch_lock_held=no
+	fi
 }
 
 stat_line_dead() {
@@ -54,17 +66,36 @@ pid_stat_state() {
 exe_matches_window_target() {
 	exe=${1%' (deleted)'}
 	case "$exe" in
-		"$root/bin/$window_program" | "$previous/$window_program" | "$rollback/$window_program")
+		"$root/bin/$window_program" | "$root/bin/native/$window_program" | \
+			"$previous/$window_program" | "$previous/native/$window_program" | \
+			"$rollback/$window_program" | "$rollback/native/$window_program")
 			return 0
 			;;
 		"$root/.install."*)
 			rest=${exe#"$root/.install."}
-			case "$rest" in
-				*/*/*/*) return 1 ;;
-				*/old/"$window_program" | */rejected/"$window_program" | */recovered/"$window_program")
+			[ -n "${rest%%/*}" ] || return 1
+			case "${rest#*/}" in
+				old/"$window_program" | old/native/"$window_program" | \
+					rejected/"$window_program" | rejected/native/"$window_program" | \
+					recovered/"$window_program" | recovered/native/"$window_program")
 					return 0
 					;;
 			esac
+			;;
+	esac
+	return 1
+}
+
+exe_matches_dir_program() {
+	target_dir=$1
+	exe=${2%' (deleted)'}
+	case "$exe" in
+		"$target_dir/"*)
+			for name in $programs; do
+				if [ "${exe##*/}" = "$name" ]; then
+					return 0
+				fi
+			done
 			;;
 	esac
 	return 1
@@ -133,25 +164,37 @@ stop_windows() {
 	signal_and_wait_windows TERM 30 "$1" || signal_and_wait_windows KILL 20 "$1" || :
 }
 
-check_idle() {
-	for dir in "$runtime/lists" "$runtime/entries"; do
-		[ -d "$dir" ] || continue
-		[ -r "$dir" ] && [ -x "$dir" ] || return 1
-		for file in "$dir"/*; do
-			[ -f "$file" ] || continue
-			flock -n -s 8 8<"$file" || {
-				queue_busy "$file"
-				return 1
-			}
-		done
+check_locked_dir() {
+	dir=$1
+	if [ ! -e "$dir" ] && [ ! -L "$dir" ]; then
+		return 0
+	fi
+	[ -d "$dir" ] && [ -r "$dir" ] && [ -x "$dir" ] || return 1
+	for file in "$dir"/*; do
+		[ -f "$file" ] || continue
+		flock -n -s 7 7<"$file" || {
+			queue_busy "$file"
+			return 1
+		}
 	done
+}
+
+check_active_requests() {
+	check_locked_dir "$runtime/entries" || return 1
 	units=$(systemctl --user list-units --plain --no-legend --no-pager \
 		--state=active,activating,reloading,deactivating "$service_glob") || return 1
 	jobs=$(systemctl --user list-jobs --no-legend --no-pager "$service_glob") || return 1
 	[ -z "$units$jobs" ] || queue_busy "$units$jobs"
 }
 
-check_processes() {
+check_idle() {
+	check_locked_dir "$runtime/lists" || return 1
+	check_active_requests
+}
+
+check_processes_scope() {
+	scope=$1
+	target_dir=${2:-}
 	[ -d /proc/self ] || return 1
 	uid=$(id -u) || return 1
 	pids=$(ps -u "$uid" -o pid=) || return 1
@@ -161,7 +204,13 @@ check_processes() {
 		[ "$pid" = "$$" ] && continue
 		proc=/proc/$pid
 		if exe=$(readlink "$proc/exe" 2>/dev/null); then
-			if exe_matches_managed_tree "$exe"; then
+			matched=no
+			if [ "$scope" = all ]; then
+				exe_matches_managed_tree "$exe" && matched=yes
+			else
+				exe_matches_dir_program "$target_dir" "$exe" && matched=yes
+			fi
+			if [ "$matched" = yes ]; then
 				state_rc=0
 				pid_stat_state "$pid" || state_rc=$?
 				[ "$state_rc" = 1 ] && continue
@@ -206,6 +255,14 @@ check_processes() {
 	done
 }
 
+check_processes() {
+	check_processes_scope all
+}
+
+check_processes_in_dir() {
+	check_processes_scope dir "$1"
+}
+
 wait_idle() {
 	attempt=0
 	while [ "$attempt" -lt 20 ]; do
@@ -218,35 +275,49 @@ wait_idle() {
 	check_idle && check_processes
 }
 
-reopen_windows() {
-	[ "$reopen_tui" = yes ] || return 0
-	[ -x "$root/bin/$window_program" ] || {
-		printf 'Warning: cannot reopen %s: binary missing\n' "$window_program" >&2
-		return 0
-	}
+reopen_target_needed() {
+	[ "${reopen_window:-no}" = yes ] || return 1
 	if ! graphical=$(unit_active graphical-session.target); then
 		printf 'Warning: cannot reopen %s: graphical session status unavailable\n' "$window_program" >&2
-		return 0
+		return 1
 	fi
 	if [ "$graphical" != yes ]; then
 		printf 'Warning: cannot reopen %s: no active graphical session; start it manually\n' "$window_program" >&2
-		return 0
+		return 1
 	fi
 	if existing=$(find_verified_windows); then
-		[ -z "$existing" ] || return 0
+		[ -z "$existing" ] || return 1
 	else
 		printf 'Warning: cannot reopen %s: failed to inspect running windows\n' "$window_program" >&2
+		return 1
+	fi
+	return 0
+}
+
+launch_reopen_window() {
+	mode=$1
+	if [ "${launch_lock_held:-no}" = yes ]; then
+		printf 'Warning: cannot reopen %s while launch.lock is held\n' "$window_program" >&2
 		return 0
 	fi
-	if ! command -v systemd-run >/dev/null 2>&1 || ! command -v ghostty >/dev/null 2>&1; then
-		printf 'Warning: cannot reopen %s: systemd-run or ghostty not found\n' "$window_program" >&2
+	if [ -z "${launcher:-}" ] || [ ! -x "$launcher" ]; then
+		printf 'Warning: cannot reopen %s: launcher missing\n' "$window_program" >&2
 		return 0
 	fi
-	if ! systemd-run --user --collect --quiet --property=Type=exec \
-		--description='Command center of the coding agent sessions' \
-		ghostty --class=io.github.alexaegis.aegis_command_center \
-		--title=aegis_command_center -e "$root/bin/$window_program" 9>&-; then
+	if ! command -v systemd-run >/dev/null 2>&1; then
+		printf 'Warning: cannot reopen %s: systemd-run not found\n' "$window_program" >&2
+		return 0
+	fi
+	if ! systemd-run --user --collect "$launcher" "$mode" 8>&- 9>&-; then
 		printf 'Warning: failed to reopen %s; start it manually\n' "$window_program" >&2
+	fi
+	return 0
+}
+
+reopen_window_if_needed() {
+	mode=$1
+	if reopen_target_needed; then
+		launch_reopen_window "$mode"
 	fi
 	return 0
 }

@@ -24,8 +24,8 @@ rollback=$root/bin.rollback
 programs='aegis_command_center approval-queue-notify approval-queue-serve'
 window_program=aegis_command_center
 service_glob='approval-queue@*.service'
-reopen_tui=no
-export root runtime previous rollback programs window_program service_glob reopen_tui
+reopen_window=no
+export root runtime previous rollback programs window_program service_glob reopen_window
 
 # shellcheck source=/dev/null
 . "$helper"
@@ -71,16 +71,21 @@ for malformed in '42 (foo) ' 'Z malformed' ''; do
 done
 
 if exe_matches_window_target "$root/bin/aegis_command_center" &&
+	exe_matches_window_target "$root/bin/native/aegis_command_center" &&
 	exe_matches_window_target "$previous/aegis_command_center (deleted)" &&
-	exe_matches_window_target "$root/.install.abc123/old/aegis_command_center"; then
-	pass "exe_matches_window_target matches exact top-level window paths"
+	exe_matches_window_target "$previous/native/aegis_command_center (deleted)" &&
+	exe_matches_window_target "$rollback/native/aegis_command_center" &&
+	exe_matches_window_target "$root/.install.abc123/old/aegis_command_center" &&
+	exe_matches_window_target "$root/.install.abc123/old/native/aegis_command_center"; then
+	pass "exe_matches_window_target matches terminal and native window paths"
 else
 	fail "exe_matches_window_target missed valid window path"
 fi
 
 if exe_matches_window_target "$root/bin/sub/aegis_command_center" ||
-	exe_matches_window_target "$root/bin/native/aegis_command_center" ||
+	exe_matches_window_target "$root/bin/native/sub/aegis_command_center" ||
 	exe_matches_window_target "$root/.install.abc123/sub/old/aegis_command_center" ||
+	exe_matches_window_target "$root/.install.abc123/old/sub/aegis_command_center" ||
 	exe_matches_window_target "$root/bin/approval-queue-notify"; then
 	fail "exe_matches_window_target matched subdir or non-window binary"
 else

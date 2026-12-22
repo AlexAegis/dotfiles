@@ -1,21 +1,42 @@
 use std::{
-    env,
     fs::{self, File},
     io::Write,
     path::{Path, PathBuf},
-    process::{Child, Command, ExitStatus, Output, Stdio},
-    sync::{PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard},
+    process::{Command, Output, Stdio},
 };
 
 use tempfile::TempDir;
 
-pub const CLIENTS: [&str; 3] = [
+use crate::systemctl_stub::SYSTEMCTL_STUB;
+pub use crate::windows::{
+    copy_self, hold_window_if_child, lock_exclusive_windows, lock_shared_windows,
+    spawn_held_window, spawn_held_window_unlocked, spawn_launched_window,
+};
+
+const CLIENTS: [&str; 3] = [
     "approval-queue-serve",
     "approval-queue-notify",
     "aegis_command_center",
 ];
 
+pub const NATIVE_BIN_REL: &str = "native/aegis_command_center";
+pub const TERMINAL_BIN_REL: &str = "aegis_command_center";
+
+pub fn module_dir() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .to_path_buf()
+}
+
+pub fn launcher_source() -> PathBuf {
+    module_dir().join("XDG_BIN_HOME.approval-queue/aegis_command_center")
+}
+
 pub fn script(path: &Path, content: &str) {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).unwrap();
+    }
     let mut writer = Command::new("/bin/sh")
         .args(["-c", r#"cat > "$1" && chmod 700 "$1""#, "_"])
         .arg(path)
@@ -31,91 +52,38 @@ pub fn script(path: &Path, content: &str) {
     assert!(writer.wait().unwrap().success());
 }
 
-const SYSTEMCTL_STUB: &str = r#"
-printf '%s\n' "$*" >> "$TEST_ROOT/calls"
-shift
-case "$1" in
-    is-active)
-        unit="${3:-}"
-        if [ "$CASE" = status-error ]; then exit 1; fi
-        if [ "$CASE" = inactive ] || [ "$CASE" = failed-stop ]; then exit 3; fi
-        if [ "$CASE" = graphical-missing ] && [ "$unit" = graphical-session.target ]; then exit 4; fi
-        if [ "$CASE" = non-graphical ] && [ "$unit" = graphical-session.target ]; then exit 3; fi
-        if [ "$CASE" = no-socket-yes-notifier ] && [ "$unit" = approval-queue.socket ]; then exit 3; fi
-        ;;
-    stop)
-        if [ "$CASE" = failed-stop ]; then exit 1; fi
-        if [ "$CASE" = rollback-stop-fail ] && [ -d "$XDG_DATA_HOME/approval-queue/bin.previous" ]; then
-            rm -f "$TEST_ROOT/socket-running"
-            exit 1
-        fi
-        shift
-        for unit in "$@"; do
-            case "$unit" in
-                'approval-queue@*.service')
-                    if [ "$CASE" = stop-prompt-fail ]; then exit 1; fi
-                    if [ "$CASE" != busy-stuck ]; then rm -f "$TEST_ROOT/prompt-active"; fi
-                    if [ "$CASE" != job-stuck ]; then rm -f "$TEST_ROOT/prompt-job"; fi
-                    ;;
-                approval-queue.socket)
-                    rm -f "$TEST_ROOT/socket-running"
-                    ;;
-                approval-queue-notify.service)
-                    rm -f "$TEST_ROOT/notifier-running"
-                    ;;
-            esac
-        done
-        ;;
-    list-units)
-        if [ "$CASE" = busy-stuck ] || [ -f "$TEST_ROOT/prompt-active" ]; then
-            echo 'approval-queue@1.service loaded activating start-pre approval-queue'
-        fi
-        if [ "$CASE" = race ] && [ -d "$XDG_DATA_HOME/approval-queue/bin.previous" ]; then
-            echo approval-queue@2.service
-        fi
-        if [ "$CASE" = rollback-race ] && [ -d "$XDG_DATA_HOME/approval-queue/bin.rollback" ]; then
-            echo approval-queue@4.service
-        fi
-        ;;
-    list-jobs)
-        if [ "$CASE" = job-stuck ]; then
-            echo '5 approval-queue@3.service start running'
-        elif [ -f "$TEST_ROOT/prompt-job" ]; then
-            echo '5 approval-queue@1.service start running'
-        fi
-        ;;
-    start)
-        if [ "$CASE" = rollback-race ] || [ "$CASE" = rollback-stop-fail ]; then
-            if [ "$2" = approval-queue-notify.service ]; then
-                exit 1
-            fi
-        fi
-        if [ "$CASE" = startup-error ] && [ -d "$XDG_DATA_HOME/approval-queue/bin.previous" ]; then
-            exit 1
-        fi
-        case "$2" in
-            approval-queue.socket)
-                : > "$TEST_ROOT/socket-running"
-                ;;
-            approval-queue-notify.service)
-                : > "$TEST_ROOT/socket-running"
-                : > "$TEST_ROOT/notifier-running"
-                ;;
-        esac
-        ;;
-esac
-"#;
+pub fn run_launcher(install: &Install, args: &[&str], extra_env: &[(&str, &str)]) -> Output {
+    let path_env = format!("{}:/usr/bin:/bin", install.folder.path().display());
+    let mut cmd = Command::new(&install.launcher);
+    cmd.args(args)
+        .env("PATH", path_env)
+        .env("XDG_DATA_HOME", install.folder.path().join("data"))
+        .env("XDG_RUNTIME_DIR", install.folder.path().join("run"))
+        .env("XDG_BIN_HOME", &install.bin_home)
+        .env("TEST_ROOT", install.folder.path());
+    for (k, v) in extra_env {
+        cmd.env(k, v);
+    }
+    cmd.output().unwrap()
+}
 
 pub struct Install {
     pub folder: TempDir,
     pub root: PathBuf,
+    pub bin_home: PathBuf,
+    pub launcher: PathBuf,
 }
 
 impl Install {
     pub fn new() -> Self {
         let folder = tempfile::tempdir().unwrap();
         let root = folder.path().join("data/approval-queue");
+        let bin_home = folder.path().join("bin-home");
         fs::create_dir_all(root.join("bin")).unwrap();
+        fs::create_dir_all(&bin_home).unwrap();
+        let launcher = bin_home.join("aegis_command_center");
+        std::os::unix::fs::symlink(launcher_source(), &launcher).unwrap();
+
         for name in CLIENTS {
             script(&root.join("bin").join(name), "exit 1");
         }
@@ -139,36 +107,121 @@ if [ -e /proc/self/fd/9 ]; then
     printf 'FD9_LEAKED\n' >> "$TEST_ROOT/reopen"
     exit 1
 fi
-printf '%s\n' "$*" >> "$TEST_ROOT/reopen"
+if [ -e /proc/self/fd/8 ]; then
+    printf 'FD8_LEAKED\n' >> "$TEST_ROOT/reopen"
+    exit 1
+fi
+sw=clear
+[ -e "$XDG_DATA_HOME/approval-queue/switching" ] && sw=present
+lk=free
+if ! flock -n 8 8>>"$XDG_DATA_HOME/approval-queue/launch.lock"; then
+    lk=held
+fi
+printf 'sw=%s lk=%s %s\n' "$sw" "$lk" "$*" >> "$TEST_ROOT/reopen"
 [ "$CASE" != reopen-fail ]
 "#,
         );
         script(&folder.path().join("systemctl"), SYSTEMCTL_STUB);
-        Self { folder, root }
+        let install = Self {
+            folder,
+            root,
+            bin_home,
+            launcher,
+        };
+        install.set_unit_active("approval-queue.socket", "active", "listening");
+        install.set_unit_active("approval-queue-notify.service", "active", "running");
+        install
     }
 
-    pub fn run_switch_output_with_path(&self, case: &str, path_env: &str) -> Output {
+    pub fn set_unit_prop(&self, unit: &str, prop: &str, value: &str) {
+        let sd = self.folder.path().join("sd");
+        fs::create_dir_all(&sd).unwrap();
+        fs::write(sd.join(format!("{unit}.{prop}")), value).unwrap();
+    }
+
+    pub fn unit_prop(&self, unit: &str, prop: &str) -> String {
+        fs::read_to_string(self.folder.path().join("sd").join(format!("{unit}.{prop}")))
+            .unwrap_or_default()
+    }
+
+    pub fn set_unit_active(&self, unit: &str, active: &str, sub: &str) {
+        self.set_unit_prop(unit, "loaded", "yes");
+        self.set_unit_prop(unit, "active", active);
+        self.set_unit_prop(unit, "sub", sub);
+        self.set_unit_prop(unit, "restarts", "0");
+        self.set_unit_prop(unit, "startlimit", "no");
+        if active == "active" {
+            self.set_unit_prop(unit, "inv", "inv-0000");
+        }
+    }
+
+    pub fn install_native_set(dir: &Path) {
+        fs::create_dir_all(dir.join("native")).unwrap();
+        for name in ["approval-queue-serve", "approval-queue-notify"] {
+            script(&dir.join(name), "exit 0");
+        }
+        script(&dir.join(NATIVE_BIN_REL), "exit 0");
+        let _ = fs::remove_file(dir.join(TERMINAL_BIN_REL));
+    }
+
+    pub fn install_terminal_set(dir: &Path) {
+        fs::create_dir_all(dir).unwrap();
+        let _ = fs::remove_dir_all(dir.join("native"));
+        for name in CLIENTS {
+            script(&dir.join(name), "exit 1");
+        }
+    }
+
+    pub fn run_switch_output_with_env(
+        &self,
+        case: &str,
+        path_env: &str,
+        extra_env: &[(&str, Option<&str>)],
+    ) -> Output {
         let path = self.folder.path();
-        Command::new("sh")
-            .current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap())
+        let mut cmd = Command::new("sh");
+        cmd.current_dir(module_dir())
             .arg("./3.user.systemctl.sh")
+            .env("MODULE_DIR", module_dir())
             .env("TEST_ROOT", path)
             .env("PATH", path_env)
             .env("XDG_DATA_HOME", path.join("data"))
             .env("XDG_CACHE_HOME", path.join("cache"))
             .env("XDG_RUNTIME_DIR", path.join("run"))
-            .env("CASE", case)
-            .output()
-            .unwrap()
+            .env("XDG_BIN_HOME", &self.bin_home)
+            .env("CASE", case);
+        for (k, v) in extra_env {
+            match v {
+                Some(val) => {
+                    cmd.env(k, val);
+                }
+                None => {
+                    cmd.env_remove(k);
+                }
+            }
+        }
+        cmd.output().unwrap()
     }
 
     pub fn run_switch_output(&self, case: &str) -> Output {
         let path_env = format!("{}:/usr/bin:/bin", self.folder.path().display());
-        self.run_switch_output_with_path(case, &path_env)
+        self.run_switch_output_with_env(case, &path_env, &[])
     }
 
     pub fn run_switch_with_path(&self, case: &str, path_env: &str, succeeds: bool) -> Output {
-        let output = self.run_switch_output_with_path(case, path_env);
+        let output = self.run_switch_output_with_env(case, path_env, &[]);
+        assert_eq!(output.status.success(), succeeds, "{case}: {output:?}");
+        output
+    }
+
+    pub fn run_switch_with_env(
+        &self,
+        case: &str,
+        extra_env: &[(&str, Option<&str>)],
+        succeeds: bool,
+    ) -> Output {
+        let path_env = format!("{}:/usr/bin:/bin", self.folder.path().display());
+        let output = self.run_switch_output_with_env(case, &path_env, extra_env);
         assert_eq!(output.status.success(), succeeds, "{case}: {output:?}");
         output
     }
@@ -179,15 +232,40 @@ printf '%s\n' "$*" >> "$TEST_ROOT/reopen"
         output
     }
 
+    pub fn assert_native_installed(&self, case: &str) {
+        let bin = self.root.join("bin");
+        assert!(bin.join(NATIVE_BIN_REL).is_file(), "{case}");
+        assert!(!bin.join(TERMINAL_BIN_REL).exists(), "{case}");
+        for name in [
+            "approval-queue-serve",
+            "approval-queue-notify",
+            NATIVE_BIN_REL,
+        ] {
+            assert!(
+                Command::new(bin.join(name)).status().unwrap().success(),
+                "{case}: {name}"
+            );
+        }
+    }
+
+    pub fn assert_terminal_installed(&self, case: &str) {
+        let bin = self.root.join("bin");
+        assert!(bin.join(TERMINAL_BIN_REL).is_file(), "{case}");
+        assert!(!bin.join(NATIVE_BIN_REL).exists(), "{case}");
+        for name in ["approval-queue-serve", "approval-queue-notify"] {
+            assert!(
+                !Command::new(bin.join(name)).status().unwrap().success(),
+                "{case}: {name}"
+            );
+        }
+    }
+
     pub fn run(&self, case: &str, succeeds: bool) {
         self.run_switch(case, succeeds);
-        for name in CLIENTS {
-            let binary = self.root.join("bin").join(name);
-            assert_eq!(
-                Command::new(binary).status().unwrap().success(),
-                succeeds,
-                "{case}"
-            );
+        if succeeds {
+            self.assert_native_installed(case);
+        } else {
+            self.assert_terminal_installed(case);
         }
         assert!(!self.root.join("bin.previous").exists(), "{case}");
     }
@@ -203,96 +281,18 @@ printf '%s\n' "$*" >> "$TEST_ROOT/reopen"
     pub fn mark_file(&self, name: &str) {
         File::create(self.folder.path().join(name)).unwrap();
     }
-}
 
-pub fn copy_self(executable: &Path) {
-    let self_bin = env::current_exe().unwrap();
-    if let Some(parent) = executable.parent() {
-        fs::create_dir_all(parent).unwrap();
-    }
-    assert!(
-        Command::new("/usr/bin/cp")
-            .arg(&self_bin)
-            .arg(executable)
-            .status()
-            .unwrap()
-            .success()
-    );
-}
-
-static WINDOW_TEST_LOCK: RwLock<()> = RwLock::new(());
-
-pub struct HeldWindow {
-    child: Child,
-    guard: Option<RwLockReadGuard<'static, ()>>,
-}
-
-impl HeldWindow {
-    pub fn wait(&mut self) -> std::io::Result<ExitStatus> {
-        let status = self.child.wait();
-        self.guard = None;
-        status
+    pub fn write_file(&self, name: &str, content: &str) {
+        fs::write(self.folder.path().join(name), content).unwrap();
     }
 
-    pub fn try_wait(&mut self) -> std::io::Result<Option<ExitStatus>> {
-        self.child.try_wait()
+    pub fn hold_shared_launch_lock(&self) -> File {
+        let file = fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(self.root.join("launch.lock"))
+            .unwrap();
+        file.lock_shared().unwrap();
+        file
     }
-
-    pub fn kill(&mut self) -> std::io::Result<()> {
-        self.child.kill()
-    }
-}
-
-impl Drop for HeldWindow {
-    fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-    }
-}
-
-pub fn lock_exclusive_windows() -> RwLockWriteGuard<'static, ()> {
-    WINDOW_TEST_LOCK
-        .write()
-        .unwrap_or_else(PoisonError::into_inner)
-}
-
-pub fn spawn_held_window_unlocked(
-    executable: &Path,
-    test_name: &str,
-    ignore_sigterm: bool,
-) -> HeldWindow {
-    copy_self(executable);
-    let mut command = if ignore_sigterm {
-        let mut sh = Command::new("/bin/sh");
-        sh.args(["-c", r#"trap '' TERM; exec "$@""#, "_"])
-            .arg(executable);
-        sh
-    } else {
-        Command::new(executable)
-    };
-    let child = command
-        .args(["--exact", test_name])
-        .env("TEST_HOLD_WINDOW", "1")
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .unwrap();
-    HeldWindow { child, guard: None }
-}
-
-pub fn spawn_held_window(executable: &Path, test_name: &str, ignore_sigterm: bool) -> HeldWindow {
-    let guard = WINDOW_TEST_LOCK
-        .read()
-        .unwrap_or_else(PoisonError::into_inner);
-    let mut window = spawn_held_window_unlocked(executable, test_name, ignore_sigterm);
-    window.guard = Some(guard);
-    window
-}
-
-pub fn hold_window_if_child() -> bool {
-    if env::var_os("TEST_HOLD_WINDOW").is_some() {
-        std::thread::sleep(std::time::Duration::from_secs(30));
-        return true;
-    }
-    false
 }
