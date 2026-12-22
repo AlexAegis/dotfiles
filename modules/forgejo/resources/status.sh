@@ -117,7 +117,8 @@ report_org_status() {
 	esac
 }
 
-if aegis_forgejo_load_instance; then
+if "$aegis_forgejo_library_dir/instance-file.sh" --check >&2 </dev/null &&
+	aegis_forgejo_load_instance; then
 	instance_state=valid
 else
 	instance_state=invalid

@@ -9,6 +9,7 @@ real_date=$(command -v date) || exit 1
 make_healthy_host() {
 	make_host "$1"
 	set_stub service-active-status 0
+	write_instance_env "BACKUP_DIR=$host/backup"
 	aegis_forgejo configure >/dev/null || exit 1
 	run_job write-stamp.sh backup >/dev/null || exit 1
 	: >"$host_log"

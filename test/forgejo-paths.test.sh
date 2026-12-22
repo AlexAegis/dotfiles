@@ -6,7 +6,7 @@
 
 test_root=$scratch/test-root
 root_bin=$scratch/root-bin
-path_names='^aegis_forgejo_[a-z_]*_(dir|file|binary|manifest|ini)='
+path_names='^aegis_forgejo_[a-z_]*_(dir|file|bin|binary|manifest|ini)='
 mkdir -p "$root_bin" || exit 1
 cat >"$root_bin/id" <<'EOF' || exit 1
 #!/bin/sh
@@ -43,7 +43,7 @@ test_non_root_honors_test_root() {
 	path_count=$(printf '%s\n' "$prefixed_paths" | grep -c . || true)
 	outside_count=$(printf '%s\n' "$prefixed_paths" |
 		grep -cvF -- "$test_root/" || true)
-	if [ "$path_count" -ge 18 ] && [ "$outside_count" -eq 0 ] &&
+	if [ "$path_count" -ge 20 ] && [ "$outside_count" -eq 0 ] &&
 		[ "$(value_of "$paths" root_dir)" = "$test_root" ]; then
 		pass "all $path_count managed paths are prefixed under AEGIS_FORGEJO_TEST_ROOT"
 	else
@@ -72,6 +72,8 @@ assert_real_paths() {
 		[ "$(value_of "$2" app_ini)" = /etc/forgejo/app.ini ] &&
 		[ "$(value_of "$2" secrets_dir)" = /etc/forgejo/secrets ] &&
 		[ "$(value_of "$2" instance_file)" = /etc/aegis-forgejo/instance.env ] &&
+		[ "$(value_of "$2" instance_local_file)" = /etc/aegis-forgejo/instance.local.env ] &&
+		[ "$(value_of "$2" cli_bin)" = /usr/local/bin/aegis-forgejo ] &&
 		[ "$(value_of "$2" lock_file)" = /run/aegis-forgejo.lock ] &&
 		[ "$(value_of "$2" state_dir)" = /var/lib/aegis-forgejo ] &&
 		[ "$(value_of "$2" work_dir)" = /var/lib/forgejo ] &&

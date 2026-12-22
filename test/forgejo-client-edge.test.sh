@@ -181,6 +181,31 @@ EOF
 	expect 'serialized login token survives subsequent remove' grep -qxF \
 		"//localhost:3411/api/packages/packages/npm/:_authToken=${stub_secret}-race" \
 		"$user_npmrc"
+
+	make_edge_host under-lock-provider-drift
+	run_edge_client apply >/dev/null || exit 1
+	real_flock=$(command -v flock)
+	{
+		printf '#!/bin/sh\nreal_flock="%s"\ntarget_env="%s"\n' \
+			"$real_flock" "$env_conf"
+		cat <<'EOF'
+sed 's/CREDENTIAL_PROVIDER=cargo:token/CREDENTIAL_PROVIDER=wrong/' \
+	"$target_env" >"$target_env.tmp"
+mv -f -- "$target_env.tmp" "$target_env"
+exec "$real_flock" "$@"
+EOF
+	} >"$host_bin/flock" || exit 1
+	chmod +x "$host_bin/flock" || exit 1
+	: >"$host_log"
+	printf '%s\n' "${stub_secret}-drift" >"$host/tok-drift"
+	expect_status 1 'login rejects under-lock credential provider drift' \
+		run_edge_client login <"$host/tok-drift"
+	rm -f -- "$host_bin/flock"
+	expect 'under-lock drift reports outdated environment file' \
+		output_has 'environment file is outdated: run aegis-forgejo-client apply'
+	expect 'under-lock drift skips cargo login' not_logged_regex '^cargo login'
+	expect 'under-lock drift skips writing npm _authToken' test \
+		"$(grep -c ':_authToken' "$user_npmrc" || true)" -eq 0
 }
 
 test_env_destination_validation_before_mutation

@@ -281,9 +281,22 @@ run_job() {
 	run_in_host "$host_root/usr/local/libexec/aegis-forgejo/$job_name" "$@"
 }
 
-write_instance_env() {
+write_raw_instance_env() {
 	mkdir -p "$host_root/etc/aegis-forgejo" || exit 1
 	printf '%s\n' "$@" >"$host_root/etc/aegis-forgejo/instance.env" || exit 1
+	chmod 644 "$host_root/etc/aegis-forgejo/instance.env" || exit 1
+}
+
+write_instance_env() {
+	mkdir -p "$host_root/etc/aegis-forgejo" || exit 1
+	if [ ! -e "$host_root/etc/aegis-forgejo/instance.env" ] &&
+		[ -r "$host_root/usr/local/share/aegis-forgejo/instance.env.example" ]; then
+		cp -- "$host_root/usr/local/share/aegis-forgejo/instance.env.example" \
+			"$host_root/etc/aegis-forgejo/instance.env" || exit 1
+		chmod 644 "$host_root/etc/aegis-forgejo/instance.env" || exit 1
+	fi
+	printf '%s\n' "$@" >"$host_root/etc/aegis-forgejo/instance.local.env" || exit 1
+	chmod 644 "$host_root/etc/aegis-forgejo/instance.local.env" || exit 1
 }
 
 seed_admin_db() {

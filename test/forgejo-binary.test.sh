@@ -94,11 +94,24 @@ EOF
 	mkdir -p "$client_home" "$client_xdg" "$client_cargo_home" \
 		"$read_cargo_home" "$host/npm-cache" || exit 1
 
-	expect_status 0 'aegis-forgejo-client apply configures client files' \
-		run_client_env "$host_root/usr/local/bin/aegis-forgejo-client" apply
-	expect_status 0 'aegis-forgejo-client login stores publish token' \
-		run_client_env "$host_root/usr/local/bin/aegis-forgejo-client" login \
-		<"$host/pub-tok"
+	write_stub "$host_bin/sudo" <<'EOF'
+while [ "$#" -gt 0 ]; do
+	case $1 in
+		-n) shift ;;
+		--)
+			shift
+			break
+			;;
+		*) break ;;
+	esac
+done
+[ "${1:-}" != true ] || exit 0
+exec "$@"
+EOF
+	expect_status 0 'aegis-forgejo-client apply --auto-login configures client and publish token' \
+		run_client_env "$host_root/usr/local/bin/aegis-forgejo-client" apply --auto-login </dev/null
+	expect_status 0 'repeat apply --auto-login keeps existing live credentials' \
+		run_client_env "$host_root/usr/local/bin/aegis-forgejo-client" apply --auto-login </dev/null
 
 	published_tgz_sha=
 	published_crate_sha=
@@ -232,11 +245,26 @@ test_end_to_end_live_forgejo() {
 		print_server_logs
 	fi
 
-	expect_status 0 'first setup creates admin, API credential and private orgs' \
-		aegis_forgejo setup --no-prompt
+	init_pass=InitSetupPass12!
+	setup_pw_re='(?:New|Confirm) password for [^:\r\n]*: '
+	expect_status 0 'first interactive setup creates admin, credential, orgs and password' \
+		run_in_host python3 -I "$repo_root/test/forgejo-pty.py" \
+		--inputs "$init_pass|$init_pass" --prompt-regex "$setup_pw_re" \
+		--timeout 20 -- "$host_root/usr/local/bin/aegis-forgejo" setup
+	expect 'first interactive setup never echoes password' \
+		output_lacks "$init_pass"
+	(umask 077 && printf 'user = "%s:%s"\n' forge_admin "$init_pass" \
+		>"$host/curl-init") || exit 1
+	init_basic_code=$(curl --silent --noproxy '*' -K "$host/curl-init" \
+		-o /dev/null -w '%{http_code}' \
+		"http://127.0.0.1:$http_port/api/v1/user") || init_basic_code=
+	expect 'initial setup password authenticates via HTTP Basic Auth' \
+		test "$init_basic_code" = 200
 	cred_first=$(cat "$host_root/etc/credstore.encrypted/aegis-forgejo-api")
-	expect_status 0 'second setup is idempotent against live Forgejo' \
-		aegis_forgejo setup --no-prompt
+	expect_status 0 'second interactive setup is idempotent without prompting' \
+		run_in_host python3 -I "$repo_root/test/forgejo-pty.py" \
+		--inputs '' --prompt-regex "$setup_pw_re" --timeout 15 -- \
+		"$host_root/usr/local/bin/aegis-forgejo" setup
 	expect 'second setup reports Setup complete' output_has 'Setup complete.'
 	expect 'second setup keeps existing API credential unchanged' test \
 		"$(cat "$host_root/etc/credstore.encrypted/aegis-forgejo-api")" = "$cred_first"

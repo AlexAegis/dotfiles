@@ -4,6 +4,7 @@
 import argparse
 import os
 import pty
+import re
 import select
 import signal
 import sys
@@ -41,6 +42,7 @@ def parse_args(argv):
         "--mode", choices=("normal", "eof", "sigint"), default="normal"
     )
     parser.add_argument("--inputs", default="")
+    parser.add_argument("--prompt-regex", default=":")
     parser.add_argument("--timeout", type=float, default=15.0)
     parser.add_argument("cmd", nargs=argparse.REMAINDER)
     args = parser.parse_args(argv)
@@ -48,7 +50,8 @@ def parse_args(argv):
     if not cmd:
         raise SystemExit("missing command")
     inputs = args.inputs.split("|") if args.inputs else []
-    return args.mode, inputs, args.timeout, cmd
+    prompt_re = re.compile(args.prompt_regex.encode("utf-8"))
+    return args.mode, inputs, prompt_re, args.timeout, cmd
 
 
 def handle_prompt(pid, fd, mode, inputs, state):
@@ -63,8 +66,9 @@ def handle_prompt(pid, fd, mode, inputs, state):
         state["sent_eof"] = True
 
 
-def drive_pty(pid, fd, mode, inputs, deadline):
+def drive_pty(pid, fd, mode, inputs, prompt_re, deadline):
     out = bytearray()
+    pending = bytearray()
     state = {"idx": 0, "sent_eof": False, "sent_sig": False}
     eof_hit = False
     while time.monotonic() < deadline:
@@ -80,7 +84,10 @@ def drive_pty(pid, fd, mode, inputs, deadline):
                 eof_hit = True
                 break
             out.extend(chunk)
-            if b":" in chunk:
+            pending.extend(chunk)
+            match = prompt_re.search(pending)
+            if match is not None:
+                del pending[: match.end()]
                 handle_prompt(pid, fd, mode, inputs, state)
         wpid, status = os.waitpid(pid, os.WNOHANG)
         if wpid == pid:
@@ -89,12 +96,12 @@ def drive_pty(pid, fd, mode, inputs, deadline):
 
 
 def main(argv=None):
-    mode, inputs, timeout, cmd = parse_args(argv)
+    mode, inputs, prompt_re, timeout, cmd = parse_args(argv)
     pid, fd = pty.fork()
     if pid == 0:
         os.execvp(cmd[0], cmd)  # nosec B606 # test PTY runner
     deadline = time.monotonic() + timeout
-    out, exited, eof_hit = drive_pty(pid, fd, mode, inputs, deadline)
+    out, exited, eof_hit = drive_pty(pid, fd, mode, inputs, prompt_re, deadline)
     if exited is None and eof_hit:
         exited = wait_until(
             pid, max(0.2, min(2.0, deadline - time.monotonic()))

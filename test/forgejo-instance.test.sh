@@ -37,7 +37,7 @@ expect_invalid() {
 	invalid_case=$1
 	message=$2
 	shift 2
-	write_instance_env "$@"
+	write_instance_env "BACKUP_DIR=$host/backup" "$@"
 	expect_status 1 "validator rejects $invalid_case" load_instance
 	expect "validator error explains $invalid_case" output_has "$message"
 }
@@ -47,6 +47,8 @@ test_instance_file() {
 	expect_status 1 'loader fails when instance.env is missing' load_instance
 	expect 'loader reports missing instance.env path' \
 		output_has "missing $host_root/etc/aegis-forgejo/instance.env"
+	expect_status 1 'instance-file.sh --check fails before creation' \
+		run_job instance-file.sh --check
 	expect_status 0 'instance-file.sh succeeds' run_job instance-file.sh
 	if cmp -s "$forgejo_resources/instance.env.example" \
 		"$host_root/etc/aegis-forgejo/instance.env" &&
@@ -55,37 +57,94 @@ test_instance_file() {
 	else
 		fail 'instance-file.sh creates instance.env from example with mode 644'
 	fi
-	write_instance_env HTTP_PORT=3411
-	run_job instance-file.sh || exit 1
-	expect 'instance-file.sh preserves existing instance.env' test \
-		"$(cat "$host_root/etc/aegis-forgejo/instance.env")" = HTTP_PORT=3411
+	expect_status 0 'instance-file.sh --check succeeds after sync' \
+		run_job instance-file.sh --check
+
+	touch -d @1000000000 "$host_root/etc/aegis-forgejo/instance.env" || exit 1
+	id_before=$(stat -c '%i %Y %a' "$host_root/etc/aegis-forgejo/instance.env")
+	expect_status 0 'repeat instance-file.sh succeeds quietly' \
+		run_job instance-file.sh
+	expect 'repeat instance-file.sh preserves inode and timestamp when unchanged' \
+		test "$(stat -c '%i %Y %a' "$host_root/etc/aegis-forgejo/instance.env")" = \
+		"$id_before"
+
+	write_raw_instance_env HTTP_PORT=3411
+	expect_status 1 'instance-file.sh --check fails on drifted instance.env' \
+		run_job instance-file.sh --check
+	expect_status 0 'instance-file.sh updates drifted instance.env' \
+		run_job instance-file.sh
+	expect 'instance-file.sh syncs drifted instance.env back to example' cmp -s \
+		"$forgejo_resources/instance.env.example" \
+		"$host_root/etc/aegis-forgejo/instance.env"
+	expect_status 2 'instance-file.sh rejects unknown flag' \
+		run_job instance-file.sh --bogus
+
+	mkdir -p "$host/sym-target-dir" || exit 1
+	rm -f -- "$host_root/etc/aegis-forgejo/instance.env"
+	ln -s "$host/sym-target-dir" "$host_root/etc/aegis-forgejo/instance.env" ||
+		exit 1
+	expect_status 1 'instance-file.sh refuses symlink-to-directory instance.env' \
+		run_job instance-file.sh
+	expect 'instance-file.sh symlink refusal names instance.env' \
+		output_has "refusing symlink config file: $host_root/etc/aegis-forgejo/instance.env"
+	expect 'refused symlink-to-directory writes zero files into target dir' \
+		test -z "$(find "$host/sym-target-dir" -mindepth 1)"
+	rm -f -- "$host_root/etc/aegis-forgejo/instance.env"
+	printf 'HOST_NAME=x\n' >"$host/sym-target-file"
+	ln -s "$host/sym-target-file" "$host_root/etc/aegis-forgejo/instance.env" ||
+		exit 1
+	expect_status 1 'instance-file.sh refuses symlink-to-file instance.env' \
+		run_job instance-file.sh
 }
 
 test_defaults() {
 	make_host defaults
+	mkdir -p "$host/backup" || exit 1
 	run_job instance-file.sh >/dev/null || exit 1
-	expect_status 0 'example config passes validation' load_instance
-	if output_has HOST_NAME=localhost && output_has HTTP_PORT=3300 &&
-		output_has BACKUP_KEEP=14; then
-		pass 'example supplies default HOST_NAME, HTTP_PORT and BACKUP_KEEP'
+	expect_status 0 'core loader passes with module defaults' \
+		load_instance_arg --core
+	if output_has HOST_NAME=forgejo.internal && output_has HTTP_PORT=3300 &&
+		output_has BACKUP_KEEP=14 && output_has ADMIN_NAME=AlexAegis &&
+		output_has ADMIN_EMAIL=alexaegis@pm.me &&
+		output_has PACKAGE_OWNER=packages && output_has MIRROR_OWNER=mirrors &&
+		output_has CARGO_REGISTRY=aegis && output_has NPM_SCOPE=@aegis &&
+		output_has BACKUP_DIR=/var/backups/forgejo; then
+		pass 'example supplies all ten committed instance defaults'
 	else
-		fail 'example supplies default HOST_NAME, HTTP_PORT and BACKUP_KEEP'
+		fail 'example supplies all ten committed instance defaults'
 	fi
-	expect 'unset keys list records all seven non-defaulted keys' output_has \
-		'unset: ADMIN_NAME ADMIN_EMAIL PACKAGE_OWNER MIRROR_OWNER CARGO_REGISTRY NPM_SCOPE BACKUP_DIR'
-	expect_status 1 'require_instance_value fails when BACKUP_DIR is unset' \
-		load_instance_arg BACKUP_DIR
-	expect 'require_instance_value reports unset key' \
-		output_has 'BACKUP_DIR is not set'
 
-	write_instance_env '# older config missing newer keys' '' HOST_NAME=forge.test
-	expect_status 0 'instance.env omitting newer keys passes' load_instance
-	if output_has HOST_NAME=forge.test && output_has HTTP_PORT=3300 &&
-		output_has BACKUP_KEEP=14 && output_has ADMIN_NAME= &&
-		output_has 'unset: ADMIN_NAME ADMIN_EMAIL PACKAGE_OWNER MIRROR_OWNER CARGO_REGISTRY NPM_SCOPE BACKUP_DIR'; then
-		pass 'omitted keys inherit defaults from instance.env.example'
+	write_instance_env "BACKUP_DIR=$host/backup"
+	expect_status 0 'local BACKUP_DIR override passes full validation with zero unset keys' \
+		load_instance_arg BACKUP_DIR
+	if output_has HOST_NAME=forgejo.internal && output_has ADMIN_NAME=AlexAegis &&
+		output_has "BACKUP_DIR=$host/backup" &&
+		grep -qxF 'unset:' "$command_output"; then
+		pass 'instance.local.env overlays instance.env cleanly'
 	else
-		fail 'omitted keys inherit defaults from instance.env.example'
+		fail 'instance.local.env overlays instance.env cleanly'
+	fi
+
+	write_instance_env ADMIN_NAME= ADMIN_EMAIL= PACKAGE_OWNER= MIRROR_OWNER= \
+		CARGO_REGISTRY= NPM_SCOPE= BACKUP_DIR=
+	expect_status 0 'clearing all seven non-core keys in instance.local.env passes' \
+		load_instance
+	expect 'unset keys list records all seven cleared non-core keys' output_has \
+		'unset: ADMIN_NAME ADMIN_EMAIL PACKAGE_OWNER MIRROR_OWNER CARGO_REGISTRY NPM_SCOPE BACKUP_DIR'
+	expect_status 1 'require_instance_value fails when BACKUP_DIR is cleared' \
+		load_instance_arg BACKUP_DIR
+	expect 'require_instance_value reports unset key naming instance.local.env' \
+		output_has "$host_root/etc/aegis-forgejo/instance.local.env: BACKUP_DIR is not set"
+
+	write_instance_env '# local override' '' HOST_NAME=forge.test \
+		"BACKUP_DIR=$host/backup"
+	expect_status 0 'instance.local.env with comments and single override passes' \
+		load_instance
+	if output_has HOST_NAME=forge.test && output_has HTTP_PORT=3300 &&
+		output_has BACKUP_KEEP=14 && output_has ADMIN_NAME=AlexAegis; then
+		pass 'omitted local keys inherit defaults from instance.env'
+	else
+		fail 'omitted local keys inherit defaults from instance.env'
 	fi
 
 	expect_status 0 'loader succeeds when matching env vars are exported' \
@@ -94,7 +153,6 @@ test_defaults() {
 		"$host_root/usr/local/libexec/aegis-forgejo"
 	expect 'loader ignores exported environment variables' output_has HTTP_PORT=3300
 
-	mkdir -p "$host/backup" || exit 1
 	write_instance_env HOST_NAME=forge-1.home.test HTTP_PORT=65535 \
 		BACKUP_KEEP=1 ADMIN_NAME=forge_admin ADMIN_EMAIL=admin+forge@mail.test \
 		PACKAGE_OWNER=packages MIRROR_OWNER=mirror-1 CARGO_REGISTRY=private \
@@ -110,7 +168,8 @@ test_defaults() {
 		fail 'complete config leaves no unset keys and returns all values'
 	fi
 	write_instance_env HTTP_PORT=1024 BACKUP_KEEP=999999 \
-		ADMIN_NAME=a PACKAGE_OWNER=b CARGO_REGISTRY=c NPM_SCOPE=@x
+		ADMIN_NAME=a PACKAGE_OWNER=b CARGO_REGISTRY=c NPM_SCOPE=@x \
+		"BACKUP_DIR=$host/backup"
 	expect_status 0 'boundary port, BACKUP_KEEP and single-char names pass' \
 		load_instance
 
@@ -158,8 +217,9 @@ test_example_defines_all_keys() {
 test_invalid_values() {
 	make_host invalid
 	mkdir -p "$host_root/var/lib/forgejo/data" "$host_root/etc/forgejo" \
-		"$host/backup" || exit 1
+		"$host/backup" "$host/outside-dir" || exit 1
 	ln -s "$host_root/var/lib/forgejo/data" "$host/link-into-work" || exit 1
+	ln -s "$host/outside-dir" "$host/link-outside" || exit 1
 	expect_invalid 'empty hostname' 'HOST_NAME is empty' HOST_NAME=
 	expect_invalid 'hostname with space' 'HOST_NAME is not a valid hostname' \
 		'HOST_NAME=forge test'
@@ -212,7 +272,13 @@ test_invalid_values() {
 		"BACKUP_DIR=$host/missing-dir"
 	expect_invalid 'root BACKUP_DIR' 'BACKUP_DIR must not be /' BACKUP_DIR=/
 	expect_invalid 'path resolving to root BACKUP_DIR' \
-		'BACKUP_DIR must not be /' BACKUP_DIR=/usr/..
+		'BACKUP_DIR must not contain . or .. path segments' BACKUP_DIR=/usr/..
+	expect_invalid 'BACKUP_DIR with dot segment' \
+		'BACKUP_DIR must not contain . or .. path segments' \
+		"BACKUP_DIR=$host/link-outside/."
+	expect_invalid 'BACKUP_DIR with trailing .. segment' \
+		'BACKUP_DIR must not contain . or .. path segments' \
+		"BACKUP_DIR=$host/outside-dir/missing/.."
 	expect_invalid 'BACKUP_DIR equal to config directory' \
 		'BACKUP_DIR must not be inside backed-up directory' \
 		"BACKUP_DIR=$host_root/etc/forgejo"
@@ -222,6 +288,12 @@ test_invalid_values() {
 	expect_invalid 'symlink BACKUP_DIR pointing into work directory' \
 		'BACKUP_DIR must not be inside backed-up directory' \
 		"BACKUP_DIR=$host/link-into-work"
+	expect_invalid 'symlink BACKUP_DIR pointing outside work directory' \
+		'BACKUP_DIR must not be a symlink' \
+		"BACKUP_DIR=$host/link-outside"
+	expect_invalid 'trailing-slash symlink BACKUP_DIR' \
+		'BACKUP_DIR must not be a symlink' \
+		"BACKUP_DIR=$host/link-outside/"
 	expect_invalid 'BACKUP_DIR equal to instance directory' \
 		'BACKUP_DIR must not be inside backed-up directory' \
 		"BACKUP_DIR=$host_root/etc/aegis-forgejo"
@@ -232,16 +304,68 @@ test_invalid_values() {
 	expect_invalid 'regular file as BACKUP_DIR' \
 		'BACKUP_DIR does not exist or is not a directory' \
 		"BACKUP_DIR=$host/regular-file"
-	expect_invalid 'unknown key' ':2: unknown key SSH_PORT' \
+	expect_invalid 'unknown key' ':3: unknown key SSH_PORT' \
 		HTTP_PORT=3411 SSH_PORT=22
-	expect_invalid 'line without =' ':1: expected KEY=value' HTTP_PORT
+	expect_invalid 'line without =' ':2: expected KEY=value' HTTP_PORT
 	expect_invalid 'key with space before =' 'unknown key HTTP_PORT ' \
 		'HTTP_PORT = 3411'
 
-	write_instance_env HTTP_PORT=none HOST_NAME=- BACKUP_KEEP=0 NPM_SCOPE=bad
+	write_instance_env "BACKUP_DIR=$host/backup" \
+		HTTP_PORT=none HOST_NAME=- BACKUP_KEEP=0 NPM_SCOPE=bad
 	load_instance >"$command_output" 2>&1
-	expect 'validator reports all invalid values in one pass' test \
-		"$(grep -c 'instance.env: ' "$command_output")" -eq 4
+	expect 'validator reports all invalid values in one pass naming instance.local.env' \
+		test "$(grep -c 'instance.local.env: ' "$command_output")" -eq 4
+
+	rm -f -- "$host_root/etc/aegis-forgejo/instance.local.env"
+	printf 'HOST_NAME=forge.test\n' >"$host/real-local.env"
+	ln -s "$host/real-local.env" "$host_root/etc/aegis-forgejo/instance.local.env" ||
+		exit 1
+	expect_status 1 'loader refuses symlink instance.local.env' load_instance
+	expect 'symlink refusal names instance.local.env' \
+		output_has "refusing symlink config file: $host_root/etc/aegis-forgejo/instance.local.env"
+
+	rm -f -- "$host_root/etc/aegis-forgejo/instance.local.env"
+	write_instance_env "BACKUP_DIR=$host/backup"
+	chmod 666 "$host_root/etc/aegis-forgejo/instance.local.env" || exit 1
+	expect_status 1 'loader refuses mode 666 instance.local.env' load_instance
+	expect 'mode 666 refusal reports invalid permissions' \
+		output_has "invalid permissions or owner on $host_root/etc/aegis-forgejo/instance.local.env"
+	chmod 600 "$host_root/etc/aegis-forgejo/instance.local.env" || exit 1
+	expect_status 1 'loader refuses mode 600 instance.local.env' load_instance
+
+	write_instance_env "BACKUP_DIR=$host/backup"
+	real_stat=$(command -v stat)
+	{
+		printf '#!/bin/sh\nreal_stat="%s"\ntarget_local="%s"\n' \
+			"$real_stat" "$host_root/etc/aegis-forgejo/instance.local.env"
+		cat <<'EOF'
+for arg in "$@"; do
+	[ "$arg" != "$target_local" ] || exit 1
+done
+exec "$real_stat" "$@"
+EOF
+	} >"$host_bin/stat" || exit 1
+	chmod +x "$host_bin/stat" || exit 1
+	expect_status 1 'loader fails when stat fails on instance.local.env' \
+		load_instance
+	rm -f -- "$host_bin/stat"
+	expect 'stat failure reports cannot stat instance.local.env' \
+		output_has "cannot stat $host_root/etc/aegis-forgejo/instance.local.env"
+
+	weird_root="$scratch/root};printf INJECTED;#"
+	mkdir -p "$weird_root/usr/local/share/aegis-forgejo" \
+		"$weird_root/etc/aegis-forgejo" || exit 1
+	cp "$forgejo_resources/instance.env.example" \
+		"$weird_root/usr/local/share/aegis-forgejo/instance.env.example" || exit 1
+	cp "$forgejo_resources/instance.env.example" \
+		"$weird_root/etc/aegis-forgejo/instance.env" || exit 1
+	chmod 644 "$weird_root/etc/aegis-forgejo/instance.env" || exit 1
+	expect_status 0 'loader does not evaluate shell syntax in AEGIS_FORGEJO_TEST_ROOT' \
+		env "PATH=$host_bin:$PATH" "AEGIS_FORGEJO_TEST_ROOT=$weird_root" \
+		sh "$scratch/load-instance.sh" \
+		"$host_root/usr/local/libexec/aegis-forgejo" --core
+	expect 'metacharacters in AEGIS_FORGEJO_TEST_ROOT execute nothing' \
+		output_lacks INJECTED
 }
 
 test_instance_file

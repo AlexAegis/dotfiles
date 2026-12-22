@@ -215,8 +215,8 @@ test_restore_swap_recovery_and_host_move() {
 		"$(sqlite3 "$host_root/var/lib/forgejo/data/forgejo.db" 'SELECT name FROM items WHERE id=1;')" = v1
 	expect 'preserved .before-restore database kept v2 data' test \
 		"$(sqlite3 "$host_root/var/lib/forgejo.before-restore-20261221T050000Z/data/forgejo.db" 'SELECT name FROM items WHERE id=1;')" = v2
-	expect 'restored instance.env has original hostname' grep -qxF \
-		'HOST_NAME=forge.test' "$host_root/etc/aegis-forgejo/instance.env"
+	expect 'restored instance.local.env has original hostname' grep -qxF \
+		'HOST_NAME=forge.test' "$host_root/etc/aegis-forgejo/instance.local.env"
 
 	rm -rf -- "$host_root/etc/forgejo"
 	set_stub restore-stamp 20261221T060000Z
@@ -352,7 +352,7 @@ EOF
 	expect 'all --verify failures removed scratch directories' test -z \
 		"$(find "$host/backup" -maxdepth 1 -name '.aegis-forgejo-verify.*')"
 
-	write_instance_env HOST_NAME=forge.test HTTP_PORT=3411
+	write_instance_env HOST_NAME=forge.test HTTP_PORT=3411 BACKUP_DIR=
 	snapshot_unset=$(snapshot_host)
 	expect_status 1 'restore --verify fails when BACKUP_DIR is unset' \
 		aegis_forgejo restore --verify "$good_archive"

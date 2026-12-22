@@ -34,15 +34,17 @@ test_setup_guards() {
 
 test_setup_pending_states() {
 	make_host unset-names
+	write_instance_env ADMIN_NAME= ADMIN_EMAIL= PACKAGE_OWNER= \
+		MIRROR_OWNER= CARGO_REGISTRY= NPM_SCOPE= BACKUP_DIR=
 	aegis_forgejo configure >/dev/null || exit 1
 	: >"$host_log"
 	expect_status 0 'setup --no-prompt exits 0 when instance keys are unset' \
 		aegis_forgejo setup --no-prompt
-	if output_has 'pending: set ADMIN_NAME in ' &&
-		output_has 'pending: set ADMIN_EMAIL in ' &&
-		output_has 'pending: set BACKUP_DIR in ' &&
-		output_has 'pending: set PACKAGE_OWNER in ' &&
-		output_has 'pending: set MIRROR_OWNER in ' &&
+	if output_has "pending: set ADMIN_NAME in $host_root/etc/aegis-forgejo/instance.local.env" &&
+		output_has "pending: set ADMIN_EMAIL in $host_root/etc/aegis-forgejo/instance.local.env" &&
+		output_has "pending: set BACKUP_DIR in $host_root/etc/aegis-forgejo/instance.local.env" &&
+		output_has "pending: set PACKAGE_OWNER in $host_root/etc/aegis-forgejo/instance.local.env" &&
+		output_has "pending: set MIRROR_OWNER in $host_root/etc/aegis-forgejo/instance.local.env" &&
 		output_has 'Continue with: sudo aegis-forgejo setup'; then
 		pass 'setup reports all missing keys as pending and prints continuation hint'
 	else
@@ -53,12 +55,13 @@ test_setup_pending_states() {
 
 	make_setup_host no-backup-dir
 	write_instance_env HOST_NAME=forge.test ADMIN_NAME=forge-admin \
-		ADMIN_EMAIL=admin@mail.test PACKAGE_OWNER=packages MIRROR_OWNER=mirrors
+		ADMIN_EMAIL=admin@mail.test PACKAGE_OWNER=packages MIRROR_OWNER=mirrors \
+		BACKUP_DIR=
 	set_stub generated-token "${stub_secret}-api-1"
 	set_stub api-expected-token "${stub_secret}-api-1"
 	set_stub api-user-body '{"login":"forge-admin"}'
 	expect_status 0 'setup creates admin and API credential while BACKUP_DIR is unset' \
-		aegis_forgejo setup
+		aegis_forgejo setup </dev/null
 	expect 'setup leaves organizations pending while BACKUP_DIR is unset' \
 		output_has 'pending: set BACKUP_DIR in '
 	expect 'setup creates no package owner while BACKUP_DIR is unset' \
@@ -70,7 +73,7 @@ test_setup_pending_states() {
 	set_stub api-expected-token "${stub_secret}-api-2"
 	set_stub api-user-body '{"login":"forge-admin"}'
 	expect_status 0 'setup leaves organizations pending when backup timer is disabled' \
-		aegis_forgejo setup
+		aegis_forgejo setup </dev/null
 	expect 'setup reports disabled backup timer as pending' \
 		output_has 'pending: enable aegis-forgejo-backup.timer'
 	expect 'setup creates no package owner while backup timer is disabled' \
@@ -83,7 +86,7 @@ test_setup_creates_and_rechecks_artifacts() {
 	set_stub api-expected-token "${stub_secret}-api-full"
 	set_stub api-user-body '{"login":"forge-admin"}'
 	expect_status 0 'first setup creates admin, credential and both private orgs' \
-		aegis_forgejo setup
+		aegis_forgejo setup </dev/null
 	if output_has 'Created admin user: forge-admin' &&
 		output_has "Created API credential: $host_root/etc/credstore.encrypted/aegis-forgejo-api" &&
 		output_has 'Created private organization: packages' &&
@@ -100,7 +103,7 @@ test_setup_creates_and_rechecks_artifacts() {
 		"$host_log"
 
 	: >"$host_log"
-	expect_status 0 'second setup is idempotent' aegis_forgejo setup
+	expect_status 0 'second setup is idempotent' aegis_forgejo setup </dev/null
 	expect 'second setup does not recreate admin user' \
 		not_logged_regex '^forgejo .* admin user create'
 	expect 'second setup does not mint a new API token' \
@@ -326,14 +329,24 @@ EOF
 	expect_status 1 'token fails when forgejo CLI exits non-zero' \
 		aegis_forgejo token read
 	set_stub token-gen-status 0
-	write_instance_env HOST_NAME=forge.test "BACKUP_DIR=$host/backup"
+	write_instance_env HOST_NAME=forge.test ADMIN_NAME= "BACKUP_DIR=$host/backup"
 	expect_status 1 'token fails when ADMIN_NAME is unset' \
 		aegis_forgejo token read
+	expect 'unset ADMIN_NAME token error names instance.local.env' \
+		output_has "$host_root/etc/aegis-forgejo/instance.local.env: ADMIN_NAME is not set"
+
+	write_instance_env HOST_NAME=forge.test ADMIN_NAME=forge-admin \
+		"BACKUP_DIR=$host/backup"
+	printf 'HOST_NAME=drifted.test\n' >"$host_root/etc/aegis-forgejo/instance.env"
+	expect_status 1 'direct token.sh refuses drifted instance.env' \
+		run_job token.sh publish
+	expect 'direct token.sh reports invalid configuration' \
+		output_has 'invalid configuration: run aegis-forgejo configure first'
 
 	make_setup_host step5
 	seed_valid_setup_stubs forge-admin packages mirrors
-	expect_status 0 'step 5 runs aegis-forgejo setup --no-prompt' \
-		run_in_host "$host_root/usr/local/bin/aegis-forgejo" setup --no-prompt
+	expect_status 0 'step 5 runs aegis-forgejo setup cleanly' \
+		run_in_host "$host_root/usr/local/bin/aegis-forgejo" setup </dev/null
 }
 
 test_setup_guards

@@ -24,7 +24,7 @@ aegis_forgejo_begin_file() {
 aegis_forgejo_commit_file() {
 	if chown "$3" "$aegis_forgejo_pending_file" &&
 		chmod "$2" "$aegis_forgejo_pending_file" &&
-		mv -f -- "$aegis_forgejo_pending_file" "$1"; then
+		mv -fT -- "$aegis_forgejo_pending_file" "$1"; then
 		aegis_forgejo_pending_file=
 		return 0
 	fi

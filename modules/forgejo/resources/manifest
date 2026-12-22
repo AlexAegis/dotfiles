@@ -9,7 +9,9 @@
 644 pending-file.sh /usr/local/libexec/aegis-forgejo/pending-file.sh
 644 stamp.sh /usr/local/libexec/aegis-forgejo/stamp.sh
 644 api.sh /usr/local/libexec/aegis-forgejo/api.sh
+644 password-lib.sh /usr/local/libexec/aegis-forgejo/password-lib.sh
 644 client-lib.sh /usr/local/libexec/aegis-forgejo/client-lib.sh
+644 client-auth.sh /usr/local/libexec/aegis-forgejo/client-auth.sh
 755 configure.sh /usr/local/libexec/aegis-forgejo/configure.sh
 755 instance-file.sh /usr/local/libexec/aegis-forgejo/instance-file.sh
 755 secrets.sh /usr/local/libexec/aegis-forgejo/secrets.sh

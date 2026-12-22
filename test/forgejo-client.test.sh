@@ -73,12 +73,13 @@ run_client() {
 
 test_apply_reapply_and_pending() {
 	make_client_host pending
-	write_instance_env HOST_NAME=forge.test HTTP_PORT=3411
+	write_instance_env HOST_NAME=forge.test HTTP_PORT=3411 \
+		PACKAGE_OWNER= CARGO_REGISTRY= NPM_SCOPE=
 	expect_status 0 'apply exits 0 with pending notices when client keys are unset' \
 		run_client apply
-	if output_has 'pending: set PACKAGE_OWNER in ' &&
-		output_has 'pending: set NPM_SCOPE in ' &&
-		output_has 'pending: set CARGO_REGISTRY in '; then
+	if output_has "pending: set PACKAGE_OWNER in $host_root/etc/aegis-forgejo/instance.local.env" &&
+		output_has "pending: set NPM_SCOPE in $host_root/etc/aegis-forgejo/instance.local.env" &&
+		output_has "pending: set CARGO_REGISTRY in $host_root/etc/aegis-forgejo/instance.local.env"; then
 		pass 'apply prints pending notices for unset client keys'
 	else
 		fail 'apply prints pending notices for unset client keys'
@@ -265,6 +266,14 @@ test_login_check_and_remove() {
 	printf 'bad token with spaces\n' >"$host/bad-tok"
 	expect_status 1 'login rejects invalid token format' \
 		run_client login <"$host/bad-tok"
+	set_stub cargo-login-status 1
+	expect_status 1 'login aborts when cargo login fails' \
+		run_client login <"$host/tok1"
+	expect 'cargo login failure reports registry name' \
+		output_has 'cargo login failed for registry my-priv'
+	expect 'cargo login failure skips writing npm _authToken' test \
+		"$(grep -c ':_authToken' "$user_npmrc" || true)" -eq 0
+	set_stub cargo-login-status 0
 	expect_status 0 'login configures cargo and writes mode 600 npm _authToken' \
 		run_client login <"$host/tok1"
 	expect 'login writes mode 600 npmrc' test "$(stat -c %a "$user_npmrc")" = 600
@@ -325,7 +334,8 @@ url = "https://wrong.example/"' \
 
 	run_client apply >/dev/null || exit 1
 	run_client login <"$host/tok2" >/dev/null || exit 1
-	rm -f -- "$host_root/etc/aegis-forgejo/instance.env"
+	rm -f -- "$host_root/etc/aegis-forgejo/instance.env" \
+		"$host_root/etc/aegis-forgejo/instance.local.env"
 	expect_status 0 'remove succeeds even when instance.env is absent' \
 		run_client remove
 	expect 'remove deletes 60-aegis-forgejo.conf' test ! -e "$env_conf"
@@ -342,7 +352,8 @@ url = "https://wrong.example/"' \
 	write_instance_env HOST_NAME=forge.test HTTP_PORT=3411 \
 		PACKAGE_OWNER=packages CARGO_REGISTRY=My_Priv NPM_SCOPE=@priv
 	run_client apply >/dev/null || exit 1
-	rm -f -- "$host_root/etc/aegis-forgejo/instance.env"
+	rm -f -- "$host_root/etc/aegis-forgejo/instance.env" \
+		"$host_root/etc/aegis-forgejo/instance.local.env"
 	expect_status 0 'remove succeeds for My_Priv when instance.env is absent' \
 		run_client remove
 	expect 'remove prints verbatim My_Priv registry name without instance.env' \

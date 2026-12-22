@@ -31,6 +31,8 @@ require_root() {
 
 check_configuration() {
 	check_fault_count=0
+	"$aegis_forgejo_library_dir/instance-file.sh" --check ||
+		check_fault_count=$((check_fault_count + 1))
 	"$aegis_forgejo_library_dir/render-app-ini.sh" --check ||
 		check_fault_count=$((check_fault_count + 1))
 	"$aegis_forgejo_library_dir/secrets.sh" --check ||

@@ -4,6 +4,8 @@
 : "${aegis_forgejo_client_lock_wait_seconds:?}"
 
 client_pending=
+client_tmp_dir=
+client_lock_held=0
 saved_tty=
 
 client_error() {
@@ -22,6 +24,9 @@ cleanup_client() {
 	fi
 	[ -z "$client_pending" ] || rm -f -- "$client_pending"
 	client_pending=
+	[ -z "$client_tmp_dir" ] || rm -rf -- "${client_tmp_dir:?}"
+	client_tmp_dir=
+	release_client_lock
 	aegis_forgejo_discard_pending_file
 }
 
@@ -69,19 +74,28 @@ acquire_client_lock() {
 		return 1
 	}
 	exec 9<"$client_lock_file"
+	client_lock_held=1
 	lock_rc=0
 	flock -E 75 -w "$client_lock_wait" 9 || lock_rc=$?
 	case $lock_rc in
 		0) return 0 ;;
 		75)
+			release_client_lock
 			client_error "lock wait timed out after ${client_lock_wait}s: $client_lock_file"
 			return 1
 			;;
 		*)
+			release_client_lock
 			client_error "cannot lock $client_lock_file (flock exit $lock_rc)"
 			return 1
 			;;
 	esac
+}
+
+release_client_lock() {
+	[ "$client_lock_held" -eq 1 ] || return 0
+	client_lock_held=0
+	exec 9<&-
 }
 
 begin_user_file() {

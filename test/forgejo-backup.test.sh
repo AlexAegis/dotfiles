@@ -20,7 +20,8 @@ archive_has_expected_files() {
 	archive_list=$(tar -I zstd -tf "$1") &&
 		printf '%s\n' "$archive_list" | grep -qxF var/lib/forgejo/data/forgejo.db-wal &&
 		printf '%s\n' "$archive_list" | grep -qxF etc/forgejo/app.ini &&
-		printf '%s\n' "$archive_list" | grep -qxF etc/aegis-forgejo/instance.env
+		printf '%s\n' "$archive_list" | grep -qxF etc/aegis-forgejo/instance.env &&
+		printf '%s\n' "$archive_list" | grep -qxF etc/aegis-forgejo/instance.local.env
 }
 
 install_stamp_date_stub() {
@@ -54,6 +55,7 @@ make_backup_host() {
 test_backup_validates_before_stopping_service() {
 	make_host unset-dir
 	mkdir -p "$host_root/var/lib/forgejo/data" || exit 1
+	write_instance_env BACKUP_DIR=
 	aegis_forgejo configure >/dev/null || exit 1
 	: >"$host_log"
 	expect_status 1 'backup.sh fails when BACKUP_DIR is unset' run_job backup.sh
@@ -64,7 +66,7 @@ test_backup_validates_before_stopping_service() {
 	make_backup_host invalid-keep
 	printf 'existing\n' >"$host/backup/forgejo-20261220T033000Z.tar.zst"
 	printf 'stale\n' >"$host/backup/.forgejo-20261220T033000Z.tar.zst.tmp.abc"
-	printf 'BACKUP_KEEP=0\n' >>"$host_root/etc/aegis-forgejo/instance.env"
+	printf 'BACKUP_KEEP=0\n' >>"$host_root/etc/aegis-forgejo/instance.local.env"
 	expect_status 1 'backup.sh fails on invalid BACKUP_KEEP' run_job backup.sh
 	expect 'backup.sh does not stop forgejo.service on invalid BACKUP_KEEP' \
 		test ! -s "$host_log"

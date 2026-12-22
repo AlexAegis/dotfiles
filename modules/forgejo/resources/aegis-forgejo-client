@@ -12,17 +12,31 @@ aegis_forgejo_library_dir=$(CDPATH='' cd -- "$installed_library" && pwd)
 . "$aegis_forgejo_library_dir/library.sh"
 
 fail_usage() {
-	printf '%s\n' 'Usage: aegis-forgejo-client apply' \
+	printf '%s\n' 'Usage: aegis-forgejo-client apply [--auto-login]' \
 		'       aegis-forgejo-client login' \
 		'       aegis-forgejo-client remove' \
 		'       aegis-forgejo-client check' >&2
 	exit 2
 }
 
-[ "$#" -eq 1 ] || fail_usage
+[ "$#" -ge 1 ] || fail_usage
 subcommand=$1
+shift
+auto_login=0
 case $subcommand in
-	apply | login | remove | check) ;;
+	apply)
+		case $# in
+			0) ;;
+			1)
+				[ "$1" = --auto-login ] || fail_usage
+				auto_login=1
+				;;
+			*) fail_usage ;;
+		esac
+		;;
+	login | remove | check)
+		[ "$#" -eq 0 ] || fail_usage
+		;;
 	*) fail_usage ;;
 esac
 
@@ -37,6 +51,8 @@ default_xdg_npmrc=$xdg_config_home/node/npmrc
 
 # shellcheck source=client-lib.sh
 . "$aegis_forgejo_library_dir/client-lib.sh"
+# shellcheck source=client-auth.sh
+. "$aegis_forgejo_library_dir/client-auth.sh"
 
 trap 'trap "" HUP INT TERM; cleanup_client' EXIT
 trap 'trap "" HUP INT TERM; exit 1' HUP INT TERM
@@ -45,6 +61,8 @@ load_client_settings() {
 	aegis_forgejo_load_client_instance || return 1
 	host_name=$(aegis_forgejo_instance_value HOST_NAME)
 	http_port=$(aegis_forgejo_instance_value HTTP_PORT)
+	admin_name=$(aegis_forgejo_instance_value ADMIN_NAME)
+	admin_email=$(aegis_forgejo_instance_value ADMIN_EMAIL)
 	package_owner=$(aegis_forgejo_instance_value PACKAGE_OWNER)
 	cargo_registry=$(aegis_forgejo_instance_value CARGO_REGISTRY)
 	npm_scope=$(aegis_forgejo_instance_value NPM_SCOPE)
@@ -57,6 +75,42 @@ load_client_settings() {
 		cargo_index_url=sparse+$instance_url/api/packages/$package_owner/cargo/
 	fi
 	[ -z "$cargo_registry" ] || cargo_env=$(cargo_env_suffix "$cargo_registry")
+}
+
+store_credentials_under_lock() {
+	cred_token=$1
+	want_cargo=$2
+	want_npm=$3
+	validate_env_file || return 1
+	[ "$want_npm" -eq 0 ] || resolve_npmrc || return 1
+	if [ "$want_cargo" -eq 1 ]; then
+		load_env_for_cargo "$cargo_env" || return 1
+		if [ "$loaded_index" != "$cargo_index_url" ] ||
+			[ "$loaded_provider" != cargo:token ]; then
+			client_error \
+				'environment file is outdated: run aegis-forgejo-client apply'
+			return 1
+		fi
+		if ! printf 'Bearer %s\n' "$cred_token" |
+			cargo login --registry "$cargo_registry"; then
+			client_error "cargo login failed for registry $cargo_registry"
+			return 1
+		fi
+	fi
+	if [ "$want_npm" -eq 1 ]; then
+		auth_key=//$host_name:$http_port/api/packages/$package_owner/npm/:_authToken
+		begin_user_file "$npmrc_path" || return 1
+		if [ -f "$npmrc_path" ]; then
+			strip_npmrc_auth_token "$npmrc_path" "$auth_key" >"$client_pending" || {
+				client_error "cannot read $npmrc_path"
+				return 1
+			}
+		fi
+		printf '%s=%s\n' "$auth_key" "$cred_token" >>"$client_pending" ||
+			return 1
+		commit_user_file "$npmrc_path" 600 || return 1
+		printf 'Updated npm credentials: %s\n' "$npmrc_path"
+	fi
 }
 
 cmd_apply() {
@@ -84,11 +138,11 @@ cmd_apply() {
 	fi
 
 	[ -n "$package_owner" ] ||
-		printf 'pending: set PACKAGE_OWNER in %s\n' "$aegis_forgejo_instance_file"
+		printf 'pending: set PACKAGE_OWNER in %s\n' "$aegis_forgejo_instance_local_file"
 	[ -n "$npm_scope" ] ||
-		printf 'pending: set NPM_SCOPE in %s\n' "$aegis_forgejo_instance_file"
+		printf 'pending: set NPM_SCOPE in %s\n' "$aegis_forgejo_instance_local_file"
 	[ -n "$cargo_registry" ] ||
-		printf 'pending: set CARGO_REGISTRY in %s\n' "$aegis_forgejo_instance_file"
+		printf 'pending: set CARGO_REGISTRY in %s\n' "$aegis_forgejo_instance_local_file"
 
 	if [ -n "$package_owner" ] && [ -n "$npm_scope" ] &&
 		[ "$has_npm_ecosystem" -eq 1 ]; then
@@ -116,14 +170,61 @@ cmd_apply() {
 	fi
 	commit_user_file "$env_file" 644 || exit 1
 	printf 'Updated environment file: %s\n' "$env_file"
+
+	[ "$auto_login" -eq 1 ] || return 0
+	[ -n "$package_owner" ] || return 0
+	[ -n "$npm_scope" ] || [ -n "$cargo_registry" ] || return 0
+	detect_missing_auth || exit 1
+	if [ "$need_npm_auth" -eq 0 ] && [ "$need_cargo_auth" -eq 0 ]; then
+		return 0
+	fi
+	if [ -z "$admin_name" ] || [ -z "$admin_email" ]; then
+		[ -n "$admin_name" ] ||
+			printf 'pending: set ADMIN_NAME in %s\n' "$aegis_forgejo_instance_local_file"
+		[ -n "$admin_email" ] ||
+			printf 'pending: set ADMIN_EMAIL in %s\n' "$aegis_forgejo_instance_local_file"
+		return 0
+	fi
+	client_tmp_dir=$(umask 077 && mktemp -d) ||
+		client_fail 'cannot create temporary directory'
+	cat -- "$env_file" >"$client_tmp_dir/applied.env" ||
+		client_fail 'cannot snapshot environment file'
+	pre_url=$instance_url
+	pre_owner=$package_owner
+	pre_scope=$npm_scope
+	pre_reg=$cargo_registry
+	release_client_lock
+	mint_rc=0
+	mint_publish_token "$client_tmp_dir" || mint_rc=$?
+	rm -f -- "$client_tmp_dir/token" "$client_tmp_dir/stderr"
+	case $mint_rc in
+		0) ;;
+		10)
+			printf 'pending: run sudo aegis-forgejo token publish | aegis-forgejo-client login\n'
+			return 0
+			;;
+		*) exit 1 ;;
+	esac
+	acquire_client_lock || exit 1
+	if ! verify_autologin_state_unchanged "$client_tmp_dir/applied.env" \
+		"$pre_url" "$pre_owner" "$pre_scope" "$pre_reg"; then
+		minted_token=
+		client_fail 'configuration changed during auto-login: run aegis-forgejo-client apply'
+	fi
+	detect_missing_auth || exit 1
+	if [ "$need_npm_auth" -eq 1 ] || [ "$need_cargo_auth" -eq 1 ]; then
+		store_credentials_under_lock "$minted_token" \
+			"$need_cargo_auth" "$need_npm_auth" || exit 1
+	fi
+	minted_token=
 }
 
 cmd_login() {
 	load_client_settings || exit 1
 	[ -n "$package_owner" ] ||
-		client_fail "$aegis_forgejo_instance_file: PACKAGE_OWNER is not set"
+		client_fail "$aegis_forgejo_instance_local_file: PACKAGE_OWNER is not set"
 	[ -n "$cargo_registry" ] || [ -n "$npm_scope" ] ||
-		client_fail "$aegis_forgejo_instance_file: set CARGO_REGISTRY or NPM_SCOPE first"
+		client_fail "$aegis_forgejo_instance_local_file: set CARGO_REGISTRY or NPM_SCOPE first"
 
 	validate_env_file || exit 1
 	[ -z "$npm_scope" ] || resolve_npmrc || exit 1
@@ -155,30 +256,12 @@ cmd_login() {
 	aegis_forgejo_valid_token "$login_token" || client_fail 'invalid token format'
 
 	acquire_client_lock || exit 1
-	validate_env_file || exit 1
-	[ -z "$npm_scope" ] || resolve_npmrc || exit 1
-	if [ -n "$cargo_registry" ]; then
-		load_env_for_cargo "$cargo_env" || exit 1
-		[ "$loaded_index" = "$cargo_index_url" ] &&
-			[ "$loaded_provider" = cargo:token ] ||
-			client_fail 'environment file is outdated: run aegis-forgejo-client apply'
-		printf 'Bearer %s\n' "$login_token" |
-			cargo login --registry "$cargo_registry" ||
-			client_fail "cargo login failed for registry $cargo_registry"
-	fi
-	if [ -n "$npm_scope" ]; then
-		auth_prefix=//$host_name:$http_port/api/packages/$package_owner/npm/:_authToken=
-		begin_user_file "$npmrc_path" || exit 1
-		if [ -f "$npmrc_path" ]; then
-			LC_ALL=C awk -v prefix="$auth_prefix" \
-				'index($0, prefix) != 1 { print }' \
-				<"$npmrc_path" >"$client_pending" ||
-				client_fail "cannot read $npmrc_path"
-		fi
-		printf '%s%s\n' "$auth_prefix" "$login_token" >>"$client_pending" || exit 1
-		commit_user_file "$npmrc_path" 600 || exit 1
-		printf 'Updated npm credentials: %s\n' "$npmrc_path"
-	fi
+	want_cargo_login=0
+	want_npm_login=0
+	[ -z "$cargo_registry" ] || want_cargo_login=1
+	[ -z "$npm_scope" ] || want_npm_login=1
+	store_credentials_under_lock "$login_token" \
+		"$want_cargo_login" "$want_npm_login" || exit 1
 	login_token=
 }
 
@@ -224,11 +307,11 @@ cmd_remove() {
 cmd_check() {
 	load_client_settings || exit 1
 	[ -n "$package_owner" ] ||
-		client_fail "$aegis_forgejo_instance_file: PACKAGE_OWNER is not set"
+		client_fail "$aegis_forgejo_instance_local_file: PACKAGE_OWNER is not set"
 	[ -n "$npm_scope" ] ||
-		client_fail "$aegis_forgejo_instance_file: NPM_SCOPE is not set"
+		client_fail "$aegis_forgejo_instance_local_file: NPM_SCOPE is not set"
 	[ -n "$cargo_registry" ] ||
-		client_fail "$aegis_forgejo_instance_file: CARGO_REGISTRY is not set"
+		client_fail "$aegis_forgejo_instance_local_file: CARGO_REGISTRY is not set"
 	validate_env_file || exit 1
 	resolve_npmrc || exit 1
 

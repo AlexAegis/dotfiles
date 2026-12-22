@@ -109,6 +109,8 @@ test_named_host_valid() {
 test_unset_optional_keys() {
 	make_host unset-keys
 	set_stub service-active-status 0
+	write_instance_env ADMIN_NAME= ADMIN_EMAIL= PACKAGE_OWNER= \
+		MIRROR_OWNER= CARGO_REGISTRY= NPM_SCOPE= BACKUP_DIR=
 	expect_status 0 'configure succeeds while optional keys are unset' \
 		aegis_forgejo configure
 	run_job write-stamp.sh backup >/dev/null || exit 1
@@ -323,9 +325,9 @@ test_installed_files_and_units() {
 
 test_invalid_instance_config_marks_dependents_unknown() {
 	make_named_host invalid-values
-	printf 'HTTP_PORT=none\n' >>"$host_root/etc/aegis-forgejo/instance.env"
+	printf 'HTTP_PORT=none\n' >>"$host_root/etc/aegis-forgejo/instance.local.env"
 	snapshot_before=$(snapshot_host)
-	expect_status_run 1 'status exits 1 on invalid instance.env'
+	expect_status_run 1 'status exits 1 on invalid instance.local.env'
 	expect 'status prints instance validation error to stderr' grep -qF -- \
 		'HTTP_PORT must be a port between 1024 and 65535' "$status_stderr"
 	if [ "$(grep -vc '^valid: ' "$status_stdout")" -eq 8 ] &&
@@ -344,13 +346,33 @@ test_invalid_instance_config_marks_dependents_unknown() {
 		grep -qxF -- 'unknown: package owner' "$status_stdout" &&
 		grep -qxF -- 'unknown: mirror owner' "$status_stdout" &&
 		grep -qxF -- 'unknown: archives' "$status_stdout"; then
-		pass 'status marks all dependent items unknown when instance.env is invalid'
+		pass 'status marks all dependent items unknown when instance.local.env is invalid'
 	else
-		fail 'status marks all dependent items unknown when instance.env is invalid'
+		fail 'status marks all dependent items unknown when instance.local.env is invalid'
 		sed 's/^/    /' "$status_stdout"
 	fi
-	expect 'status leaves files unchanged on invalid instance.env' test \
+	expect 'status leaves files unchanged on invalid instance.local.env' test \
 		"$(snapshot_host)" = "$snapshot_before"
+
+	make_named_host drifted-instance-env
+	printf 'HOST_NAME=stale.test\n' >"$host_root/etc/aegis-forgejo/instance.env"
+	expect_status_run 1 'status exits 1 when managed instance.env drifted'
+	expect 'drifted instance.env marks instance config invalid' grep -qxF -- \
+		"invalid: instance config $host_root/etc/aegis-forgejo/instance.env" \
+		"$status_stdout"
+	expect 'drifted instance.env marks dependent app.ini unknown' grep -qxF -- \
+		"unknown: app.ini $host_root/etc/forgejo/app.ini" "$status_stdout"
+
+	make_named_host bad-local-mode
+	chmod 600 "$host_root/etc/aegis-forgejo/instance.local.env" || exit 1
+	expect_status_run 1 'status exits 1 when instance.local.env has mode 600'
+	expect 'mode 600 instance.local.env marks instance config invalid' grep -qxF -- \
+		"invalid: instance config $host_root/etc/aegis-forgejo/instance.env" \
+		"$status_stdout"
+	chmod 666 "$host_root/etc/aegis-forgejo/instance.local.env" || exit 1
+	expect_status_run 1 'status exits 1 when instance.local.env has mode 666'
+	expect 'mode 666 instance.local.env prints permissions error' grep -qF -- \
+		'invalid permissions or owner' "$status_stderr"
 }
 
 test_defaults_host_valid

@@ -10,11 +10,29 @@ line_number_of() {
 
 test_first_configure() {
 	make_host first
-	expect_status 0 'configure succeeds after manifest install' \
+	mkdir -p "$host/backup-parent" || exit 1
+	chmod 755 "$host/backup-parent" || exit 1
+	auto_backup=$host/backup-parent/forgejo
+	mkdir -p "$host_root/etc/aegis-forgejo" || exit 1
+	printf 'HOST_NAME=localhost\nBACKUP_DIR=\n' \
+		>"$host_root/etc/aegis-forgejo/instance.env" || exit 1
+	printf 'BACKUP_DIR=%s\n' "$auto_backup" \
+		>"$host_root/etc/aegis-forgejo/instance.local.env" || exit 1
+	chmod 644 "$host_root/etc/aegis-forgejo/instance.local.env" || exit 1
+	expect_status 0 'configure succeeds after manifest install and creates BACKUP_DIR' \
 		aegis_forgejo configure
-	expect 'configure copies instance.env.example to instance.env' cmp -s \
+	expect 'configure syncs stale instance.env to instance.env.example' cmp -s \
 		"$forgejo_resources/instance.env.example" \
 		"$host_root/etc/aegis-forgejo/instance.env"
+	expect 'configure preserves instance.local.env overrides' grep -qxF \
+		"BACKUP_DIR=$auto_backup" \
+		"$host_root/etc/aegis-forgejo/instance.local.env"
+	if [ -d "$auto_backup" ] && [ "$(stat -c %a "$auto_backup")" = 700 ] &&
+		[ "$(stat -c %a "$host/backup-parent")" = 755 ]; then
+		pass 'configure creates BACKUP_DIR at mode 700 without tightening parent mode'
+	else
+		fail 'configure creates BACKUP_DIR at mode 700 without tightening parent mode'
+	fi
 	expect 'configure runs systemd-tmpfiles on installed config' logged \
 		"systemd-tmpfiles --create $host_root/etc/tmpfiles.d/aegis-forgejo.conf"
 	expect 'tmpfiles config exists under installed root' test -f \
@@ -28,26 +46,69 @@ test_first_configure() {
 		fail 'configure runs systemd-tmpfiles before generating secrets'
 	fi
 	expect 'configure writes app.ini' test -s "$host_root/etc/forgejo/app.ini"
-	expect 'configure leaves /etc/hosts untouched for localhost' \
-		test ! -e "$host_root/etc/hosts"
+	expect 'configure adds default forgejo.internal entry to /etc/hosts' \
+		grep -qxF '127.0.0.1 forgejo.internal # aegis-forgejo' \
+		"$host_root/etc/hosts"
 	expect_status 0 'configure --check succeeds after configure' \
 		aegis_forgejo configure --check
 	expect_status 0 'configure is idempotent on repeat run' aegis_forgejo configure
+
+	write_instance_env HOST_NAME=localhost "BACKUP_DIR=$auto_backup"
+	expect_status 0 'configure removes /etc/hosts entry when overridden to localhost' \
+		aegis_forgejo configure
+	expect 'localhost override leaves no managed /etc/hosts entry' test \
+		"$(grep -c '# aegis-forgejo$' "$host_root/etc/hosts" || true)" -eq 0
+
+	umask_backup=$host/new-parent-umask/forgejo
+	write_instance_env "BACKUP_DIR=$umask_backup"
+	expect_status 0 'configure creates missing backup parent under umask 077 cleanly' \
+		sh -c 'umask 077 && exec "$@"' sh env \
+		"PATH=$host_bin:$PATH" "AEGIS_FORGEJO_TEST_ROOT=$host_root" \
+		AEGIS_FORGEJO_TEST_HEALTH_WAIT_SECONDS=1 \
+		AEGIS_FORGEJO_TEST_LOCK_WAIT_SECONDS=1 \
+		"$host_root/usr/local/bin/aegis-forgejo" configure
+	expect 'missing backup parent gets mode 755 despite caller umask 077' \
+		test "$(stat -c %a "$host/new-parent-umask")" = 755
+	expect 'created BACKUP_DIR gets mode 700 despite caller umask 077' \
+		test "$(stat -c %a "$umask_backup")" = 700
 }
 
 test_configure_stops_at_first_failure() {
 	make_host invalid-value
-	write_instance_env HTTP_PORT=none
-	expect_status 1 'configure fails on invalid instance.env' \
+	write_instance_env HTTP_PORT=none BACKUP_DIR=
+	expect_status 1 'configure fails on invalid instance.local.env' \
 		aegis_forgejo configure
 	if grep -q 'systemd-tmpfiles' "$host_log" ||
 		[ -e "$host_root/etc/forgejo" ]; then
-		fail 'configure aborts before later steps on invalid instance.env'
+		fail 'configure aborts before later steps on invalid instance.local.env'
 	else
-		pass 'configure aborts before later steps on invalid instance.env'
+		pass 'configure aborts before later steps on invalid instance.local.env'
 	fi
 
+	make_host unsafe-backup-dirs
+	mkdir -p "$host_root/var/lib/forgejo" "$host_root/etc/forgejo" \
+		"$host/outside-target/sub" || exit 1
+	chmod 755 "$host/outside-target" "$host/outside-target/sub" || exit 1
+	ln -s "$host/outside-target" "$host/sym-backup" || exit 1
+	printf 'x\n' >"$host/file-backup"
+	for bad_backup in / "$host_root/etc/forgejo" "$host_root/etc" \
+		"$host/sym-backup" "$host/sym-backup/" "$host/sym-backup/." \
+		"$host/outside-target/missing/.." "$host/outside-target/sub/.." \
+		"$host/file-backup"; do
+		: >"$host_log"
+		write_instance_env "BACKUP_DIR=$bad_backup"
+		expect_status 1 "configure refuses unsafe BACKUP_DIR: $bad_backup" \
+			aegis_forgejo configure
+		expect "unsafe BACKUP_DIR aborts before systemd-tmpfiles: $bad_backup" \
+			test ! -s "$host_log"
+	done
+	expect 'unsafe BACKUP_DIR leaves outside-target mode untouched at 755' \
+		test "$(stat -c %a "$host/outside-target")" = 755
+	expect 'unsafe .. BACKUP_DIR does not create missing subdirectory' \
+		test ! -e "$host/outside-target/missing"
+
 	make_host failing-tmpfiles
+	write_instance_env "BACKUP_DIR=$host/backup"
 	set_stub tmpfiles-status 1
 	expect_status 1 'configure fails when systemd-tmpfiles fails' \
 		aegis_forgejo configure
@@ -55,7 +116,7 @@ test_configure_stops_at_first_failure() {
 		test ! -e "$host_root/etc/forgejo"
 
 	make_host failing-generator
-	write_instance_env HOST_NAME=forge.test
+	write_instance_env HOST_NAME=forge.test "BACKUP_DIR=$host/backup"
 	set_stub generator-mode fails
 	expect_status 1 'configure fails when secret generation fails' \
 		aegis_forgejo configure
@@ -87,7 +148,14 @@ $host_root/usr/local/share/aegis-forgejo/$needed_file" ] &&
 
 test_check_failures() {
 	make_host check
+	write_instance_env "BACKUP_DIR=$host/backup"
+	rm -f -- "$host_root/etc/aegis-forgejo/instance.env"
 	expect_status 1 'configure --check fails before initial configure' \
+		aegis_forgejo configure --check
+	aegis_forgejo configure >/dev/null 2>&1 || exit 1
+	printf 'HOST_NAME=drifted.test\n' \
+		>"$host_root/etc/aegis-forgejo/instance.env"
+	expect_status 1 'configure --check fails when managed instance.env drifts' \
 		aegis_forgejo configure --check
 	aegis_forgejo configure >/dev/null 2>&1 || exit 1
 	: >"$host_root/etc/forgejo/secrets/jwt_secret"

@@ -75,6 +75,7 @@ run_lock_probe() {
 
 test_mutating_commands_fail_when_locked() {
 	make_host taken
+	write_instance_env ADMIN_NAME= "BACKUP_DIR=$host/backup"
 	aegis_forgejo configure >/dev/null || exit 1
 	printf 'dummy\n' >"$host/archive.tar.zst"
 	snapshot_before=$(snapshot_host)
@@ -120,7 +121,7 @@ test_mutating_commands_fail_when_locked() {
 
 test_wait_lock_timeout_and_passed_fd() {
 	mkdir -p "$host/backup" "$host_root/var/lib/forgejo/data" || exit 1
-	write_instance_env "BACKUP_DIR=$host/backup"
+	write_instance_env ADMIN_NAME= "BACKUP_DIR=$host/backup"
 	: >"$host_log"
 	snapshot_before=$(snapshot_host)
 	started_at=$(date +%s)
@@ -230,6 +231,7 @@ test_lock_released_after_command() {
 
 test_missing_lock_file_created() {
 	make_host missing
+	write_instance_env "BACKUP_DIR=$host/backup"
 	expect_status 0 'configure succeeds when lock file does not exist yet' \
 		aegis_forgejo configure
 	expect 'configure creates lock file with mode 600' test \

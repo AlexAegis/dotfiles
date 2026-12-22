@@ -120,6 +120,15 @@ test_password_refusals_and_success() {
 		output_has '(HTTP 500)'
 	expect 'HTTP 500 output never prints password' output_lacks "$pw_val"
 
+	make_password_host patch-400
+	set_stub api-patch-user-code 400
+	set_stub api-patch-user-body '{"message":"Password too weak"}'
+	expect_status 1 'password normalizes HTTP 400 rejection to exit status 1' \
+		run_password_pty normal "$pw_val|$pw_val"
+	expect 'HTTP 400 error prints Forgejo rejection message' \
+		output_has 'Password too weak'
+	expect 'HTTP 400 output never prints password' output_lacks "$pw_val"
+
 	cat >"$scratch/sleep-child.sh" <<'EOF' || exit 1
 printf '%s\n' "$$" >"$1"
 sleep 20

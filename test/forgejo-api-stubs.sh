@@ -122,8 +122,15 @@ case "$method:$path" in
 		printf '%s' "$code"
 		;;
 	PATCH:/api/v1/admin/users/*)
-		code=$(stub_value api-patch-user-code 200)
-		[ -z "$out_file" ] || printf '{"ok":true}\n' >"$out_file"
+		if [ -f "$stub_host/stubs/api-patch-once-code" ]; then
+			code=$(cat "$stub_host/stubs/api-patch-once-code")
+			body=$(stub_value api-patch-once-body '{"message":"rejected"}')
+			rm -f -- "$stub_host/stubs/api-patch-once-code"
+		else
+			code=$(stub_value api-patch-user-code 200)
+			body=$(stub_value api-patch-user-body '{"ok":true}')
+		fi
+		[ -z "$out_file" ] || printf '%s\n' "$body" >"$out_file"
 		printf '%s' "$code"
 		;;
 	*)

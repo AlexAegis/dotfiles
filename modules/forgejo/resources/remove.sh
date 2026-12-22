@@ -55,6 +55,11 @@ systemctl daemon-reload || aegis_forgejo_error 'cannot reload systemd units'
 
 printf 'Kept:\n'
 printf '  %s\n' "$aegis_forgejo_work_dir" "$aegis_forgejo_config_dir" \
-	"$aegis_forgejo_instance_file" "$aegis_forgejo_api_cred_file" \
+	"$aegis_forgejo_instance_file"
+if [ -e "$aegis_forgejo_instance_local_file" ] ||
+	[ -L "$aegis_forgejo_instance_local_file" ]; then
+	printf '  %s\n' "$aegis_forgejo_instance_local_file"
+fi
+printf '  %s\n' "$aegis_forgejo_api_cred_file" \
 	'backup archives' 'forgejo, libnotify and jq packages' \
 	'user npm and cargo tokens'

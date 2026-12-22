@@ -31,6 +31,8 @@ cleanup_token() {
 trap 'trap "" HUP INT TERM; cleanup_token' EXIT
 trap 'trap "" HUP INT TERM; exit 1' HUP INT TERM
 
+"$aegis_forgejo_library_dir/instance-file.sh" --check ||
+	aegis_forgejo_fail 'invalid configuration: run aegis-forgejo configure first'
 aegis_forgejo_load_instance || exit 1
 "$aegis_forgejo_library_dir/render-app-ini.sh" --check ||
 	aegis_forgejo_fail 'invalid configuration: run aegis-forgejo configure first'

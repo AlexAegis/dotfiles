@@ -33,6 +33,7 @@ aegis_forgejo_admin_owner=$aegis_forgejo_admin_user:$aegis_forgejo_admin_group
 aegis_forgejo_config_owner=$aegis_forgejo_admin_user:$aegis_forgejo_service_group
 
 aegis_forgejo_libexec_dir=$aegis_forgejo_root_dir/usr/local/libexec/aegis-forgejo
+aegis_forgejo_cli_bin=$aegis_forgejo_root_dir/usr/local/bin/aegis-forgejo
 aegis_forgejo_share_dir=$aegis_forgejo_root_dir/usr/local/share/aegis-forgejo
 aegis_forgejo_installed_manifest=$aegis_forgejo_share_dir/manifest
 aegis_forgejo_checksums_file=$aegis_forgejo_share_dir/manifest.sha256
@@ -44,6 +45,7 @@ aegis_forgejo_user_units_dir=$aegis_forgejo_root_dir/etc/systemd/user
 
 aegis_forgejo_instance_dir=$aegis_forgejo_root_dir/etc/aegis-forgejo
 aegis_forgejo_instance_file=$aegis_forgejo_instance_dir/instance.env
+aegis_forgejo_instance_local_file=$aegis_forgejo_instance_dir/instance.local.env
 aegis_forgejo_state_dir=$aegis_forgejo_root_dir/var/lib/aegis-forgejo
 aegis_forgejo_lock_file=$aegis_forgejo_root_dir/run/aegis-forgejo.lock
 aegis_forgejo_hosts_file=$aegis_forgejo_root_dir/etc/hosts

@@ -154,14 +154,14 @@ test_step_files() {
 		"$(find "$forgejo_module" -maxdepth 1 -type f -name '*.sh' -printf '%f\n' |
 			LC_ALL=C sort | tr '\n' ' ')" = "$step_files "
 	for dispatcher_step in '2.root.sh configure' '3.root.systemctl.sh service' \
-		'5.root.sh setup --no-prompt'; do
+		'5.root.sh setup'; do
 		expect "step ${dispatcher_step%% *} invokes ${dispatcher_step#* }" test \
 			"$(command_lines "$forgejo_module/${dispatcher_step%% *}")" = \
 			"/usr/local/bin/aegis-forgejo ${dispatcher_step#* }"
 	done
-	expect 'step 6 invokes aegis-forgejo-client apply' test \
+	expect 'step 6 invokes aegis-forgejo-client apply --auto-login' test \
 		"$(command_lines "$forgejo_module/6.user.sh")" = \
-		'/usr/local/bin/aegis-forgejo-client apply'
+		'/usr/local/bin/aegis-forgejo-client apply --auto-login'
 	expect 'removal step r0 invokes aegis-forgejo-client remove' test \
 		"$(command_lines "$forgejo_module/r0.user.sh")" = \
 		'/usr/local/bin/aegis-forgejo-client remove'

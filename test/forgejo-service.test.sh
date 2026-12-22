@@ -77,7 +77,7 @@ set_file_ctime() {
 
 make_configured_host() {
 	make_host "$1"
-	write_instance_env HTTP_PORT=3411
+	write_instance_env HTTP_PORT=3411 "BACKUP_DIR=$host/backup"
 	aegis_forgejo configure >/dev/null || exit 1
 	install_time_stubs
 	: >"$host_log"

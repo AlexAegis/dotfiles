@@ -304,7 +304,7 @@ apply_restore() {
 	swap_target_dir "$aegis_forgejo_instance_dir" "$instance_stage" \
 		"$instance_before" instance_stage_cleanup
 
-	"$aegis_forgejo_library_dir/configure.sh" || exit 1
+	"$aegis_forgejo_library_dir/configure.sh" --restore || exit 1
 	"$aegis_forgejo_library_dir/service.sh" || exit 1
 
 	printf 'Continue with: sudo aegis-forgejo setup\n'

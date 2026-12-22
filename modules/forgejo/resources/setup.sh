@@ -6,11 +6,16 @@ umask 077
 aegis_forgejo_library_dir=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 # shellcheck source=library.sh
 . "$aegis_forgejo_library_dir/library.sh"
+# shellcheck source=password-lib.sh
+. "$aegis_forgejo_library_dir/password-lib.sh"
 
+no_prompt=0
 case $# in
 	0) ;;
 	1)
-		if [ "$1" != --no-prompt ]; then
+		if [ "$1" = --no-prompt ]; then
+			no_prompt=1
+		else
 			printf 'Usage: setup.sh [--no-prompt]\n' >&2
 			exit 2
 		fi
@@ -21,15 +26,24 @@ case $# in
 		;;
 esac
 
+interactive_setup=0
+if [ "$no_prompt" -eq 0 ] && [ -t 0 ] &&
+	[ "${AEGIS_FORGEJO_NO_PROMPT:-0}" != 1 ]; then
+	interactive_setup=1
+fi
+
 setup_scratch=$(mktemp -d) ||
 	aegis_forgejo_fail 'cannot create temporary directory'
 cleanup_setup() {
+	aegis_forgejo_restore_tty
 	aegis_forgejo_discard_pending_file
 	rm -rf -- "${setup_scratch:?}"
 }
 trap 'trap "" HUP INT TERM; cleanup_setup' EXIT
 trap 'trap "" HUP INT TERM; exit 1' HUP INT TERM
 
+"$aegis_forgejo_library_dir/instance-file.sh" --check ||
+	aegis_forgejo_fail 'invalid configuration: run aegis-forgejo configure first'
 aegis_forgejo_load_instance || exit 1
 "$aegis_forgejo_library_dir/render-app-ini.sh" --check ||
 	aegis_forgejo_fail 'invalid configuration: run aegis-forgejo configure first'
@@ -45,14 +59,16 @@ backup_dir=$(aegis_forgejo_instance_value BACKUP_DIR)
 
 pending=0
 admin_ready=0
+admin_created=0
 api_ready=0
 token_file=$setup_scratch/api-token
 resp_file=$setup_scratch/api-response
 req_file=$setup_scratch/api-request
+pw_file=$setup_scratch/new-password
 err_file=$setup_scratch/cli-stderr
 
 note_pending_key() {
-	printf 'pending: set %s in %s\n' "$1" "$aegis_forgejo_instance_file"
+	printf 'pending: set %s in %s\n' "$1" "$aegis_forgejo_instance_local_file"
 	pending=1
 }
 
@@ -80,6 +96,7 @@ if [ -n "$admin_name" ] && [ -n "$admin_email" ]; then
 			fi
 			printf 'Created admin user: %s\n' "$admin_name"
 			admin_ready=1
+			admin_created=1
 			;;
 		*) aegis_forgejo_fail "cannot verify admin user $admin_name" ;;
 	esac
@@ -179,6 +196,41 @@ if [ "$api_ready" -eq 1 ] && [ "$owners_backup_ready" -eq 1 ]; then
 	if [ -n "$mirror_owner" ] && [ "$mirror_owner" != "$package_owner" ]; then
 		sync_private_org "$mirror_owner"
 	fi
+fi
+
+if [ "$admin_created" -eq 1 ] && [ "$api_ready" -eq 1 ] &&
+	[ "$interactive_setup" -eq 1 ]; then
+	while :; do
+		prompt_rc=0
+		aegis_forgejo_prompt_admin_password "$admin_name" 1 "$pw_file" ||
+			prompt_rc=$?
+		case $prompt_rc in
+			0)
+				patch_rc=0
+				aegis_forgejo_patch_admin_password "$admin_name" "$token_file" \
+					"$pw_file" "$req_file" "$resp_file" || patch_rc=$?
+				case $patch_rc in
+					0)
+						printf 'Updated password for %s.\n' "$admin_name"
+						break
+						;;
+					20)
+						printf 'Try another password, or press Enter to keep random password.\n' >&2
+						;;
+					*)
+						printf 'Admin account exists. Set the password later with: sudo aegis-forgejo password\n' >&2
+						exit 1
+						;;
+				esac
+				;;
+			10)
+				printf 'Keeping random password for %s (set later with: sudo aegis-forgejo password).\n' \
+					"$admin_name"
+				break
+				;;
+			*) exit 1 ;;
+		esac
+	done
 fi
 
 if [ "$pending" -eq 1 ]; then

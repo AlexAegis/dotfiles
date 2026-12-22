@@ -60,6 +60,15 @@ test_atomic_write() {
 		use_pending_file write "$host_root/etc/missing/written" </dev/null
 	expect 'write error includes target path' output_has \
 		"cannot create temporary file for $host_root/etc/missing/written"
+
+	mkdir -p "$host/victim-dir" || exit 1
+	ln -s "$host/victim-dir" "$host_root/etc/sym-dir" || exit 1
+	expect_status 0 'write replaces symlink-to-directory atomically via mv -fT' \
+		use_pending_file write "$host_root/etc/sym-dir" <"$forgejo_resources/units"
+	expect 'symlink-to-directory was replaced by regular file' \
+		test -f "$host_root/etc/sym-dir" -a ! -L "$host_root/etc/sym-dir"
+	expect 'target directory of replaced symlink remains empty' \
+		test -z "$(find "$host/victim-dir" -mindepth 1)"
 }
 
 test_pending_file_cleanup() {
