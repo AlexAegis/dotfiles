@@ -1,9 +1,11 @@
-use std::path::{Path, PathBuf};
-
-use approval_queue::command_center_window::{
-    APPLICATION_ID, FOCUS_SCRIPT, PROGRAM, TITLE, is_loaded, terminal_command,
+use std::{
+    ffi::OsString,
+    path::{Path, PathBuf},
 };
+
+use approval_queue::command_center_window::{WindowClient, focus_script, is_loaded};
 use approval_queue::tray_icons::ICONS;
+use command_center_rune::{APP_ID, TITLE};
 
 fn module_folder() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("..")
@@ -13,29 +15,18 @@ fn desktop_entry() -> String {
     std::fs::read_to_string(
         module_folder()
             .join("XDG_DATA_HOME.approval-queue/applications")
-            .join(format!("{APPLICATION_ID}.desktop")),
+            .join(format!("{APP_ID}.desktop")),
     )
     .unwrap()
 }
 
-#[test]
-fn should_open_the_command_center_in_a_terminal_unit_with_its_title() {
-    let command = terminal_command(Path::new("/data/approval-queue/bin/aegis_command_center"));
-    assert_eq!(
-        command,
-        [
-            "systemd-run",
-            "--user",
-            "--collect",
-            "--quiet",
-            "--description=Command center of the coding agent sessions",
-            "ghostty",
-            "--class=io.github.alexaegis.aegis_command_center",
-            "--title=aegis_command_center",
-            "-e",
-            "/data/approval-queue/bin/aegis_command_center",
-        ]
-    );
+fn extract_captions_json(script: &str) -> Vec<String> {
+    let first = script.lines().next().expect("script has first line");
+    let json = first
+        .strip_prefix("var captions = ")
+        .and_then(|rest| rest.strip_suffix(';'))
+        .unwrap_or_else(|| panic!("unexpected captions line: {first:?}"));
+    serde_json::from_str(json).unwrap()
 }
 
 #[test]
@@ -44,31 +35,19 @@ fn should_name_the_program_as_cargo_names_the_binary_of_the_command_center() {
         Path::new(env!("CARGO_BIN_EXE_aegis_command_center"))
             .file_name()
             .unwrap(),
-        PROGRAM
+        TITLE
     );
+    assert_eq!(APP_ID, "io.github.alexaegis.aegis_command_center");
+    assert_eq!(TITLE, "aegis_command_center");
 }
 
 #[test]
-fn should_start_the_installed_program_from_the_script_of_the_same_name() {
-    let script = std::fs::read_to_string(
-        module_folder()
-            .join("XDG_BIN_HOME.approval-queue")
-            .join(PROGRAM),
-    )
-    .unwrap();
-    assert!(script.ends_with(&format!(
-        "\nexec \"${{XDG_DATA_HOME:?}}/approval-queue/bin/{PROGRAM}\" \"$@\"\n"
-    )));
-}
-
-#[test]
-fn should_name_the_window_and_its_icon_in_the_desktop_file() {
+fn should_name_the_window_desktop_command_and_icon_in_the_desktop_file() {
     let entry = desktop_entry();
-    assert!(entry.contains(&format!("\nIcon={APPLICATION_ID}\n")));
-    assert!(entry.contains(&format!("\nStartupWMClass={APPLICATION_ID}\n")));
-    assert!(entry.contains(&format!(
-        "\nExec=ghostty --class={APPLICATION_ID} --title={TITLE} -e {PROGRAM}\n"
-    )));
+    assert!(entry.contains(&format!("\nIcon={APP_ID}\n")));
+    assert!(entry.contains(&format!("\nStartupWMClass={APP_ID}\n")));
+    assert!(entry.contains(&format!("\nExec={TITLE} --desktop\n")));
+    assert!(entry.contains("\nTerminal=false\n"));
 }
 
 #[test]
@@ -76,7 +55,7 @@ fn should_draw_the_window_icon_as_the_empty_queue_in_fixed_colors() {
     let icon = std::fs::read_to_string(
         module_folder()
             .join("XDG_DATA_HOME.approval-queue/icons/hicolor/scalable/apps")
-            .join(format!("{APPLICATION_ID}.svg")),
+            .join(format!("{APP_ID}.svg")),
     )
     .unwrap();
     let empty = ICONS
@@ -98,8 +77,43 @@ fn should_draw_the_window_icon_as_the_empty_queue_in_fixed_colors() {
 }
 
 #[test]
-fn should_search_the_window_by_a_caption_that_is_the_title_of_the_command_center() {
-    assert!(FOCUS_SCRIPT.contains(&format!("var listCaption = /^{TITLE}( <[0-9]+>)?$/;")));
+fn should_serialize_captions_as_json_including_quotes_and_pattern_characters() {
+    let captions = [
+        TITLE,
+        r#"quoted "caption" \ backslash"#,
+        r"^regex.*+?()[]{}|$",
+        "caption <2>",
+        "line\u{2028}sep\u{2029}end",
+    ];
+    let script = focus_script(&captions).unwrap();
+    assert_eq!(extract_captions_json(&script), captions);
+    assert!(script.contains("var kwinSuffix = / <[0-9]+>$/;"));
+    assert!(script.contains("caption === captions[i] || plain === captions[i]"));
+    assert!(!script.contains("new RegExp"));
+    assert!(focus_script(&[]).is_err());
+    assert!(focus_script(&[""]).is_err());
+    assert!(focus_script(&[TITLE, ""]).is_err());
+}
+
+#[test]
+fn should_keep_the_tray_crate_independent_of_client_names() {
+    let client = WindowClient {
+        caption: "custom".to_owned(),
+        start_command: vec![OsString::from("true")],
+    };
+    assert_eq!(client.caption, "custom");
+    let tray_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    for file in [
+        "tray.rs",
+        "desktop.rs",
+        "command_center_window.rs",
+        "focus_list.js",
+    ] {
+        let content = std::fs::read_to_string(tray_dir.join(file)).unwrap();
+        assert!(!content.contains(TITLE), "{file} must not name {TITLE}");
+        assert!(!content.contains(APP_ID), "{file} must not name {APP_ID}");
+        assert!(!content.contains("ghostty"), "{file} must not name ghostty");
+    }
 }
 
 #[test]

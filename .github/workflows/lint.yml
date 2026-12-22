@@ -159,7 +159,3 @@ jobs:
         if: ${{ !cancelled() && steps.cache.outcome == 'success' }}
         working-directory: modules/approval-queue/approval-queue
         run: cargo build --locked -p approval-queue --bins
-      - name: Build the native window
-        if: ${{ !cancelled() && steps.cache.outcome == 'success' }}
-        working-directory: modules/approval-queue/approval-queue
-        run: cargo build --locked -p approval-queue --features rune --bin aegis_command_center_rune

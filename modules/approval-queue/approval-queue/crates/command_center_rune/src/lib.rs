@@ -16,7 +16,7 @@ mod view;
 #[cfg(all(feature = "desktop", feature = "devtools"))]
 pub use app::headless;
 #[cfg(feature = "desktop")]
-pub use app::run;
+pub use app::{APP_ID, TITLE, run};
 pub use board::{Board, Item, Page};
 pub use client::Client;
 pub use view::queue;

@@ -1,10 +1,8 @@
+use command_center_backend::CommandCenter;
 use std::process::ExitCode;
 
 fn main() -> ExitCode {
-    match command_center_backend::CommandCenter::from_environment()
-        .and_then(|center| center.open_window())
-        .and_then(|window| command_center_tui::run(window, env!("CARGO_BIN_NAME")))
-    {
+    match command_center_rune::run(|| CommandCenter::from_environment()?.open_window()) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("{error:#}");

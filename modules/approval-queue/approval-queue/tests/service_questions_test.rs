@@ -1,16 +1,12 @@
 mod end_to_end_setup;
-mod key_taps;
 mod question_setup;
 
 use std::{fs, os::fd::OwnedFd, thread, time::Duration};
 
-use approval_queue::{
-    CommandCenter, action::Action, key::Key, list_state::ListState, listed_entry::ListedEntry,
-    queue_folder::QueueFolder,
-};
+use approval_queue::{CommandCenter, listed_entry::ListedEntry, queue_folder::QueueFolder};
+use command_center_api::{Command, Decision, Outcome, Selection};
 use end_to_end_setup::{LINE_WAIT, ServedHook, USER};
-use key_taps::answer_without_release;
-use question_setup::{question, type_text};
+use question_setup::question;
 use rustix::fs::inotify::{self, CreateFlags, WatchFlags};
 use rustix::io::{Errno, read};
 use serde_json::{Value, json};
@@ -125,33 +121,25 @@ fn should_preserve_commas_and_option_order_from_list_to_client() {
     ] {
         let (runtime, queue, hook, _) = prompt(&line);
         let window = CommandCenter::new(queue).open_window().unwrap();
-        let mut state = ListState::default();
-        let mut time = hook.connected;
-        state.apply_snapshot(window.receive(LINE_WAIT).unwrap().snapshot.unwrap(), time);
-        time += Duration::from_secs(2);
-        for key in ['1', '\n', '2', '1', 't'] {
-            state.press(
-                if key == '\n' {
-                    Key::Enter
-                } else {
-                    Key::Character(key)
-                },
-                time,
-            );
-        }
-        type_text(&mut state, "own, text", time);
-        state.press(Key::Enter, time);
-        time += Duration::from_secs(2);
-        let Some(Action::Answer { target, answer }) =
-            answer_without_release(&mut state, Key::Enter, time)
-        else {
-            panic!("missing list answer")
-        };
-        window.submit(answer.command(target)).unwrap();
-        assert_eq!(
-            window.close(LINE_WAIT)[0].outcome,
-            command_center_api::Outcome::Recorded
-        );
+        let snapshot = window.receive(LINE_WAIT).unwrap().snapshot.unwrap();
+        let target = snapshot.prompts[0].target.clone();
+        window
+            .submit(Command::Decide {
+                target,
+                decision: Decision::Respond(vec![
+                    Selection {
+                        choices: vec![0],
+                        typed: None,
+                    },
+                    Selection {
+                        choices: vec![1, 0],
+                        typed: Some("own, text".to_owned()),
+                    },
+                ]),
+                message: None,
+            })
+            .unwrap();
+        assert_eq!(window.close(LINE_WAIT)[0].outcome, Outcome::Recorded);
         assert_eq!(reply(hook), json!({"behavior":"allow","answers":expected}));
         check_cleanup(&runtime);
         line.as_object_mut().unwrap().remove("answer_format");
@@ -162,27 +150,16 @@ fn should_preserve_commas_and_option_order_from_list_to_client() {
 fn should_decline_without_answers() {
     let (runtime, queue, hook, _) = prompt(&request());
     let window = CommandCenter::new(queue).open_window().unwrap();
-    let mut state = ListState::default();
-    state.apply_snapshot(
-        window.receive(LINE_WAIT).unwrap().snapshot.unwrap(),
-        hook.connected,
-    );
-    let time = hook.connected + Duration::from_secs(2);
-    state.press(Key::Character('m'), time);
-    type_text(&mut state, "revise", time);
-    state.press(Key::Enter, time);
-    let Some(Action::Answer { target, answer }) = answer_without_release(
-        &mut state,
-        Key::Character('d'),
-        time + Duration::from_secs(2),
-    ) else {
-        panic!("missing decline")
-    };
-    window.submit(answer.command(target)).unwrap();
-    assert_eq!(
-        window.close(LINE_WAIT)[0].outcome,
-        command_center_api::Outcome::Recorded
-    );
+    let snapshot = window.receive(LINE_WAIT).unwrap().snapshot.unwrap();
+    let target = snapshot.prompts[0].target.clone();
+    window
+        .submit(Command::Decide {
+            target,
+            decision: Decision::Decline,
+            message: Some("revise".to_owned()),
+        })
+        .unwrap();
+    assert_eq!(window.close(LINE_WAIT)[0].outcome, Outcome::Recorded);
     assert_eq!(reply(hook), json!({"behavior":"deny","message":"revise"}));
     check_cleanup(&runtime);
 }

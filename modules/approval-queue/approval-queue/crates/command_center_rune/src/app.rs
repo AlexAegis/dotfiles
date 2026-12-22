@@ -14,7 +14,8 @@ use crate::scenes;
 #[cfg(test)]
 mod tests;
 
-const APP_ID: &str = "io.github.alexaegis.aegis_command_center_rune";
+pub const APP_ID: &str = "io.github.alexaegis.aegis_command_center";
+pub const TITLE: &str = "aegis_command_center";
 const SIZE: (f32, f32) = (1240.0, 800.0);
 const CLEANUP: Duration = Duration::from_millis(2500);
 
@@ -127,7 +128,7 @@ fn window_event(client: &mut Client, event: &rune::WindowEvent, tx: &mut Tx) -> 
 }
 
 fn app(connection: Connection) -> App<Client> {
-    let mut spec = AppSpec::without_init("aegis_command_center_rune", SIZE, queue);
+    let mut spec = AppSpec::without_init(TITLE, SIZE, queue);
     spec.setup = Some(setup);
     spec.poll = Some(poll);
     #[cfg(any(test, feature = "devtools"))]

@@ -1,12 +1,10 @@
 use crate::{
-    command_center_window,
+    command_center_window::{self, WindowClient},
     sound_player::{CANBERRA_PLAYER, LONGEST_PLAY, Reaped, SoundPlayer},
     tray_icons,
 };
-use anyhow::{Context, Result};
-use command_center_api::tray::{
-    Activation, CadencePreset, Notifier, SoundFeed, TrayCommand, TrayView,
-};
+use anyhow::{Context, Result, ensure};
+use command_center_api::tray::{CadencePreset, Notifier, SoundFeed, TrayCommand, TrayView};
 use ksni::{
     MenuItem, OfflineReason, Status, ToolTip, Tray,
     blocking::TrayMethods,
@@ -14,7 +12,7 @@ use ksni::{
 };
 use std::{
     env,
-    path::{Path, PathBuf},
+    path::PathBuf,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -25,7 +23,7 @@ use std::{
 };
 
 const REFRESH_INTERVAL: Duration = Duration::from_millis(500);
-/// Long enough for the terminal of a ping to open its window.
+/// Long enough for a launched window to open.
 const SCRIPT_KEEP_TIME: Duration = Duration::from_secs(10);
 const SHORT_MUTE: Duration = Duration::from_mins(10);
 const LONG_MUTE: Duration = Duration::from_hours(1);
@@ -164,12 +162,17 @@ impl Tray for QueueTray {
     }
 }
 
-pub fn run(mut alerts: impl Notifier) -> Result<()> {
+pub fn run(mut alerts: impl Notifier, clients: &[WindowClient]) -> Result<()> {
+    ensure!(!clients.is_empty(), "No window clients configured");
+    for client in clients {
+        ensure!(!client.caption.is_empty(), "Window client has no caption");
+        ensure!(
+            !client.start_command.is_empty(),
+            "Window client has no start command"
+        );
+    }
     let runtime_folder =
         PathBuf::from(env::var_os("XDG_RUNTIME_DIR").context("XDG_RUNTIME_DIR is not set")?);
-    let list_program = env::current_exe()
-        .context("Own path unknown")?
-        .with_file_name(command_center_window::PROGRAM);
 
     match alerts.sounds() {
         Ok(socket) => {
@@ -222,7 +225,9 @@ pub fn run(mut alerts: impl Notifier) -> Result<()> {
             shown = Some(view);
         }
         if let Some(activation) = update.activation {
-            if let Err(error) = show_list(activation, &runtime_folder, &list_program) {
+            if let Err(error) =
+                command_center_window::activate(activation, &runtime_folder, clients)
+            {
                 eprintln!("List not shown: {error:#}");
             }
             forget_script_at = Some(now + SCRIPT_KEEP_TIME);
@@ -265,14 +270,51 @@ fn play_sounds(socket: &dyn SoundFeed) {
         }
     }
 }
-/// Brings the window of the list to view. Opens a terminal with the list
-/// first when no list is open.
-fn show_list(activation: Activation, runtime_folder: &Path, list_program: &Path) -> Result<()> {
-    if let Err(error) = command_center_window::bring_to_view(runtime_folder) {
-        eprintln!("Window of the list not focused: {error:#}");
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use command_center_api::tray::{AlertSettings, TrayCommand, TrayUpdate};
+    use std::{ffi::OsString, io};
+
+    struct DummyNotifier;
+
+    impl Notifier for DummyNotifier {
+        fn settings(&self) -> AlertSettings {
+            AlertSettings::default()
+        }
+
+        fn sounds(&self) -> io::Result<Box<dyn SoundFeed>> {
+            unreachable!()
+        }
+
+        fn refresh(&mut self, _: &[TrayCommand], _: bool) -> TrayUpdate {
+            unreachable!()
+        }
     }
-    if activation == Activation::Launch {
-        command_center_window::open_terminal(list_program)?;
+
+    #[test]
+    fn should_reject_empty_clients_empty_caption_and_empty_command() {
+        assert!(run(DummyNotifier, &[]).is_err());
+        assert!(
+            run(
+                DummyNotifier,
+                &[WindowClient {
+                    caption: String::new(),
+                    start_command: vec![OsString::from("true")],
+                }],
+            )
+            .is_err()
+        );
+        assert!(
+            run(
+                DummyNotifier,
+                &[WindowClient {
+                    caption: "custom".to_owned(),
+                    start_command: Vec::new(),
+                }],
+            )
+            .is_err()
+        );
     }
-    Ok(())
 }

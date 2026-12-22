@@ -1,12 +1,21 @@
-// Brings the window of the list to the current desktop and gives it the focus.
-// A window that opens later gets the same, one time.
-// Some KWin versions add a number to the caption of a second window with the
-// same title.
-var listCaption = /^aegis_command_center( <[0-9]+>)?$/;
+var kwinSuffix = / <[0-9]+>$/;
 var isShown = false;
 
+function matchesCaption(caption) {
+    if (typeof caption !== "string") {
+        return false;
+    }
+    var plain = caption.replace(kwinSuffix, "");
+    for (var i = 0; i < captions.length; i++) {
+        if (caption === captions[i] || plain === captions[i]) {
+            return true;
+        }
+    }
+    return false;
+}
+
 function isList(window) {
-    return window.normalWindow && listCaption.test(window.caption);
+    return window.normalWindow && matchesCaption(window.caption);
 }
 
 function show(window) {
@@ -22,9 +31,11 @@ function show(window) {
 }
 
 workspace.stackingOrder.forEach(show);
-workspace.windowAdded.connect(function (window) {
-    show(window);
-    window.captionChanged.connect(function () {
+if (!isShown) {
+    workspace.windowAdded.connect(function (window) {
         show(window);
+        window.captionChanged.connect(function () {
+            show(window);
+        });
     });
-});
+}

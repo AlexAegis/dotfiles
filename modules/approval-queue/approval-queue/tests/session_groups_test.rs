@@ -1,4 +1,3 @@
-mod list_screen;
 mod queue_folder_setup;
 
 use std::{
@@ -7,16 +6,13 @@ use std::{
 };
 
 use approval_queue::{
+    Feed,
     alerts::Alerts,
-    command_center_page::CommandCenterPage,
-    list_clock::ListClock,
-    list_pass::list_pass,
-    list_state::ListState,
     queue_folder::{MAX_SESSIONS_OF_USER, QueueFolder},
     session_state::{ListedSession, SessionReport},
 };
+use command_center_api::session::Activity;
 use queue_folder_setup::queue;
-use ratatui::{Terminal, backend::TestBackend};
 use serde_json::json;
 use tempfile::TempDir;
 
@@ -192,14 +188,11 @@ fn should_show_open_last_with_a_neutral_lamp_and_no_idle_timer() {
     let mut active = report(3, "active", 1, 3);
     active.session = "another".to_owned();
     queue.report_session(&active, 3, true).unwrap();
-    let mut state = ListState::default();
-    state.show_sessions(queue.sessions().unwrap());
-    let lines = list_screen::screen(&state, 0);
-    let active = lines
-        .iter()
-        .position(|line| line.contains(" active "))
-        .unwrap();
-    assert!(lines[active + 1].contains("[  ] project  open  tester  ses_root"));
+    let sessions = queue.sessions().unwrap();
+    assert_eq!(sessions.len(), 2);
+    assert_eq!(sessions[0].state.activity, Activity::Active);
+    assert_eq!(sessions[1].state.activity, Activity::Open);
+    assert_eq!(sessions[1].session, "ses_root-a");
 }
 
 struct Watch {
@@ -253,35 +246,23 @@ fn should_keep_the_group_timer_and_ping_across_membership_changes_before_and_aft
 #[test]
 fn should_keep_the_displayed_idle_start_when_the_original_server_leaves() {
     let (_runtime, queue) = queue();
-    let mut terminal = Terminal::new(TestBackend::new(120, 30)).unwrap();
-    let mut state = ListState::default();
-    let mut clock = ListClock::default();
-    let mut feed = approval_queue::Feed::default();
-    let start = Instant::now();
+    let mut feed = Feed::default();
+    let mut latest = None;
     for (server, activity, period, now) in
         [(1, "idle", 1, 10), (2, "idle", 2, 50), (1, "ended", 3, 70)]
     {
         queue
             .report_session(&report(server, activity, period, now), now, true)
             .unwrap();
-        let time = Duration::from_secs(now);
-        list_pass(
-            &mut terminal,
-            CommandCenterPage::Queue,
-            Some(feed.refresh(&queue, UNIX_EPOCH + time, false)),
-            &mut state,
-            &mut clock,
-            || start + time,
-            || UNIX_EPOCH + time,
-        )
-        .unwrap();
-        assert_eq!(state.sessions().len(), 1);
-        assert_eq!(state.sessions()[0].state.since, 10);
+        let update = feed.refresh(&queue, UNIX_EPOCH + Duration::from_secs(now), false);
+        if let Some(snapshot) = update.snapshot {
+            latest = Some(snapshot);
+        }
+        let sessions = &latest.as_ref().unwrap().sessions;
+        assert_eq!(sessions.len(), 1);
+        assert_eq!(sessions[0].state.activity, Activity::Idle);
+        assert_eq!(sessions[0].state.since, 10);
     }
-    list_screen::assert_shows(
-        &list_screen::lines_of(terminal.backend().buffer()),
-        "idle 1m",
-    );
 }
 
 #[test]

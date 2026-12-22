@@ -18,7 +18,6 @@ use tempfile::TempDir;
 
 const ITEM: &str = "org.kde.StatusNotifierItem";
 const MENU: &str = "com.canonical.dbusmenu";
-
 const WATCHER: &str = "org.kde.StatusNotifierWatcher";
 
 struct Watcher {
@@ -169,17 +168,18 @@ fn start_notify(folder: &Path, state: &[(&str, &str)]) -> Child {
         );
     }
     fs::create_dir(folder.join("state")).unwrap();
+    let bus = format!("unix:path={}", folder.join("bus").display());
     Command::new(env!("CARGO_BIN_EXE_approval-queue-notify"))
         .current_dir(folder)
         .env_clear()
-        .env("XDG_RUNTIME_DIR", folder)
+        .envs([
+            ("XDG_RUNTIME_DIR", folder.as_os_str()),
+            ("XDG_BIN_HOME", folder.join("bin-home").as_ref()),
+            ("DBUS_SESSION_BUS_ADDRESS", bus.as_ref()),
+            ("PATH", programs.as_os_str()),
+            ("CALLS", folder.join("calls").as_ref()),
+        ])
         .envs(state.iter().copied())
-        .env(
-            "DBUS_SESSION_BUS_ADDRESS",
-            format!("unix:path={}", folder.join("bus").display()),
-        )
-        .env("PATH", &programs)
-        .env("CALLS", folder.join("calls"))
         .stdin(Stdio::null())
         .stderr(Stdio::null())
         .spawn()

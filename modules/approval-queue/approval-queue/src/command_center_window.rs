@@ -6,43 +6,40 @@ use std::{
 };
 
 use anyhow::{Context, Result, bail, ensure};
+use command_center_api::tray::Activation;
 
-pub const PROGRAM: &str = "aegis_command_center";
-
-pub const TITLE: &str = PROGRAM;
-
-pub const FOCUS_SCRIPT: &str = include_str!("focus_list.js");
-
-pub const APPLICATION_ID: &str = "io.github.alexaegis.aegis_command_center";
-
+const FOCUS_SCRIPT_BODY: &str = include_str!("focus_list.js");
 const SCRIPT_NAME: &str = "approval-queue-focus-list";
 
-#[must_use]
-pub fn terminal_command(program: &Path) -> Vec<OsString> {
-    let mut command: Vec<OsString> = [
-        "systemd-run",
-        "--user",
-        "--collect",
-        "--quiet",
-        "--description=Command center of the coding agent sessions",
-        "ghostty",
-    ]
-    .map(OsString::from)
-    .to_vec();
-    command.push(format!("--class={APPLICATION_ID}").into());
-    command.push(format!("--title={TITLE}").into());
-    command.push("-e".into());
-    command.push(program.into());
-    command
+/// One window client that the tray can focus by caption or launch by command.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WindowClient {
+    pub caption: String,
+    pub start_command: Vec<OsString>,
 }
 
-pub fn open_terminal(program: &Path) -> Result<()> {
-    run(&terminal_command(program)).map(drop)
+/// Generates the `KWin` focus script with a JSON array of target captions.
+pub fn focus_script(captions: &[&str]) -> Result<String> {
+    ensure!(!captions.is_empty(), "No window captions configured");
+    ensure!(
+        captions.iter().all(|caption| !caption.is_empty()),
+        "Window caption is empty"
+    );
+    let json = serde_json::to_string(captions)
+        .context("Window captions not serialized")?
+        .replace('\u{2028}', "\\u2028")
+        .replace('\u{2029}', "\\u2029");
+    Ok(format!("var captions = {json};\n{FOCUS_SCRIPT_BODY}"))
 }
 
-pub fn bring_to_view(runtime_folder: &Path) -> Result<()> {
+fn launch(command: &[OsString]) -> Result<()> {
+    run(command).map(drop)
+}
+
+fn bring_to_view(runtime_folder: &Path, captions: &[&str]) -> Result<()> {
     let script = runtime_folder.join("approval-queue").join("focus-list.js");
-    fs::write(&script, FOCUS_SCRIPT)
+    let content = focus_script(captions)?;
+    fs::write(&script, content)
         .with_context(|| format!("Script {} not written", script.display()))?;
     let _ = forget_script();
     let script_text = script.to_str().context("Path of the script is not UTF-8")?;
@@ -54,7 +51,27 @@ pub fn bring_to_view(runtime_folder: &Path) -> Result<()> {
     run(&scripting_call("start", &[])).map(drop)
 }
 
-pub fn forget_script() -> Result<()> {
+/// Loads the focus script for all clients and launches the first client on `Launch`.
+pub fn activate(
+    activation: Activation,
+    runtime_folder: &Path,
+    clients: &[WindowClient],
+) -> Result<()> {
+    let captions: Vec<&str> = clients
+        .iter()
+        .map(|client| client.caption.as_str())
+        .collect();
+    if let Err(error) = bring_to_view(runtime_folder, &captions) {
+        eprintln!("Window of the list not focused: {error:#}");
+    }
+    if activation == Activation::Launch {
+        let client = clients.first().context("No window client configured")?;
+        launch(&client.start_command)?;
+    }
+    Ok(())
+}
+
+pub(crate) fn forget_script() -> Result<()> {
     run(&scripting_call("unloadScript", &["s", SCRIPT_NAME])).map(drop)
 }
 

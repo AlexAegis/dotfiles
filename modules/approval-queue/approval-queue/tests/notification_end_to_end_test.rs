@@ -6,8 +6,9 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
-use approval_queue::queue_folder::QueueFolder;
-use end_to_end_setup::{ListInTerminal, ServedHook, USER};
+use approval_queue::{CommandCenter, queue_folder::QueueFolder};
+use command_center_api::{Command, Outcome, Snapshot, Update, Window};
+use end_to_end_setup::{LINE_WAIT, ServedHook, USER};
 use serde_json::json;
 use tempfile::TempDir;
 
@@ -58,17 +59,27 @@ fn send_dismissed(runtime_folder: &Path, id: &str, sent_at: u64) {
     hook.leave();
 }
 
+fn wait_snapshot(window: &Window, ready: impl Fn(&Snapshot) -> bool) -> Snapshot {
+    let deadline = Instant::now() + LINE_WAIT;
+    loop {
+        let left = deadline.saturating_duration_since(Instant::now());
+        assert!(!left.is_zero(), "Expected snapshot did not arrive in time");
+        if let Some(snapshot) = window.receive(left).and_then(|update| update.snapshot)
+            && ready(&snapshot)
+        {
+            return snapshot;
+        }
+    }
+}
+
 #[test]
 fn should_auto_dismiss_remotely_and_suppress_local_dismissal_until_next_incident() {
     let runtime_folder = TempDir::new().unwrap();
     let queue = QueueFolder::in_runtime_folder(runtime_folder.path());
     queue.create().unwrap();
-    let mut list = ListInTerminal::open(runtime_folder.path());
-    let opened = Instant::now();
-    while !queue.has_open_list().unwrap() {
-        assert!(opened.elapsed() < Duration::from_secs(30), "no list opened");
-        thread::sleep(Duration::from_millis(20));
-    }
+    let window = CommandCenter::new(queue.clone()).open_window().unwrap();
+    assert!(window.receive(LINE_WAIT).unwrap().snapshot.is_some());
+    assert!(queue.has_open_list().unwrap());
 
     let t1 = now_millis();
     send_active(
@@ -78,12 +89,15 @@ fn should_auto_dismiss_remotely_and_suppress_local_dismissal_until_next_incident
         "Antigravity-needs-approval",
         Some("Run-cargo-test"),
     );
-    list.wait_for_text("NOTIFICATION");
-    list.wait_for_text("Antigravity-needs-approval");
-    list.wait_for_text("Run-cargo-test");
+    wait_snapshot(&window, |snapshot| {
+        snapshot.notifications.first().is_some_and(|item| {
+            item.notification.content.title == "Antigravity-needs-approval"
+                && item.notification.content.body.as_deref() == Some("Run-cargo-test")
+        })
+    });
 
     send_dismissed(runtime_folder.path(), "agy-e2e-1", t1 + 1);
-    list.wait_for_text("waits");
+    wait_snapshot(&window, |snapshot| snapshot.notifications.is_empty());
 
     let t2 = now_millis().max(t1 + 2);
     send_active(
@@ -93,10 +107,38 @@ fn should_auto_dismiss_remotely_and_suppress_local_dismissal_until_next_incident
         "First-local-dismiss",
         None,
     );
-    list.wait_for_text("First-local-dismiss");
-    thread::sleep(Duration::from_millis(1200));
-    list.press("d");
-    list.wait_for_text("waits");
+    let shown = wait_snapshot(&window, |snapshot| {
+        snapshot
+            .notifications
+            .first()
+            .is_some_and(|item| item.notification.content.title == "First-local-dismiss")
+    });
+    let item = &shown.notifications[0];
+    let seq = window
+        .submit(Command::Dismiss {
+            key: item.key.clone(),
+            incident_sent_at: item.notification.incident_sent_at,
+        })
+        .unwrap();
+    let deadline = Instant::now() + LINE_WAIT;
+    let mut recorded = false;
+    let mut cleared = false;
+    while !(recorded && cleared) {
+        let left = deadline.saturating_duration_since(Instant::now());
+        assert!(!left.is_zero(), "Dismissal did not complete in time");
+        let Update {
+            snapshot, results, ..
+        } = window.receive(left).unwrap();
+        if results
+            .iter()
+            .any(|result| result.sequence == seq && result.outcome == Outcome::Recorded)
+        {
+            recorded = true;
+        }
+        if snapshot.is_some_and(|s| s.notifications.is_empty()) {
+            cleared = true;
+        }
+    }
 
     send_active(
         runtime_folder.path(),
@@ -116,6 +158,12 @@ fn should_auto_dismiss_remotely_and_suppress_local_dismissal_until_next_incident
         "Second-incident-reappeared",
         None,
     );
-    list.wait_for_text("Second-incident-reappeared");
-    list.close();
+    wait_snapshot(&window, |snapshot| {
+        snapshot
+            .notifications
+            .first()
+            .is_some_and(|item| item.notification.content.title == "Second-incident-reappeared")
+    });
+    window.close(LINE_WAIT);
+    assert!(!queue.has_open_list().unwrap());
 }

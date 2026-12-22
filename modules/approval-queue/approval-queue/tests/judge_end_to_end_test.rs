@@ -5,8 +5,12 @@ use std::{
     time::{Duration, Instant},
 };
 
-use approval_queue::queue_folder::QueueFolder;
-use end_to_end_setup::{ListInTerminal, ServedHook, permission_request};
+use approval_queue::{CommandCenter, queue_folder::QueueFolder};
+use command_center_api::{
+    Command, Decision, Outcome, Snapshot, Update, Window,
+    review::{JudgeState, Verdict},
+};
+use end_to_end_setup::{LINE_WAIT, ServedHook, permission_request};
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
@@ -15,6 +19,43 @@ const HOOK_ACCEPT_WAIT: Duration = Duration::from_secs(3);
 
 fn quantile(sorted: &[Duration], part: usize, of: usize) -> Duration {
     sorted[(sorted.len() - 1) * part / of]
+}
+
+fn wait_snapshot(window: &Window, ready: impl Fn(&Snapshot) -> bool) -> Snapshot {
+    let deadline = Instant::now() + LINE_WAIT;
+    loop {
+        let left = deadline.saturating_duration_since(Instant::now());
+        assert!(!left.is_zero(), "Expected snapshot did not arrive in time");
+        if let Some(snapshot) = window.receive(left).and_then(|update| update.snapshot)
+            && ready(&snapshot)
+        {
+            return snapshot;
+        }
+    }
+}
+
+fn wait_approval_and_empty(window: &Window) {
+    let deadline = Instant::now() + LINE_WAIT;
+    let mut saw_approval = false;
+    let mut saw_empty = false;
+    while !(saw_approval && saw_empty) {
+        let left = deadline.saturating_duration_since(Instant::now());
+        assert!(
+            !left.is_zero(),
+            "Approval or empty queue did not arrive (approval={saw_approval}, empty={saw_empty})"
+        );
+        let Update {
+            snapshot, notices, ..
+        } = window.receive(left).unwrap();
+        if !notices.is_empty() {
+            saw_approval = true;
+        }
+        if let Some(snapshot) = snapshot
+            && snapshot.prompts.is_empty()
+        {
+            saw_empty = true;
+        }
+    }
 }
 
 #[test]
@@ -80,28 +121,52 @@ fn should_show_the_review_and_the_verdict_in_the_list_and_send_the_decline_of_th
     let runtime_folder = TempDir::new().unwrap();
     let queue = QueueFolder::in_runtime_folder(runtime_folder.path());
     queue.create().unwrap();
-    let mut list = ListInTerminal::open(runtime_folder.path());
-    let opened = Instant::now();
-    while !queue.has_open_list().unwrap() {
-        assert!(opened.elapsed() < Duration::from_secs(30), "no list opened");
-        thread::sleep(Duration::from_millis(20));
-    }
+    let window = CommandCenter::new(queue.clone()).open_window().unwrap();
+    assert!(window.receive(LINE_WAIT).unwrap().snapshot.is_some());
+    assert!(queue.has_open_list().unwrap());
+
     let mut hook = ServedHook::connect(runtime_folder.path());
     hook.send(&permission_request());
     hook.send(r#"{"judge":"started"}"#);
     assert_eq!(hook.line(), r#"{"judge":"accepted"}"#);
     assert_eq!(hook.line(), r#"{"judge":"go"}"#);
-    list.wait_for_text("review");
+    wait_snapshot(&window, |snapshot| {
+        snapshot.prompts.first().is_some_and(|prompt| {
+            prompt
+                .details
+                .judge
+                .as_ref()
+                .is_some_and(|judgment| matches!(judgment.state, JudgeState::InReview { .. }))
+        })
+    });
+
     hook.send(
         r#"{"judge":"verdict","verdict":"dangerous","reason":"Foreign-worktree","summary":"Removes"}"#,
     );
-    list.wait_for_text(" dangerous ");
-    list.wait_for_text("Foreign-worktree");
-    thread::sleep(Duration::from_millis(1500));
-    list.press("d");
+    let judged = wait_snapshot(&window, |snapshot| {
+        snapshot.prompts.first().is_some_and(|prompt| {
+            prompt.details.judge.as_ref().is_some_and(|judgment| {
+                matches!(
+                    &judgment.state,
+                    JudgeState::Judged(verdict)
+                        if verdict.verdict == Verdict::Dangerous
+                            && verdict.reason == "Foreign-worktree"
+                            && verdict.summary == "Removes"
+                )
+            })
+        })
+    });
+    window
+        .submit(Command::Decide {
+            target: judged.prompts[0].target.clone(),
+            decision: Decision::Decline,
+            message: None,
+        })
+        .unwrap();
+    assert_eq!(window.close(LINE_WAIT)[0].outcome, Outcome::Recorded);
     assert_eq!(hook.line(), r#"{"behavior":"deny"}"#);
     hook.leave();
-    list.close();
+    assert!(!queue.has_open_list().unwrap());
 }
 
 #[test]
@@ -126,11 +191,18 @@ fn should_report_a_one_time_approval_to_two_independent_windows() {
     assert_eq!(hook.line(), r#"{"judge":"accepted"}"#);
     let go: Value = serde_json::from_str(&hook.line()).unwrap();
     assert_eq!(go["manual_decline"], true);
-    let mut first = ListInTerminal::open(runtime.path());
-    let mut second = ListInTerminal::open(runtime.path());
-    for window in [&mut first, &mut second] {
-        window.wait_for_text("Check-folder");
+
+    let first = CommandCenter::new(queue.clone()).open_window().unwrap();
+    let second = CommandCenter::new(queue.clone()).open_window().unwrap();
+    for window in [&first, &second] {
+        wait_snapshot(window, |snapshot| {
+            snapshot
+                .prompts
+                .first()
+                .is_some_and(|prompt| prompt.details.reason.as_deref() == Some("Check-folder"))
+        });
     }
+
     hook.send(
         &json!({
             "judge":"verdict", "verdict":"safe", "reason":"Read only", "summary":"Print folder",
@@ -140,14 +212,13 @@ fn should_report_a_one_time_approval_to_two_independent_windows() {
     );
     assert_eq!(hook.line(), r#"{"judge":"approved"}"#);
     hook.leave();
-    for window in [&mut first, &mut second] {
-        window.wait_for_text("APPROVED");
-        window.wait_for_text("waits");
+
+    for window in [&first, &second] {
+        wait_approval_and_empty(window);
     }
-    first.close();
+    first.close(LINE_WAIT);
     assert!(queue.has_open_list().unwrap());
-    second.press("q");
-    second.wait_for_exit();
+    second.close(LINE_WAIT);
     assert!(!queue.has_open_list().unwrap());
 }
 

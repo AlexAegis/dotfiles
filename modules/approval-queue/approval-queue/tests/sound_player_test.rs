@@ -1,7 +1,7 @@
 use std::{
     fs::{self, File},
     io::ErrorKind,
-    os::unix::fs::PermissionsExt,
+    os::unix::{fs::PermissionsExt, net::UnixDatagram},
     path::{Path, PathBuf},
     thread,
     time::{Duration, Instant},
@@ -211,4 +211,40 @@ fn should_report_a_missing_player_as_an_error_without_a_sound() {
     let error = player.play(&click("1-1"), Instant::now()).unwrap_err();
     assert_eq!(error.kind(), ErrorKind::NotFound);
     assert!(!player.is_playing());
+}
+
+#[test]
+fn should_name_a_freedesktop_theme_sound_for_each_float_in_sound() {
+    assert_eq!(arguments_of(FloatInSound::Click)[1], "audio-volume-change");
+    assert_eq!(arguments_of(FloatInSound::Thud)[1], "dialog-warning");
+}
+
+#[test]
+fn should_read_back_the_datagram_of_a_sound_and_refuse_other_datagrams() {
+    let runtime = TempDir::new().unwrap();
+    let path = runtime.path().join("sound");
+    let socket = SoundSocket::bind(&path).unwrap();
+    for request in [
+        click("1795000000123-4"),
+        SoundRequest {
+            sound: FloatInSound::Thud,
+            entry_id: "1-1".to_owned(),
+        },
+    ] {
+        send_sound(&path, &request).unwrap();
+        assert_eq!(socket.receive().unwrap(), Some(request));
+    }
+    let sender = UnixDatagram::unbound().unwrap();
+    for datagram in [
+        &b"click"[..],
+        b"click ",
+        b"bang 1-1",
+        b"click 1-1 2",
+        b"click ../x",
+        b"\xff 1-1",
+        format!("click {}", "1".repeat(251)).as_bytes(),
+    ] {
+        sender.send_to(datagram, &path).unwrap();
+        assert_eq!(socket.receive().unwrap(), None, "{datagram:?}");
+    }
 }

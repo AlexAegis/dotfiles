@@ -10,7 +10,7 @@ publish = false
 
 [package]
 name = "approval-queue"
-description = "Socket service, terminal window and tray launchers"
+description = "Socket service, native window and tray launchers"
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
@@ -21,14 +21,6 @@ command_center_backend = { path = "crates/command_center_backend" }
 anyhow = "1.0.104"
 ksni = { version = "0.3.7", default-features = false, features = ["async-io", "blocking"] }
 ping_throttle = { git = "https://github.com/AlexAegis/ping_throttle" }
-rat-focus = "=2.2.1"
-rat-widget = "=3.3.2"
-# unstable-rendered-line-info: Paragraph::line_count, for the count of the
-# lines below the pane of the selected prompt
-ratatui = { version = "0.30.2", default-features = false, features = [
-    "crossterm",
-    "unstable-rendered-line-info",
-] }
 regex-automata = { version = "=0.4.18", default-features = false, features = [
     "std",
     "meta",
@@ -38,8 +30,6 @@ rune = { git = "https://github.com/anomalyco/rune", branch = "dev", default-feat
 rustix = { version = "1.1.6", features = ["net", "process"] }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
-syntect = { version = "5.3.0", default-features = false, features = ["default-syntaxes", "regex-fancy", "parsing"] }
-tachyonfx = { version = "=0.25.2", default-features = false, features = ["std"] }
 
 tempfile = "3.27.0"
 
@@ -54,28 +44,23 @@ missing_errors_doc = "allow"
 workspace = true
 
 [features]
-default = ["tui", "tray"]
-tui = ["dep:command_center_tui"]
+default = ["rune", "tray"]
 tray = ["dep:command_center_tray"]
 rune = ["dep:command_center_rune"]
 rune-devtools = ["rune", "command_center_rune/devtools", "dep:rune"]
 
 [[bin]]
-name = "aegis_command_center_rune"
-required-features = ["rune"]
-
-[[bin]]
 name = "aegis_command_center"
-required-features = ["tui"]
+required-features = ["rune"]
 
 [[bin]]
 name = "approval-queue-notify"
 required-features = ["tray"]
 
 [dependencies]
+anyhow.workspace = true
 command_center_backend.workspace = true
 command_center_rune = { path = "crates/command_center_rune", optional = true }
-command_center_tui = { path = "crates/command_center_tui", optional = true }
 command_center_tray = { path = "crates/command_center_tray", optional = true }
 rune = { workspace = true, optional = true }
 
@@ -83,9 +68,8 @@ rune = { workspace = true, optional = true }
 anyhow.workspace = true
 command_center_api.workspace = true
 command_center_backend = { workspace = true, features = ["test-support"] }
-ratatui.workspace = true
 serde_json.workspace = true
-rustix = { workspace = true, features = ["fs", "pty", "termios"] }
+rustix = { workspace = true, features = ["fs"] }
 tempfile.workspace = true
 ping_throttle.workspace = true
 serde.workspace = true
@@ -93,196 +77,12 @@ serde.workspace = true
 zbus = { version = "5.19.0", default-features = false, features = ["async-io", "blocking-api"] }
 
 [[test]]
-name = "button_effects_test"
-required-features = ["tui"]
-
-[[test]]
-name = "button_keys_test"
-required-features = ["tui"]
-
-[[test]]
-name = "button_looks_test"
-required-features = ["tui"]
-
-[[test]]
-name = "buttons_test"
-required-features = ["tui"]
-
-[[test]]
-name = "command_center_page_test"
-required-features = ["tui"]
-
-[[test]]
-name = "command_center_view_test"
-required-features = ["tui"]
-
-[[test]]
 name = "command_center_window_test"
-required-features = ["tui", "tray"]
-
-[[test]]
-name = "entry_pane_layout_test"
-required-features = ["tui"]
-
-[[test]]
-name = "entry_pane_test"
-required-features = ["tui"]
-
-[[test]]
-name = "entry_row_test"
-required-features = ["tui"]
-
-[[test]]
-name = "entry_text_test"
-required-features = ["tui"]
-
-[[test]]
-name = "float_in_sounds_test"
-required-features = ["tui", "tray"]
-
-[[test]]
-name = "float_ins_test"
-required-features = ["tui"]
-
-[[test]]
-name = "held_answer_cancel_test"
-required-features = ["tui"]
-
-[[test]]
-name = "held_answer_end_to_end_test"
-required-features = ["tui"]
-
-[[test]]
-name = "held_answer_proof_test"
-required-features = ["tui"]
-
-[[test]]
-name = "held_answer_test"
-required-features = ["tui"]
-
-[[test]]
-name = "held_key_end_to_end_test"
-required-features = ["tui"]
-
-[[test]]
-name = "held_keys_test"
-required-features = ["tui"]
-
-[[test]]
-name = "hidden_buttons_test"
-required-features = ["tui"]
-
-[[test]]
-name = "highlight_test"
-required-features = ["tui"]
-
-[[test]]
-name = "input_wait_test"
-required-features = ["tui"]
-
-[[test]]
-name = "judge_end_to_end_test"
-required-features = ["tui"]
-
-[[test]]
-name = "judge_keys_test"
-required-features = ["tui"]
-
-[[test]]
-name = "judge_list_test"
-required-features = ["tui"]
-
-[[test]]
-name = "key_backlog_test"
-required-features = ["tui"]
-
-[[test]]
-name = "key_down_test"
-required-features = ["tui"]
-
-[[test]]
-name = "key_release_end_to_end_test"
-required-features = ["tui"]
-
-[[test]]
-name = "key_release_flags_test"
-required-features = ["tui"]
-
-[[test]]
-name = "key_routing_test"
-required-features = ["tui"]
-
-[[test]]
-name = "large_entry_draw_test"
-required-features = ["tui"]
-
-[[test]]
-name = "list_actions_test"
-required-features = ["tui"]
-
-[[test]]
-name = "list_clock_test"
-required-features = ["tui"]
-
-[[test]]
-name = "list_effects_test"
-required-features = ["tui"]
-
-[[test]]
-name = "list_input_test"
-required-features = ["tui"]
-
-[[test]]
-name = "list_pass_test"
-required-features = ["tui"]
-
-[[test]]
-name = "list_state_test"
-required-features = ["tui"]
-
-[[test]]
-name = "list_view_test"
-required-features = ["tui"]
-
-[[test]]
-name = "notification_end_to_end_test"
-required-features = ["tui"]
-
-[[test]]
-name = "notification_list_keys_test"
-required-features = ["tui"]
-
-[[test]]
-name = "notification_list_render_test"
-required-features = ["tui"]
+required-features = ["rune", "tray"]
 
 [[test]]
 name = "notify_test"
-required-features = ["tui", "tray"]
-
-[[test]]
-name = "pane_text_test"
-required-features = ["tui"]
-
-[[test]]
-name = "question_answer_test"
-required-features = ["tui"]
-
-[[test]]
-name = "question_test"
-required-features = ["tui"]
-
-[[test]]
-name = "queue_change_test"
-required-features = ["tui"]
-
-[[test]]
-name = "queue_folder_test"
-required-features = ["tui"]
-
-[[test]]
-name = "review_effects_test"
-required-features = ["tui"]
+required-features = ["tray"]
 
 [[test]]
 name = "rune_projection_test"
@@ -293,28 +93,8 @@ name = "rune_queue_test"
 required-features = ["rune-devtools"]
 
 [[test]]
-name = "service_questions_test"
-required-features = ["tui"]
-
-[[test]]
-name = "session_groups_test"
-required-features = ["tui"]
-
-[[test]]
 name = "sound_player_test"
 required-features = ["tray"]
-
-[[test]]
-name = "terminal_event_test"
-required-features = ["tui"]
-
-[[test]]
-name = "terminal_key_test"
-required-features = ["tui"]
-
-[[test]]
-name = "title_effects_test"
-required-features = ["tui"]
 
 [[test]]
 name = "tray_bus_test"
@@ -325,9 +105,5 @@ name = "tray_icons_test"
 required-features = ["tray"]
 
 [[test]]
-name = "typed_text_test"
-required-features = ["tui"]
-
-[[test]]
-name = "verdict_badge_test"
-required-features = ["tui"]
+name = "tray_view_test"
+required-features = ["tray"]

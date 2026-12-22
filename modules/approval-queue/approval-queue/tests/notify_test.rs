@@ -1,7 +1,7 @@
 use std::{
     fs,
     os::unix::fs::PermissionsExt,
-    path::Path,
+    path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     thread,
     time::{Duration, Instant, SystemTime},
@@ -45,6 +45,14 @@ impl Notify {
     }
 
     fn start_with(folder: TempDir, busctl_reply: &str, state: &[(&str, &str)]) -> Self {
+        let bin_home = folder.path().join("bin-home");
+        let bin_home_str = bin_home.to_str().unwrap().to_owned();
+        let mut envs: Vec<(&str, &str)> = vec![("XDG_BIN_HOME", &bin_home_str)];
+        envs.extend_from_slice(state);
+        Self::start_raw(folder, busctl_reply, &envs)
+    }
+
+    fn start_raw(folder: TempDir, busctl_reply: &str, envs: &[(&str, &str)]) -> Self {
         let programs = folder.path().join("programs");
         fs::create_dir(&programs).unwrap();
         write_program(
@@ -61,7 +69,7 @@ impl Notify {
             .current_dir(folder.path())
             .env_clear()
             .env("XDG_RUNTIME_DIR", folder.path())
-            .envs(state.iter().copied())
+            .envs(envs.iter().copied())
             .env("PATH", &programs)
             .env("CALLS", folder.path().join("calls"))
             .stdin(Stdio::null())
@@ -69,6 +77,10 @@ impl Notify {
             .spawn()
             .unwrap();
         Self { process, folder }
+    }
+
+    fn launcher(&self) -> PathBuf {
+        self.folder.path().join("bin-home/aegis_command_center")
     }
 
     fn queue(&self) -> QueueFolder {
@@ -116,12 +128,12 @@ fn entry() -> Entry {
 }
 
 #[test]
-fn should_load_the_focus_script_and_open_a_terminal_for_the_first_prompt() {
+fn should_load_the_focus_script_and_launch_the_native_unit_for_the_first_prompt() {
     let notify = Notify::start("i 3");
     let queue = notify.queue();
     let _waiting = queue.add(&entry()).unwrap();
     let script = notify.folder.path().join("approval-queue/focus-list.js");
-    let command_center_program = Path::new(env!("CARGO_BIN_EXE_aegis_command_center"));
+    let launcher = notify.launcher();
     let scripting = "busctl --user --timeout=2 call org.kde.KWin /Scripting org.kde.kwin.Scripting";
     assert_eq!(
         notify.calls_after(4),
@@ -133,20 +145,64 @@ fn should_load_the_focus_script_and_open_a_terminal_for_the_first_prompt() {
             ),
             format!("{scripting} start"),
             format!(
-                "systemd-run --user --collect --quiet --description=Command center of the coding agent sessions ghostty --class=io.github.alexaegis.aegis_command_center --title=aegis_command_center -e {}",
-                command_center_program.display()
+                "systemd-run --user --collect {} --native",
+                launcher.display()
             ),
         ]
     );
-    assert!(
-        fs::read_to_string(script)
-            .unwrap()
-            .contains("/^aegis_command_center( <[0-9]+>)?$/")
+    let written = fs::read_to_string(script).unwrap();
+    let first = written.lines().next().unwrap();
+    let json = first
+        .strip_prefix("var captions = ")
+        .and_then(|rest| rest.strip_suffix(';'))
+        .unwrap();
+    let captions: Vec<String> = serde_json::from_str(json).unwrap();
+    assert_eq!(captions, ["aegis_command_center"]);
+}
+
+#[test]
+fn should_fall_back_to_home_local_bin_when_xdg_bin_home_is_unset_or_relative() {
+    let folder = TempDir::new().unwrap();
+    let home = folder.path().join("home");
+    let state = folder.path().join("state");
+    fs::create_dir(&state).unwrap();
+    fs::write(state.join("settings.json"), r#"{"high_alert":true}"#).unwrap();
+    let notify = Notify::start_raw(
+        folder,
+        "i 3",
+        &[
+            ("STATE_DIRECTORY", state.to_str().unwrap()),
+            ("XDG_BIN_HOME", "relative"),
+            ("HOME", home.to_str().unwrap()),
+        ],
+    );
+    let queue = notify.queue();
+    let _waiting = queue.add(&entry()).unwrap();
+    let expected = home.join(".local/bin/aegis_command_center");
+    assert_eq!(
+        notify.calls_after(4)[3],
+        format!(
+            "systemd-run --user --collect {} --native",
+            expected.display()
+        )
     );
 }
 
 #[test]
-fn should_open_no_terminal_while_a_list_is_open() {
+fn should_fail_when_neither_xdg_bin_home_nor_home_is_absolute() {
+    let folder = TempDir::new().unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_approval-queue-notify"))
+        .env_clear()
+        .env("XDG_RUNTIME_DIR", folder.path())
+        .env("XDG_BIN_HOME", "relative")
+        .env("HOME", "")
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+}
+
+#[test]
+fn should_launch_no_window_while_a_list_is_open() {
     let notify = Notify::start("i 3");
     let queue = notify.queue();
     let _open_list = queue.open_list().unwrap();
@@ -159,14 +215,14 @@ fn should_open_no_terminal_while_a_list_is_open() {
 }
 
 #[test]
-fn should_open_the_terminal_when_kwin_loads_no_script() {
+fn should_launch_the_window_when_kwin_loads_no_script() {
     let notify = Notify::start("i -1");
     let queue = notify.queue();
     let _waiting = queue.add(&entry()).unwrap();
     let calls = notify.calls_after(3);
     assert_eq!(calls.len(), 3);
     assert!(calls[1].contains(" loadScript "));
-    assert!(calls[2].starts_with("systemd-run "));
+    assert!(calls[2].starts_with("systemd-run --user --collect "));
 }
 
 #[test]

@@ -1,4 +1,4 @@
-use std::{collections::HashSet, fs, time::SystemTime};
+use std::{collections::HashSet, fs, os::unix::fs::PermissionsExt, time::SystemTime};
 
 use super::Feed;
 use crate::{
@@ -87,4 +87,43 @@ fn should_remember_only_live_and_retained_approvals_after_a_complete_scan() {
         Vec::<String>::new()
     );
     assert!(feed.approvals.is_empty());
+}
+
+#[test]
+fn should_report_leftover_cleanup_error_and_clear_it_once_readable() {
+    let runtime = tempfile::tempdir().unwrap();
+    let queue = QueueFolder::in_runtime_folder(runtime.path());
+    queue.create().unwrap();
+    let mut feed = Feed::default();
+    let now = SystemTime::now();
+    let _live = queue.add(&Entry::default()).unwrap();
+
+    let titles = runtime.path().join("approval-queue/titles");
+    let orphan = titles.join("1-1-2");
+    fs::write(&orphan, "stale title").unwrap();
+    fs::set_permissions(&titles, fs::Permissions::from_mode(0o000)).unwrap();
+
+    let failed = feed.refresh(&queue, now, false);
+    fs::set_permissions(&titles, fs::Permissions::from_mode(0o700)).unwrap();
+    let failed_snapshot = failed.snapshot.unwrap();
+    assert!(!failed_snapshot.stale);
+    assert_eq!(failed_snapshot.prompts.len(), 1);
+    assert!(
+        failed_snapshot
+            .errors
+            .iter()
+            .any(|error| error.starts_with("Queue cleanup failed:")),
+        "{:?}",
+        failed_snapshot.errors
+    );
+
+    let cleared = feed.refresh(&queue, now, false);
+    let cleared_snapshot = cleared.snapshot.unwrap();
+    assert!(!cleared_snapshot.stale);
+    assert!(
+        cleared_snapshot.errors.is_empty(),
+        "{:?}",
+        cleared_snapshot.errors
+    );
+    assert!(!orphan.exists());
 }

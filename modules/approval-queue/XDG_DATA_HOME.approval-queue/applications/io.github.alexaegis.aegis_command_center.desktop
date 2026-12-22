@@ -4,7 +4,7 @@ Name=Command Center
 Comment=Command center of the coding agent sessions, with the queue of their waiting permission prompts
 Keywords=approval;queue;permission;
 Icon=io.github.alexaegis.aegis_command_center
-Exec=ghostty --class=io.github.alexaegis.aegis_command_center --title=aegis_command_center -e aegis_command_center
+Exec=aegis_command_center --desktop
 Terminal=false
 Categories=Development;
 StartupWMClass=io.github.alexaegis.aegis_command_center
