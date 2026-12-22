@@ -26,301 +26,108 @@ Design notes, also for the planned changes: [design.md](design.md).
 
 ## Command Center
 
-`aegis_command_center` opens the command center in a terminal. Its first row
-is a tab bar with one tab for each page. The tab of the shown page is
-reversed. Pages:
+`aegis_command_center` opens the native Rune command center window. The stowed
+launcher at `$XDG_BIN_HOME/aegis_command_center` coordinates with the installer
+through `launch.lock` and starts the installed executable under
+`$XDG_DATA_HOME/approval-queue/bin/native/aegis_command_center`:
 
-- `Queue`: the [list](#list) of the waiting prompts.
+| Invocation      | Native installation                                          |
+| --------------- | ------------------------------------------------------------ |
+| `--desktop`     | runs the window directly (used by the desktop entry)         |
+| `--native`      | runs the window directly in the foreground                   |
+| `--terminal`    | refused                                                      |
+| No arguments    | starts a user unit via `systemd-run --user --collect ... --native` |
+| Other arguments | runs the window directly with those arguments                |
 
-The float-ins of [Motion](#motion) show on every page, in the middle of the
-upper edge of the page, below the tab bar.
+Use `aegis_command_center --native` to run the window in the foreground, pass
+display or runtime overrides (`WAYLAND_DISPLAY`, `XDG_RUNTIME_DIR`), read
+standard error in a terminal or inspect the exit status. Use a disposable
+`XDG_RUNTIME_DIR` for tests.
 
 ## List
 
-The `Queue` page shows the list. In a terminal of at least 100 columns, the
-list has two columns. In a narrower terminal, the left column is above the
-right one.
+The window shows the queue of waiting prompts, active notifications and
+reported sessions. On wide windows it uses a two-column split; on narrow
+windows the list stacks above the detail pane.
 
-- Left: one entry for each waiting prompt or active notification, the oldest
-  first.
-  - Line 1: the kind, `PERMISSION`, `QUESTION` or `NOTIFICATION`. At the right:
-    how long the item waits, or its outcome, `approved`, `declined` or
-    `dismissed`. A list too narrow for both leaves out the wait.
-  - Line 2: the title of the request. For a request without one: the tool with
-    the command or the file of the call, else with the whole input, at most
-    144 characters. At the right: the state of the judge, see
-    [Judge](#judge). The title moves while its hook writes a better one, see
-    [Motion](#motion).
-  - Line 3: for a prompt, user, tool, name of the folder and start of the
-    session ID; for a notification, user, host and optional folder name and
-    session start.
-  - The border counts the entries above and below the shown ones. Its lower
-    edge shows `queue stopped` while the socket is gone, see
-    [Stop And Start](#stop-and-start), else how long the pings are muted.
-- Below the entries: one line per [reported session](#session-reports).
-  The border shows the total and `below: N` when N lines do not fit. Sessions
-  use up to half the left column. In a narrow terminal they use up to half the
-  space below the prompt list. Idle sessions come first, then waiting, active
-  and open sessions. Within each state, the oldest comes first.
-  - Lamp:
-    - green `[##]`: active, a turn runs
-    - green `[# ]`: waiting, no turn runs and something that the session
-      started still runs, such as a build or a wait for a CI run
-    - yellow `[##]`: idle, the turn ended with nothing in flight
-    - empty `[  ]`: open, activity unknown
-  - Then: folder name, state, user and start of the session ID. All states
-    except `open` show elapsed time. `waits` also shows the first thing that
-    the session waits for and the count of the others.
-- Right: the selected prompt in full: user, harness, permission mode, session,
-  folder, the reason of a guard hook that asked, the state of the judge, the
-  title and the input of the tool. A `description` or `toolSummary` of the
-  input that equals the title is not shown again. The border counts the lines
-  above and below.
-  With no prompt: `No prompt waits`, or, while the queue is stopped, first the
-  command that starts it, so that a small pane still shows it.
-  - A verdict shows as a badge of 3 lines in the upper-right corner, one line
-    below the first line of the prompt, with the summary and the reason of the
-    judge below it. The text of the prompt wraps beside that column. A pane
-    with fewer than 50 columns inside shows the verdict, its reason and its
-    summary as lines of text in place of the badge. See [Motion](#motion).
-  - Below the prompt: a green `Approve` and a red `Decline` button in the
-    lower-right corner, each 3 lines tall with its border, with the key `m` at
-    their left. The upper and left edges of a button are light, the lower and
-    right edges dark. On the border of the focused button, a thick part of 4
-    cells moves around. A press shows the button sunken until its answer
-    comes: the light and dark edges swap, the background gets lighter and the
-    label moves one cell to the right. Then its face flashes light for 200 ms.
-    A cancelled answer ends the sunken look without the flash. A pane with fewer
-    than 23 columns or 7 lines inside, or 8 lines with a message, shows the
-    keys `a`, `d` and `m` in one line in place of the buttons. A question
-    dialog shows its keys in one line.
-  - A button is grey while the judge keeps it from an answer, see
-    [Judge](#judge). A grey button takes no press: its label shakes left and
-    right for 300 ms. The line of keys shows the
-    key of a grey button grey too. Before a decline of the judge, the face of
-    `Decline` fills in light red from the left, up to the deadline.
-  - For a `NOTIFICATION`: user, harness, optional session and folder, title and
-    optional body, with a cyan `Dismiss` button in the lower-right corner (or
-    the key `d` in one line when the pane has fewer than 11 columns or 7 lines
-    inside). `d` or Enter on the focused `Dismiss` button dismisses it locally
-    with the same key-release and focus-loss rules as prompt answers. `a` and
-    `m` show a notice instead.
-  - Shell commands (`Bash`, OpenCode shell tools and Antigravity
-    `run_command`) have the colors of a shell script. An Antigravity
-    `run_command` outside the sandbox also shows `sandbox: Run outside sandbox`.
-  - The content of `Write` and Antigravity `write_file` / `write_to_file` calls
-    has the colors of the language that the extension of its file names, from
-    the default syntaxes of `syntect`. A TypeScript file has the colors of
-    JavaScript. The content of a file with another extension, or without one,
-    has no colors.
-  - The two texts of `Edit` and Antigravity `edit_file` (`Target`/`Replacement`
-    or `Edits`), `replace_file_content` and `multi_replace_file_content` calls
-    show as diffs under `change` (or numbered `change N` entries): `-` and red
-    for a line of only the old text, `+` and green for a line of only the new
-    one. A line of both texts shows after a blank. When the product of the line
-    counts of both texts without their common first and last lines is above
-    4000000, the diff shows those old lines, then those new ones. An input with
-    a field `change` shows both texts as they are.
-  - The colors are those of the terminal. A comment is dim. A tab shows as
-    `\t`. Each other control character shows as its escape. A command or a
-    content with a line above 4096 bytes has no colors. After 250 ms, the lines
-    that follow have none. The list keeps the lines of the last prompt that it
-    drew, so it colors a long script one time and not at each draw.
-- The backend reads the queue 250 ms after its last read and after a command.
-  While something moves, the list draws every 30 ms: a press, the fill
-  of `Decline`, a review, a pending title and each motion of
-  [Motion](#motion). While only the border of a focused button moves, it draws
-  every 80 ms.
+- Left: waiting prompts and active notifications, oldest first.
+  - Each row shows its kind (`PERMISSION`, `QUESTION` or `NOTIFICATION`), wait
+    age, title, user and folder name, tool (or producer host for a
+    notification), session start and current judge state.
+  - The top bar shows the queue status (`Queue stopped` with the start command
+    while the socket is gone, `Stale`, command failures, scan errors, mute
+    countdown and mute controls).
+- Below the queue entries: one line per [reported session](#session-reports).
+  Idle sessions come first, then waiting, active and open sessions; within each
+  state the oldest comes first.
+  - Status indicators distinguish `active` (running turn), `waiting` (background
+    work in flight, with the first awaited item and count of others), `idle`
+    (turn ended, elapsed time) and `open` (activity unknown, no idle timer).
+- Right: the selected item in full: user, harness, permission mode, session,
+  folder, guard reason, judge status and verdict details, title and tool input.
+  With no item waiting, it shows `No requests waiting`. While the queue is
+  stopped, the top bar shows the start command.
+  - A verdict shows its label (`Safe`, `Safe, needs approval`, `Approved by
+    judge`, `Suspicious`, `Dangerous`, `Declined by judge`) with the judge
+    summary and reason.
+  - Action buttons at the bottom (with any approval lockout or decline
+    countdown shown above them): `Approve once`, `Decline` and `Message` for
+    permission prompts; `Next` (until the last question), `Send answers`,
+    `Decline` and `Message` for question forms; `Dismiss` for notifications.
+  - Disabled buttons (during judge review, during the 10-second `Dangerous`
+    approval lockout or after an automatic verdict) refuse activation and
+    briefly shake.
+  - Shell commands (`Bash`, OpenCode shell tools and Antigravity `run_command`)
+    and `Write` / `write_file` / `write_to_file` file contents use syntax
+    highlighting from `rune-kit`. An Antigravity `run_command` outside the
+    sandbox also shows `sandbox: Run outside sandbox`.
+  - `Edit`, `edit_file`, `replace_file_content` and `multi_replace_file_content`
+    inputs render as line diffs (`-` old lines, `+` new lines).
+  - Control characters and listed invisible or bidi override characters in
+    `display_text.rs` show as visible escapes.
+- The backend polls the queue every 250 ms and after commands.
 
 | Key                | Effect                                                     |
 | ------------------ | ---------------------------------------------------------- |
-| `a`                | presses `Approve`: approves the selected prompt            |
-| `d`                | presses `Decline` on a prompt or `Dismiss` on notification |
-| Enter              | presses the focused button                                 |
-| Left, Right        | focus `Approve`, `Decline`                                 |
-| Tab, Shift-Tab     | move the focus between the list and the buttons            |
-| `m`                | opens the message for the answer to the prompt             |
-| `j`, `k`, Up, Down | select                                                     |
-| PgUp, PgDn         | scroll the selected prompt                                 |
-| `s`                | mutes the pings for 10 minutes                             |
-| `S`                | mutes the pings for 1 hour                                 |
+| `a`                | activates `Approve once` on the selected permission prompt |
+| `d`                | activates `Decline` on a prompt or `Dismiss` on a notification |
+| `m`                | opens the message field for the selected prompt            |
+| `1` to `9`         | toggles an option on the selected question form            |
+| `t`                | opens the typed-answer field of a question                 |
+| `Left`, `Right`    | focus the primary action or `Decline` on a prompt          |
+| `Tab`, `Shift-Tab` | cycle focus through the primary action, `Decline` and none |
+| Enter              | activates the focused action (`Approve once`, `Decline`, `Next`, `Send answers`, `Dismiss`), or commits an open draft |
+| Escape             | closes an open draft, cancels a held answer or steps back one question |
+| `j`, `k`, Up, Down | select the next or previous item                           |
+| PgUp, PgDn         | scroll the detail pane                                     |
+| `s`                | mutes pings for 10 minutes                                 |
+| `S`                | mutes pings for 1 hour                                     |
 | `u`                | ends the mute                                              |
-| `q`, Ctrl-C        | quit                                                       |
+| `q`, Ctrl-C        | quit (`Ctrl-C` quits at once)                              |
 
-- An answer names its entry by ID. The selection stays on its entry while other
-  entries come and go.
-- When the selected entry leaves, the oldest entry gets the selection.
-- The focus starts on `Approve` for each prompt that gets the selection, so
-  Enter approves it. Tab moves the focus to the list and back to the button
-  that had it last. `a` and `d` press their button and leave the focus where
-  it is. Left, Right, Tab and Shift-Tab move the focus only while the pane
-  shows the buttons. The focus goes back to the list when the pane stops
-  showing the buttons, such as in a smaller window, and stays there when they
-  come back. In an open message or own answer, and in a question dialog, Enter
-  keeps its meaning.
-- The list does not capture the mouse, so the terminal keeps its text
-  selection. A click on a button does nothing.
-- `a`, `d` and Enter on a button answer when the key goes up, also right after
-  a new selection, a new state of the judge or a ping. The button stays sunken
-  from the press until the answer. So do the Enter at the last question and
-  the `d` of a question, without a sunken button.
-- In a terminal with the keyboard protocol of kitty, such as `ghostty`, the
-  list turns on the reports of key releases and repeats, and turns them off
-  when it quits. The answer then comes 50 ms after the release of its key. A
-  loss of the window focus in that time cancels it. A press of any key in that
-  time answers first, then acts. While a message or own answer is open,
-  the reports are off, so AltGr and dead keys type their characters.
-- While `a`, `d` or Enter is down, more presses of it do nothing: the repeats
-  of a held key, also the press events by which `ghostty` repeats it. So in a
-  terminal with key releases, after the first release or repeat, a held key
-  answers at most the prompt that had the selection at its press, also when
-  that prompt leaves the queue. Without them, a keyboard that repeats a key
-  only after 0.7 seconds or more can answer during a long hold, as the limits
-  in [design.md](design.md#buttons-and-keys) describe. The other keys repeat
-  as usual.
-- In a terminal with key releases, while the key of an answer is down, another
-  key cancels the answer with the notice `Answer cancelled`, and so does a loss
-  of the window focus. When the key that cancels is `a`, `d`, Enter or Esc, it
-  does nothing else. The other keys act as usual. Ctrl-C quits without the
-  answer.
-- In a terminal without key releases, a key counts as down until 0.7 seconds
-  after its last press, and the answer comes at that time. A press of the same
-  key before then does nothing, with the notice
-  `Same key within 0.7 s: release it first` while no answer waits. A press of
-  another key answers first, then acts. A loss of the window focus does not
-  cancel the answer. A press that waited in the input while the list was busy
-  counts from the time when the list last found no waiting input. So the
-  repeats that wait through a stall of the list count as one hold, and the
-  answer comes 0.7 seconds after the list took the last of them. The list uses
-  this rule also in a terminal with the protocol of kitty until the first key
-  release or repeat arrives, at the start and after a message or own answer
-  closes. There a loss of the window focus cancels the answer.
-- A press of `a`, `d` or Enter that can have arrived before the list read a
-  change of the queue does nothing, with the notice
-  `Queue changed: press again`. While a question without an answer has the
-  selection, the same applies to its option keys: `1` to `9` or `t`. A change is
-  a prompt that left or came, or a new order. Such a press waited in the input
-  while the list was busy, so it could act on a selection that the owner did
-  not see. Its release and its repeats answer nothing either. A press after
-  the draw of the changed queue acts as usual, and so do `j`, `k` and the
-  other keys. A move by `j` or `k` is no change of the queue: `j` and Enter
-  typed together answer the prompt that `j` selected.
-- A press of `a`, `d` or Enter within 0.7 seconds of the last press of the same
-  key, after the list stopped taking that key as down, such as at a loss of
-  the window focus, answers nothing, with the notice
-  `No answer: the same key came again within 0.7 seconds`. In a terminal with
-  key releases, this rule ends with the first release or repeat.
-- The list takes `s`, `S`, `u` and `q` only after 1 second without a key press,
-  pasted text, a new selection by the list, a new state of the judge for the
-  selected prompt, a grey button of that prompt that turned active or a new
-  focus of its window. A key that the list does not use counts as a key press
-  too.
-- A ping gives the window of the list the focus. Keys that the owner types for
-  another window in the second after that change no mute and do not quit with
-  `q`. An open message or own answer then takes a key or pasted text only
-  after 1 second without either. A terminal that does not report the focus
-  gives no such second.
-- A key without a function gets a notice with its name, such as
-  `Key Alt+a has no function`.
-- With Caps Lock on, `s` arrives as `S` and mutes for 1 hour.
-- `a`, `d` and Enter on a button act on the buttons as the last draw showed
-  them: a grey button answers nothing, with the notice
-  `Approve is grey and takes no press` or the same for `Decline`. Its label
-  shakes. So does a button that turns grey before its answer comes.
-- An answer comes only while its prompt has the selection, waits in the queue
-  and has no answer. Else the notice names the reason, such as
-  `No answer: the prompt left the queue`.
-- `m` opens the message field above the buttons. Each key is then text of the
-  message, also when the prompt leaves the queue in that time. Enter or Esc
-  closes the field and keeps the text of at most 500 characters. The next answer
-  to that prompt sends the message with it: a press of `Approve` or `Decline`,
-  or the answers to its questions. `m` opens the text again. An empty text takes
-  the message away. The field shows the whole message, but leaves at least 4
-  lines of the pane for the prompt, except in a pane with fewer than 6 lines
-  inside, where the field keeps 1 line. In a pane too small for it, the field
-  shows the end of a message that the owner types and the start of a kept one,
-  and the border of the pane counts the lines that do not show. A message whose
-  prompt left shows in the footer and is dropped when it closes.
-- A key with Ctrl or Alt is not its plain key: Ctrl-D is no `d`. Ctrl-C quits.
-- Pasted text is text of an open message or own answer and no key. A terminal
-  without bracketed paste sends pasted text as keys.
-- `?` before a user name: the service could not verify the name. It verifies
-  only the name of the owner.
-- Control characters of a request show as escapes, such as `\u{1b}`. So do the
-  blank and invisible characters that `display_text.rs` lists, such as the
-  direction overrides. Unicode has more such characters than that list.
-- A prompt of the tool `AskUserQuestion` with 1 to 4 questions, each with a
-  text of its own and at most 9 options, shows one question after the other:
-  - `1` to `9` mark an option or take its mark away. A question with one
-    answer keeps one mark.
-  - `t` opens an own answer as text. Enter keeps it, Esc closes the text
-    without a change. After `t`, each key is text of the answer, also when the
-    prompt leaves the queue in that time. A question with one answer takes
-    the own answer in place of a mark. A question with several answers takes
-    it after its marked options.
-  - Enter shows the next question when the current one has an answer. Esc
-    shows the question before. The marks stay while another prompt is
-    selected.
-  - Enter at the last question sends the answers. `d` declines the prompt, as
-    for a permission prompt. `a` does not answer a question.
-  - Another prompt of that tool, such as one with an option that the queue
-    does not take as an answer, shows as its input, with the buttons of a
-    permission prompt. An approval there leaves the dialog to the terminal.
-- Several lists can run at the same time. The queue takes the first answer to a
-  prompt and refuses a later one.
-- After the last list quits, the prompts stay in the queue, except those with
-  `list_only`.
-
-### Motion
-
-Motion changes only what the list shows. No key acts in another way while
-something moves. The list answers nothing by itself.
-
-- Badge of a verdict:
-
-  | Verdict                 | Badge                                 |
-  | ----------------------- | ------------------------------------- |
-  | `capped`                | `SAFE` and `needs approval`, green    |
-  | `approved by the judge` | `APPROVED` and `by the judge`, green  |
-  | `suspicious`            | `SUSPICIOUS`, yellow                  |
-  | `dangerous`             | `DANGEROUS`, red                      |
-  | `declined by the judge` | `DECLINED` and `by the judge`, red    |
-
-  The badge slides in from the right in 300 ms when the verdict comes while
-  the list is open. A new verdict of the same prompt slides the badge out in
-  200 ms, then the new badge slides in. The verdicts that the list finds at
-  its first read show at once. An answer of the owner does not change the
-  badge: the float-in of the prompt shows the answer.
-
-- Float-ins: a short message in the middle of the upper edge of the
-  page, on a light background with a white lower edge. A verdict that comes
-  while the list is open adds one: `SAFE`, `SUSPICIOUS` or the large
-  `DANGEROUS` of 3 lines. The decline of the judge adds the large `DECLINED`,
-  also when the prompt left the queue before the list read that state. Each
-  new one goes below the others, at most 5. Each list shows `APPROVED by the
-  judge` once per automatic approval, even for a prompt that came and left
-  between reads. When the stack fills, new events wait until the oldest
-  automatic approval at the top finishes sliding in.
-  - It slides in from the right in 400 ms with sparkles. A small one then
-    flashes for 150 ms. A large one then drops half a line: a shadow line
-    shows between its text and its white edge.
-  - At the end of the slide, `approval-queue-notify` plays a click for a small
-    one and a thud for a large one, see [Sounds](#sounds).
-  - An answer of the owner changes the first event of that prompt in place,
-    with sparkles and a flash of 400 ms: `LGTM!` or `DECLINED`. A prompt
-    without an event gets none. The decline of the judge changes a shown
-    event of its prompt in the same way.
-  - Each event leaves 10 seconds after its last change.
-- In review: the state of the row and of the title bar of the pane shows white
-  text on blue stripes that move one cell every 120 ms. Every 1.5 seconds, for
-  200 ms, one or two letters of the state of the row jump one line up. The
-  state in the title bar stays in its line. Every 2 seconds a small bubble
-  grows and pops at one end, in 450 ms. Each message of the conversation
-  flashes the mark for 200 ms. `waiting for a judge` stays still.
-- Title: while the hook writes a title (`{"title_call":"pending"}`), a wave of
-  light and dark moves over the title in the row and in the pane. A new title
-  then shows with a bright band that moves from left to right in 600 ms.
-- A focused button and a pressed button, see the buttons above.
+- Buttons, list rows, question options and mute controls also work by pointer
+  and touch.
+- An answer targets the prompt by ID and snapshot revision. Decisions fire on
+  key release or pointer release, and only against what the last visible frame
+  drew.
+- A 1-second quiet period after input, focus gain, selection, queue, verdict or
+  action changes guards `s`, `S`, `u` and `q`, and after focus gain guards
+  typing in an open draft. Decision keys (`a`, `d`, `Enter`) and pointer clicks
+  follow the drawn-frame and release rules without that 1-second wait.
+- `?` before a user name marks an unverified sender (the service verifies only
+  the owner's name).
+- A prompt of the tool `AskUserQuestion` with 1 to 4 questions (each with a
+  distinct text and at most 9 options) renders as an interactive form with
+  option selection, optional typed answers and validation against the
+  500-character limit. Other prompts of that tool show their raw input with
+  `Approve once` and `Decline`.
+- Several command center processes share a single native instance per
+  application ID (`io.github.alexaegis.aegis_command_center`). After the window
+  closes, waiting prompts stay in the queue except those with `list_only`.
+- Deferred from the earlier terminal client to a follow-up change: float-in
+  notifications, window-triggered click/thud sound requests and the timed
+  `Decline` button fill bar. The sound socket and player in
+  `approval-queue-notify` remain active for that follow-up.
 
 ## Notify
 
@@ -337,10 +144,10 @@ for at most one ping. Until then it waits for its ping:
 - A prompt that leaves the queue before its ping counts for none.
 
 A session that is idle for 1 minute counts as one more prompt for the cadence,
-one time for each time that it goes idle (owner, 2026-11-22). The icon counts
-it from then on too. A session that gets its next turn sooner pings for nothing
-and shows only in the list. An `open` session does not start an idle timer.
-For sessions in several windows, see [OpenCode Sessions](#opencode-sessions).
+one time for each time that it goes idle. The icon counts it from then on too.
+A session that gets its next turn sooner pings for nothing and shows only in
+the list. An `open` session does not start an idle timer. For sessions in
+several windows, see [OpenCode Sessions](#opencode-sessions).
 
 The cadence comes from the
 [`ping_throttle`](https://github.com/AlexAegis/ping_throttle) crate. The values
@@ -352,8 +159,8 @@ prompt then counts as new.
 The cadence counts the time that the machine runs, without the time of a
 suspend.
 
-`s` and `S` in the list mute the pings, as the menu of the icon does. The lower
-border of the list and the tooltip of the icon show the minutes left. A later
+`s` and `S` in the window mute the pings, as the menu of the icon does. The top
+bar of the window and the tooltip of the icon show the minutes left. A later
 mute sets a new time. While the mute lasts, no ping comes. The icon still shows
 what waits. The prompts keep their wait: when the mute ends, one ping comes for
 those that still wait for theirs. A mute ends at a clock time: the time of a
@@ -407,30 +214,26 @@ has the reason.
 
 With high alert, a ping also does this:
 
-1. It loads `focus_list.js` into KWin through D-Bus (`busctl`). The script
-   moves the window of the list to the current desktop and gives it the focus.
-   It finds the window by its caption, which must be `aegis_command_center`:
-   the command center sets the title of its terminal to that, and clears it
-   when it quits. The script stays loaded for 10 seconds, so it also focuses
-   one command center window that opens in that time. A window on all desktops
-   stays on all desktops.
+1. It writes `focus-list.js` with the configured client captions as a JSON
+   array and loads it into KWin through D-Bus (`busctl`). The script restores
+   a matching window, moves it to the current desktop and activates it. It
+   matches each caption by equality, either as-is or with KWin's trailing
+   ` <[0-9]+>` counter removed, raising the first match in stacking order. The
+   script stays loaded for 10 seconds to catch a window that opens in that
+   time. A window on all desktops stays on all desktops.
    - A negative ID in the reply of `loadScript` means that KWin did not load
      the script. The journal then has the error.
    - Then the ping calls `start`, which starts each loaded script that does
      not run yet. The ping does not start the script by the ID of the reply,
      because KWin can give that ID to two scripts.
-2. When no list is open, it starts `ghostty` with the command center, as a
-   unit of its own (`systemd-run --user`), so the window outlives the process
-   that asked for it. See [Window Icon](#window-icon).
+2. When no list is open, it starts the command center as a separate user unit
+   with `systemd-run --user --collect` and
+   `"$XDG_BIN_HOME/aegis_command_center" --native`, keeping the window outside
+   the notifier's 32 MiB memory limit and letting it outlive the notifier. See
+   [Window Icon](#window-icon).
 
-The script finds no list whose window shows a caption other than that title:
-
-- a list in a tab that is not the current tab of its window
-- a list in a terminal multiplexer, or in a terminal with a fixed title format
-
-A ping then shows nothing more than the icon while that list is open. The script
-does not move a window between activities. A ping also opens a list while nobody
-watches the screen.
+The script does not move a window between activities. A ping also opens a
+window while nobody watches the screen.
 
 On a desktop without KWin, step 1 fails and the journal has the reason. Step 2
 still runs:
@@ -441,21 +244,21 @@ journalctl --user -u approval-queue-notify.service
 
 ### Sounds
 
-`approval-queue-notify` plays the sounds of the float-ins of an open list, as
-sounds of the freedesktop theme through `canberra-gtk-play`:
+`approval-queue-notify` keeps `sounds.socket` and sound playback through
+`canberra-gtk-play` ready for planned float-in notifications (deferred to a
+follow-up change; `command_center_rune` does not send sound requests yet):
 
 | Float-in | Sound                 |
 | -------- | --------------------- |
 | small    | `audio-volume-change` |
 | large    | `dialog-warning`      |
 
-- When a float-in lands, the list requests a sound. The backend sends it to
-  `sounds.socket` in the queue folder. A list that sees the landing 1 second
-  late or later requests none.
-- The service starts the player and does not wait for it. It plays the same
-  sound of a prompt one time in 2 seconds, so two open lists give one sound.
-- One sound plays at a time. A sound that comes while another plays is
-  dropped. The service stops a player that still runs after 3 seconds.
+- When a client requests a sound on `sounds.socket` in the queue folder, the
+  service starts `canberra-gtk-play` and does not wait for it.
+- It plays the same sound of a prompt one time in 2 seconds, so two open lists
+  give one sound.
+- One sound plays at a time. A sound that comes while another plays is dropped.
+  The service stops a player that still runs after 3 seconds.
 - Without `canberra-gtk-play`, or without the theme, the journal has the
   failure and no sound plays.
 
@@ -553,8 +356,8 @@ Lines of the hook after the request, each at most 2048 bytes with the newline:
 | `{"judge":"message"}`                                             | one message of the judged conversation: no state change |
 | `{"judge":"verdict","verdict":"<word>","reason":"","summary":""}` | the verdict: `capped`, `suspicious` or `dangerous`      |
 | `{"judge":"failed"}`                                              | no verdict: the prompt is `not judged`                  |
-| `{"title_call":"pending"}`                                        | the call that writes the title runs: the title moves    |
-| `{"title_call":"failed"}`                                         | that call ended without a title: the title stops moving |
+| `{"title_call":"pending"}`                                        | the call that writes the title runs: shows `Title pending` |
+| `{"title_call":"failed"}`                                         | that call ended without a title: clears `Title pending`    |
 
 - `reason`: at most 200 characters. `summary`: at most 400 characters.
   Neither has a character of the Unicode categories Cc and Cf.
@@ -612,19 +415,20 @@ For `antigravity`, `go` omits `manual_decline`: single-call rejection leaves
 sibling tool calls independent. `dangerous` verdicts decline after
 12.5 seconds. `suspicious` verdicts stay manual.
 
-States and controls for new reviews. Fills apply only to timed declines:
+States and controls for new reviews (the action bar shows lockout and decline
+countdowns; timed decline fill bars are deferred to a follow-up change):
 
-| State                   | Until                                       | Approve             | Decline                               |
-| ----------------------- | ------------------------------------------- | ------------------- | ------------------------------------- |
-| `waiting`               | `started`, at most 2 seconds                | grey                | grey                                  |
-| `waiting for a judge`   | a slot                                      | grey                | grey; active for a `list_only` prompt |
-| `in review`             | the verdict, at most 125 seconds after `go` | grey                | grey; active for a `list_only` prompt |
-| `safe`                  | the answer                                  | active              | active                                |
-| `suspicious`            | the answer                                  | active              | active; fills in auto modes           |
-| `dangerous`             | the answer                                  | grey for 10 seconds | active; fills for 12.5 seconds        |
-| `not judged`            | the answer                                  | active              | active                                |
-| `declined by the judge` | the prompt leaves the list                  | grey                | grey                                  |
-| `approved by the judge` | the prompt leaves the list                  | grey                | grey                                  |
+| State                   | Until                                       | Approve             | Decline                                       |
+| ----------------------- | ------------------------------------------- | ------------------- | --------------------------------------------- |
+| `waiting`               | `started`, at most 2 seconds                | grey                | grey                                          |
+| `waiting for a judge`   | a slot                                      | grey                | grey; active for a `list_only` prompt         |
+| `in review`             | the verdict, at most 125 seconds after `go` | grey                | grey; active for a `list_only` prompt         |
+| `safe`                  | the answer                                  | active              | active                                        |
+| `suspicious`            | the answer                                  | active              | active; auto-declines in 65 s in auto modes   |
+| `dangerous`             | the answer                                  | grey for 10 seconds | active; auto-declines in 12.5 s               |
+| `not judged`            | the answer                                  | active              | active                                        |
+| `declined by the judge` | the prompt leaves the list                  | grey                | grey                                          |
+| `approved by the judge` | the prompt leaves the list                  | grey                | grey                                          |
 
 - `safe`: the mark of `capped`. The owner decides.
 - Auto modes: `auto` and `bypassPermissions`.
@@ -645,11 +449,12 @@ the verdict time, even when no list is open:
 
 ### Marks
 
-The state of the judge shows at the right of the title of the entry and in the
-title bar of the pane of the prompt. The mark is not bold, also over the bold
-title. A row or a title bar too narrow for the mark beside the kind and the
-tool leaves the mark out. A verdict also shows as the badge of the pane, see
-[Motion](#motion).
+Each prompt row in the queue list shows its judge label (`Waiting for review`,
+`Review in progress`, `Not reviewed`, `Safe`, `Safe, needs approval`,
+`Suspicious`, `Dangerous`, `Approved by judge` or `Declined by judge`) beside
+its kind, truncating when the row is narrow. The detail pane shows the full
+verdict card with that label, summary and reason, or `Review in progress` with
+the judge message count while a review runs.
 
 A title line of a hook before the judge can have the key `risk`, such as
 `{"title":"<text>","risk":"ok"}`. The service takes the title and ignores the
@@ -832,8 +637,8 @@ file.
 - `focus-list.js`: the KWin script of the last ping.
 - `icons/`: the icons of the tray, as an icon theme folder.
 - `pings-muted-until`: the end of a mute, in seconds since 1970.
-- `sounds.socket`: the datagram socket of `approval-queue-notify` for the
-  sounds of the float-ins. A list sends `click <id>` or `thud <id>` there.
+- `sounds.socket`: the datagram socket of `approval-queue-notify` for planned
+  float-in sound requests (`click <id>` or `thud <id>`).
 
 `$XDG_STATE_HOME/approval-queue`:
 
@@ -849,45 +654,49 @@ exists.
 
 - The build uses the target folder `$XDG_CACHE_HOME/approval-queue/target`, so
   the module folder gets no `target` folder.
-- The installer builds and checks all three programs in a staging folder before
-  stopping any service or window.
-- During the switch, the installer stops the notifier, the socket and any
-  active prompt services, returning waiting prompts to their session
-  terminals. It then moves `bin` to `bin.previous`, stops running command
-  center windows and checks for remaining locks and processes.
-- After moving the staged set into `bin`, the installer resets failed unit
-  states and starts the socket. In a graphical session, it also starts the
-  notifier and reopens the command center window when one was open before the
-  switch.
-- On failure while the queue is idle, it restores `bin.previous`, restores the
-  prior unit states and reopens any window it closed. After an interruption,
-  rerun the installer. It recovers the interrupted switch, restores the prior
-  or published set and reopens a closed window when the build fails or after
-  the next switch finishes. During a rollback, `bin.rollback` keeps the new set
-  until the last busy check passes.
+- The installer builds and checks all three programs in a staging folder,
+  moving the native window executable to `bin/native/aegis_command_center`
+  (with no alias at `bin/aegis_command_center`) before stopping any service or
+  window.
+- `install.lock` serializes installer runs and `launch.lock` coordinates the
+  launcher with directory swaps. During the switch, the installer writes a
+  versioned `switching` marker, stops the notifier, the socket and any active
+  or queued prompt services (returning waiting prompts to their session
+  terminals), stops verified running windows (`SIGTERM`, then `SIGKILL` after
+  3 s), takes exclusive `launch.lock`, moves `bin` to `bin.previous` and checks
+  for remaining locks and processes.
+- After publishing the staged set into `bin`, the installer clears unit start
+  limits and restart counters, starts the socket and (in a graphical session)
+  the `Type=exec` notifier, and verifies both units immediately and 1 second
+  later (`active`/`listening` socket; `active`/`running` notifier with
+  `NRestarts=0` and unchanged nonempty `InvocationID`).
+- After startup verification succeeds, the installer clears `switching`,
+  disposes `bin.previous`, releases `launch.lock` and reopens the window via
+  `systemd-run --user --collect "$launcher" --native` if one was open before
+  the switch.
+- On failure or interruption, rollback preserves any request accepted on the
+  new set and restores `bin.previous` and prior unit states once idle, then
+  clears `switching`, releases `launch.lock` and reopens via `--desktop`.
 
 If a command center window was not reopened automatically (such as outside a
 graphical session or from another binary path), reopen it after the update
 before sending `open` reports. An older reader can remove a state file it
 cannot parse.
 
-A session needs the hook of its harness to send its prompts. For Claude Code,
-that is `approval-queue.ts` of the `ai-prompts` module.
+A session needs a hook of its harness to write requests to
+`/run/approval-queue/request.sock`.
 
 ## Window Icon
 
-For a command center that the tray program or the desktop entry opens,
-`ghostty` starts with the application ID
-`io.github.alexaegis.aegis_command_center`. The module installs the desktop file
-of that name to `$XDG_DATA_HOME/applications`. It names the icon of the queue,
-which the module installs to `$XDG_DATA_HOME/icons` under the same name: the
-shape of the empty queue in fixed colors, so it says nothing about what waits.
-A desktop that takes the icon of a window from its desktop file shows that icon
-in place of the icon of the terminal. The desktop entry `Command Center` also
-opens the command center from the application menu. A search there for
-`approval`, `queue` or `permission` finds it too. It runs the
-`aegis_command_center` script of the module, which must be on the `PATH` of the
-desktop session.
+The native window sets its application ID to
+`io.github.alexaegis.aegis_command_center` and title to
+`aegis_command_center`. The module installs the desktop file of that ID to
+`$XDG_DATA_HOME/applications` (`Exec=aegis_command_center --desktop`,
+`Terminal=false`) and the window icon to `$XDG_DATA_HOME/icons` under the same
+name: the shape of the empty queue in fixed colors, so it says nothing about
+what waits. The desktop entry `Command Center` opens the command center from
+the application menu (searchable by `approval`, `queue` or `permission`) via
+the stowed `aegis_command_center` launcher on `PATH`.
 
 The name of the window icon is no tray icon name and no such name cut at a `-`,
 such as `approval-queue`, also with `-symbolic`. For a name that a theme does
@@ -897,23 +706,19 @@ It does so in each theme before the folder of the tray icons. An installed icon
 
 Limits:
 
-- Not tested on a desktop. `ghostty` also sends its own icon to the compositor,
-  so a part of the desktop that prefers the icon of the program, such as the
-  window switcher, can still show the icon of the terminal.
 - The icon of the window does not change with what waits, as the tray icon
-  does. `ghostty` has no option that sets the icon of its window.
-- A list that runs in another terminal window keeps the icon of that terminal.
+  does.
 
 ## Stop And Start
 
 `Quit: stop the queue` in the menu of the tray icon stops the socket, the
 service process of each waiting prompt and the tray program. No new prompt comes
 to the queue. Each waiting prompt stays in the terminal of its session. An
-open list stays open. While the socket is gone, the lower border of the list
-shows `queue stopped`. With no prompt, the right part shows the first command
-below. The backend looks for the socket file and does not connect: each
-connection starts a service process. A socket file that a crash of the user
-manager left behind counts as a running queue.
+open window stays open. While the socket is gone, the top bar shows
+`Queue stopped` with the start command below, and an empty detail pane shows
+`No requests waiting`. The backend looks for the socket file and does not
+connect: each connection starts a service process. A socket file that a crash
+of the user manager left behind counts as a running queue.
 
 The stop lasts until the tray program starts again, such as at the next login.
 Its unit starts the socket too. To start the queue before that:
@@ -968,28 +773,30 @@ prints the reply and ends the command. The third command reports an idle session
 without a reply. Send `"state":"ended"` to clear it. The fourth and fifth
 commands send and remotely dismiss a notification using millisecond timestamps.
 
-In `approval-queue`,
-`cargo build --locked --no-default-features --bin approval-queue-serve`
-builds the service alone. `cargo test --locked -p command_center_backend`
-exercises the [window contract](design.md#window-contract) without a desktop.
-`cargo test --locked --workspace` tests the request form, the files of the
-queue, whole connections, the keys of the list and what the list draws. The
-tests send events directly or run the list in a pseudo terminal through
-`setsid`. Without a controlling terminal, a resize sends no SIGWINCH.
-The terminal tests run a service process for each connection of a stand-in
-hook. They check automatic approval in two windows, key holds with and without
-the kitty keyboard protocol and key sequences from `ghostty`: repeated presses
-of Enter and a release of Enter 20 ms before focus loss.
-No test covers the bracketed paste and focus reporting modes of a real
-terminal. The tests of `approval-queue-notify` run it with stand-ins for
-`busctl` and `systemd-run`. The tests of the sounds start a stand-in for
-`canberra-gtk-play`, so no test plays a sound. The tests of the tray run it on a
-session bus of their own (`dbus-daemon`) and click its menu through D-Bus
-(`busctl`). They and the tests
-of the sound socket fail where a sandbox refuses unix sockets. No test runs
-KWin, `ghostty`, `focus_list.js`, `canberra-gtk-play` or a desktop that draws
-the icon.
+In `approval-queue`:
+
+- `cargo build --locked --no-default-features --bin approval-queue-serve`
+  builds the service alone.
+- `cargo test --locked -p command_center_backend` exercises the
+  [window contract](design.md#window-contract) without a desktop.
+- `cargo test --locked -p command_center_rune --no-default-features` tests the
+  shared native view without desktop integration.
+- `cargo test --locked -p approval-queue --features rune-devtools --test rune_projection_test --test rune_queue_test`
+  tests projected requests and disposable-queue flows in the headless Rune
+  runtime.
+- `cargo test --locked --workspace` runs the full workspace suite, including
+  request parsing, queue files, end-to-end service flows, tray activation,
+  sound socket/player checks, launcher modes and installer upgrade/rollback
+  recovery.
+
+The tests of `approval-queue-notify` run it with stand-ins for `busctl` and
+`systemd-run`. The tests of the sounds start a stand-in for
+`canberra-gtk-play`, so no test plays a sound. The tests of the tray run it on
+a session bus of their own (`dbus-daemon`) and click its menu through D-Bus
+(`busctl`). They and the tests of the sound socket fail where a sandbox refuses
+unix sockets. Automated tests do not run KWin, Wayland/X11 compositors,
+`canberra-gtk-play` or a desktop panel.
 
 To see a ping, send the request above: the icon flashes, then turns yellow.
-With high alert and no open list, a terminal with the list also opens and gets
-the focus.
+With high alert and no open list, the native command center window opens and
+gets the focus.
