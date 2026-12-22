@@ -289,6 +289,10 @@ name = "rune_projection_test"
 required-features = ["rune-devtools"]
 
 [[test]]
+name = "rune_queue_test"
+required-features = ["rune-devtools"]
+
+[[test]]
 name = "service_questions_test"
 required-features = ["tui"]
 
