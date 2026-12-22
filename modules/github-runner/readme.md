@@ -92,8 +92,8 @@ shows only at the next `sudo pont`.
 
 `3.root.systemctl.sh` enables and reloads or starts
 `aegis-runner-firewall.service`, enables and starts
-`aegis-runner-image-refresh.timer` and restarts `aegis-runner.service` if it is
-already enabled.
+`aegis-runner-image-refresh.timer` and clears failed state before restarting
+`aegis-runner.service` when it is enabled or active.
 
 `4.root.sh` runs `aegis-runner setup`, as [Setup](#setup) describes. On a
 configured host it prints `aegis-runner setup: complete` without prompts.

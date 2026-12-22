@@ -205,9 +205,115 @@ EOF
 	fi
 }
 
+test_systemctl_steps() {
+	root_ctl="$mod/3.root.systemctl.sh"
+	user_ctl="$mod/5.user.systemctl.sh"
+	ctl_dir="$tmp/ctl"
+	mkdir -p "$ctl_dir" || exit 1
+	cat <<'EOF' >"$ctl_dir/systemctl"
+#!/bin/sh
+printf '%s\n' "$*" >>"$CALLS_FILE"
+case "$*" in
+	'is-enabled --quiet aegis-runner.service') [ "${RUNNER_ENABLED:-no}" = yes ] ;;
+	'is-active --quiet aegis-runner.service') [ "${RUNNER_ACTIVE:-no}" = yes ] ;;
+	'reset-failed aegis-runner.service') [ "${RESET_FAIL:-no}" != yes ] ;;
+	'--user is-active --quiet graphical-session.target') [ "${GRAPHICAL:-no}" = yes ] ;;
+	'--user reset-failed aegis-runner-tray.service') [ "${RESET_FAIL:-no}" != yes ] ;;
+esac
+EOF
+	chmod +x "$ctl_dir/systemctl" || exit 1
+
+	calls="$ctl_dir/calls-active"
+	expected_active='enable aegis-runner-firewall.service
+reload-or-restart aegis-runner-firewall.service
+enable --now aegis-runner-image-refresh.timer
+is-enabled --quiet aegis-runner.service
+is-active --quiet aegis-runner.service
+reset-failed aegis-runner.service
+restart aegis-runner.service'
+	if PATH="$ctl_dir:/usr/bin:/bin" CALLS_FILE="$calls" RUNNER_ENABLED=no RUNNER_ACTIVE=yes sh "$root_ctl"; then
+		got=$(cat "$calls")
+		if [ "$got" = "$expected_active" ]; then
+			pass "3.root.systemctl.sh resets failed state before restarting active-while-disabled runner"
+		else
+			fail "3.root.systemctl.sh unexpected calls for active-while-disabled runner: $got"
+		fi
+	else
+		fail "3.root.systemctl.sh failed on active-while-disabled runner"
+	fi
+
+	calls="$ctl_dir/calls-enabled"
+	expected_enabled='enable aegis-runner-firewall.service
+reload-or-restart aegis-runner-firewall.service
+enable --now aegis-runner-image-refresh.timer
+is-enabled --quiet aegis-runner.service
+reset-failed aegis-runner.service
+restart aegis-runner.service'
+	if PATH="$ctl_dir:/usr/bin:/bin" CALLS_FILE="$calls" RUNNER_ENABLED=yes RUNNER_ACTIVE=no RESET_FAIL=yes sh "$root_ctl"; then
+		got=$(cat "$calls")
+		if [ "$got" = "$expected_enabled" ]; then
+			pass "3.root.systemctl.sh restarts enabled inactive runner even when reset-failed exits non-zero"
+		else
+			fail "3.root.systemctl.sh unexpected calls for enabled inactive runner: $got"
+		fi
+	else
+		fail "3.root.systemctl.sh failed on enabled inactive runner with failing reset-failed"
+	fi
+
+	calls="$ctl_dir/calls-stopped"
+	expected_stopped='enable aegis-runner-firewall.service
+reload-or-restart aegis-runner-firewall.service
+enable --now aegis-runner-image-refresh.timer
+is-enabled --quiet aegis-runner.service
+is-active --quiet aegis-runner.service'
+	if PATH="$ctl_dir:/usr/bin:/bin" CALLS_FILE="$calls" RUNNER_ENABLED=no RUNNER_ACTIVE=no sh "$root_ctl"; then
+		got=$(cat "$calls")
+		if [ "$got" = "$expected_stopped" ]; then
+			pass "3.root.systemctl.sh leaves disabled inactive runner stopped"
+		else
+			fail "3.root.systemctl.sh unexpected calls for disabled inactive runner: $got"
+		fi
+	else
+		fail "3.root.systemctl.sh failed on disabled inactive runner"
+	fi
+
+	calls="$ctl_dir/calls-tray"
+	expected_tray='--user daemon-reload
+--user enable aegis-runner-tray.service
+--user is-active --quiet graphical-session.target
+--user reset-failed aegis-runner-tray.service
+--user restart aegis-runner-tray.service'
+	if PATH="$ctl_dir:/usr/bin:/bin" CALLS_FILE="$calls" GRAPHICAL=yes RESET_FAIL=yes sh "$user_ctl"; then
+		got=$(cat "$calls")
+		if [ "$got" = "$expected_tray" ]; then
+			pass "5.user.systemctl.sh resets failed state before restarting tray in graphical session"
+		else
+			fail "5.user.systemctl.sh unexpected calls in graphical session: $got"
+		fi
+	else
+		fail "5.user.systemctl.sh failed in graphical session"
+	fi
+
+	calls="$ctl_dir/calls-tray-headless"
+	expected_tray_headless='--user daemon-reload
+--user enable aegis-runner-tray.service
+--user is-active --quiet graphical-session.target'
+	if PATH="$ctl_dir:/usr/bin:/bin" CALLS_FILE="$calls" GRAPHICAL=no sh "$user_ctl"; then
+		got=$(cat "$calls")
+		if [ "$got" = "$expected_tray_headless" ]; then
+			pass "5.user.systemctl.sh skips tray restart outside graphical session"
+		else
+			fail "5.user.systemctl.sh unexpected calls outside graphical session: $got"
+		fi
+	else
+		fail "5.user.systemctl.sh failed outside graphical session"
+	fi
+}
+
 test_check_firewall
 test_firewall_rules_and_unit
 test_polkit_rule
+test_systemctl_steps
 
 [ "$failures" -eq 0 ] || {
 	printf '%s test(s) failed\n' "$failures"
