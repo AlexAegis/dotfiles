@@ -849,19 +849,27 @@ exists.
 
 - The build uses the target folder `$XDG_CACHE_HOME/approval-queue/target`, so
   the module folder gets no `target` folder.
-- The installer builds and checks all three programs in a staging folder.
-  If the queue is busy, finish pending prompts, close the windows and run
-  `pont -fx approval-queue` again.
-- The installer stops the notifier and socket, moves `bin` to `bin.previous`
-  and checks for new requests and running programs before switching folders.
-  It restores the previous set on failure when the queue is idle. After an
-  interruption, rerun the installer. It resumes startup with the published
-  set. During a rollback, `bin.rollback` keeps that set until the last
-  check for running programs passes. If only the backup exists, the
-  installer restores it.
+- The installer builds and checks all three programs in a staging folder before
+  stopping any service or window.
+- During the switch, the installer stops the notifier, the socket and any
+  active prompt services, returning waiting prompts to their session
+  terminals. It then moves `bin` to `bin.previous`, stops running command
+  center windows and checks for remaining locks and processes.
+- After moving the staged set into `bin`, the installer resets failed unit
+  states and starts the socket. In a graphical session, it also starts the
+  notifier and reopens the command center window when one was open before the
+  switch.
+- On failure while the queue is idle, it restores `bin.previous`, restores the
+  prior unit states and reopens any window it closed. After an interruption,
+  rerun the installer. It recovers the interrupted switch, restores the prior
+  or published set and reopens a closed window when the build fails or after
+  the next switch finishes. During a rollback, `bin.rollback` keeps the new set
+  until the last busy check passes.
 
-Reopen the list after the update before sending `open` reports. An older
-reader can remove a state file it cannot parse.
+If a command center window was not reopened automatically (such as outside a
+graphical session or from another binary path), reopen it after the update
+before sending `open` reports. An older reader can remove a state file it
+cannot parse.
 
 A session needs the hook of its harness to send its prompts. For Claude Code,
 that is `approval-queue.ts` of the `ai-prompts` module.
