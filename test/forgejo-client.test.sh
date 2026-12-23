@@ -132,6 +132,26 @@ test_apply_reapply_and_pending() {
 	expect 'second apply keeps unrelated scope line' grep -qxF \
 		'@public:registry=https://registry.npmjs.org/' "$user_npmrc"
 
+	make_client_host scope-change
+	mkdir -p "$user_xdg/node" || exit 1
+	printf '%s\n' '@public:registry=https://registry.npmjs.org/' \
+		'//forge.test:3411/api/packages/packages/npm/:_authToken=kept-token' \
+		>"$user_npmrc"
+	expect_status 0 'apply with the first scope succeeds' run_client apply
+	expect 'apply writes the first scope next to the token' grep -qxF \
+		'@priv:registry=http://forge.test:3411/api/packages/packages/npm/' \
+		"$user_npmrc"
+	write_instance_env HOST_NAME=forge.test HTTP_PORT=3411 \
+		PACKAGE_OWNER=packages CARGO_REGISTRY=my-priv NPM_SCOPE=@owner-private
+	expect_status 0 'apply with a changed scope on the same URL succeeds' \
+		run_client apply
+	expect 'scope change keeps the token and unrelated scopes and drops the old scope' \
+		test "$(LC_ALL=C sort "$user_npmrc")" = \
+		"$(printf '%s\n' \
+			'//forge.test:3411/api/packages/packages/npm/:_authToken=kept-token' \
+			'@owner-private:registry=http://forge.test:3411/api/packages/packages/npm/' \
+			'@public:registry=https://registry.npmjs.org/')"
+
 	make_client_host no-npm-only-pnpm-bun
 	rm -f -- "$host_bin/npm"
 	mkdir -p "$host/no-npm-bin" || exit 1

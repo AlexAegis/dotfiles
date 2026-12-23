@@ -77,7 +77,7 @@ root:root`, optional, never overwritten by `configure` or deleted by removal).
 | `PACKAGE_OWNER`  | `packages`             | Private Forgejo organization owning npm and cargo packages                                 |
 | `MIRROR_OWNER`   | `mirrors`              | Private Forgejo organization owning mirrored repositories                                  |
 | `CARGO_REGISTRY` | `aegis`                | Cargo registry name configured in user `environment.d`                                     |
-| `NPM_SCOPE`      | `@aegis`               | Private npm scope starting with `@` (lowercase letters, digits, `-` and `_`)               |
+| `NPM_SCOPE`      | `@alexaegis-private`   | Private npm scope starting with `@` (lowercase letters, digits, `-` and `_`)               |
 | `BACKUP_DIR`     | `/var/backups/forgejo` | Dedicated absolute directory (created by `configure` at `0700 root:root`, not `/` or data) |
 
 Format:

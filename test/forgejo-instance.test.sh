@@ -107,7 +107,7 @@ test_defaults() {
 		output_has BACKUP_KEEP=14 && output_has ADMIN_NAME=AlexAegis &&
 		output_has ADMIN_EMAIL=alexaegis@pm.me &&
 		output_has PACKAGE_OWNER=packages && output_has MIRROR_OWNER=mirrors &&
-		output_has CARGO_REGISTRY=aegis && output_has NPM_SCOPE=@aegis &&
+		output_has CARGO_REGISTRY=aegis && output_has NPM_SCOPE=@alexaegis-private &&
 		output_has BACKUP_DIR=/var/backups/forgejo; then
 		pass 'example supplies all ten committed instance defaults'
 	else
