@@ -70,6 +70,33 @@ for malformed in '42 (foo) ' 'Z malformed' ''; do
 	fi
 done
 
+rc=0
+printed=$(pid_stat_state sys 2>&1) || rc=$?
+if [ "$rc" -eq 2 ] && [ -z "$printed" ]; then
+	pass "pid_stat_state fails closed and prints nothing when stat does not open"
+else
+	fail "pid_stat_state returned $rc and printed: $printed"
+fi
+
+mkdir -p "$tmp/entries" || exit 1
+: >"$tmp/entries/prompt" || exit 1
+if check_locked_dir "$tmp/entries"; then
+	pass "check_locked_dir accepts an entry without a lock"
+else
+	fail "check_locked_dir refused an entry without a lock"
+fi
+
+if [ "$(id -u)" -ne 0 ]; then
+	chmod 000 "$tmp/entries/prompt" || exit 1
+	rc=0
+	printed=$(check_locked_dir "$tmp/entries" 2>&1) || rc=$?
+	if [ "$rc" -eq 1 ] && [ "$printed" = "Queue busy or unavailable: $tmp/entries/prompt" ]; then
+		pass "check_locked_dir prints only its refusal when an entry does not open"
+	else
+		fail "check_locked_dir returned $rc and printed: $printed"
+	fi
+fi
+
 if exe_matches_window_target "$root/bin/aegis_command_center" &&
 	exe_matches_window_target "$root/bin/native/aegis_command_center" &&
 	exe_matches_window_target "$previous/aegis_command_center (deleted)" &&

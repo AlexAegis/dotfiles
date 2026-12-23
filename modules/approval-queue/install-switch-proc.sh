@@ -46,7 +46,7 @@ stat_line_dead() {
 pid_stat_state() {
 	proc=/proc/$1
 	[ -d "$proc" ] || return 1
-	stat_raw=$(tr '\n' ' ' <"$proc/stat" 2>/dev/null) || {
+	stat_raw=$(tr '\n' ' ' 2>/dev/null <"$proc/stat") || {
 		[ -d "$proc" ] || return 1
 		return 2
 	}
@@ -172,7 +172,7 @@ check_locked_dir() {
 	[ -d "$dir" ] && [ -r "$dir" ] && [ -x "$dir" ] || return 1
 	for file in "$dir"/*; do
 		[ -f "$file" ] || continue
-		flock -n -s 7 7<"$file" || {
+		flock -n -s 7 2>/dev/null 7<"$file" || {
 			queue_busy "$file"
 			return 1
 		}
@@ -233,7 +233,7 @@ check_processes_scope() {
 			queue_busy "$proc"
 			return 1
 		}
-		cmdline=$(tr '\0' '\n' <"$proc/cmdline" 2>/dev/null) || {
+		cmdline=$(tr '\0' '\n' 2>/dev/null <"$proc/cmdline") || {
 			[ -d "$proc" ] || continue
 			queue_busy "$proc"
 			return 1
