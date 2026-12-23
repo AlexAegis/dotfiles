@@ -89,8 +89,9 @@ runuser -u "$BUILD_USER" -- sh -c '
 	cd "$2"
 	export HOME="$2"
 	export TMPDIR="$4"
+	half_of_cpu_threads=$((($(nproc) + 1) / 2))
 	cmake -S "$1" -B "$2" -DCMAKE_INSTALL_PREFIX=/usr
-	cmake --build "$2" -j"$(nproc)"
+	cmake --build "$2" -j"$half_of_cpu_threads"
 	DESTDIR="$3" cmake --install "$2"
 ' _ "$BETTER_BLUR_DX_SRC_DIR" "$build_root/build" "$build_root/stage" \
 	"$build_root/tmp" || build_status=$?

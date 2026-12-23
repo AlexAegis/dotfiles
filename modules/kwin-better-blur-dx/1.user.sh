@@ -18,5 +18,7 @@ rm -rf -- build
 mkdir -p build
 cd build || exit 1
 
+half_of_cpu_threads=$((($(nproc) + 1) / 2))
+
 cmake .. -DCMAKE_INSTALL_PREFIX=/usr || exit 1
-make -j"$(nproc)" || exit 1
+make -j"$half_of_cpu_threads" || exit 1
