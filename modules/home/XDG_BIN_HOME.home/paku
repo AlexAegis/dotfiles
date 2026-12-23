@@ -38,6 +38,8 @@ if command -v aura > /dev/null; then
     as_user aura -Ay
     # Clean successful builds so a later release cannot reuse stale binaries.
     as_user env LANG=en_US.UTF-8 aura -Ayu --clean --noconfirm 2>&1 | tee "$aura_log"
+	as_user sh -c 'paccache -rk2 -c "${XDG_CACHE_HOME:-$HOME/.cache}/aura/cache"' ||
+		echo "paku: Aura cache trim failed" >&2
     # Aura can return zero even when individual packages failed to build.
     if grep -Eq 'Package failed to build|Calling the metadata server utterly failed' "$aura_log"; then
         echo "paku: AUR update incomplete; see the errors above." >&2
