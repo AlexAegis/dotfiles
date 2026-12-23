@@ -13,7 +13,7 @@
        {
          "src": ["autogroup:member"],
          "dst": ["autogroup:self"],
-         "ip": ["tcp:3300"]
+         "ip": ["tcp:443", "tcp:3300"]
        }
      ]
    }
@@ -34,6 +34,12 @@
 
 ```sh
 sudo tailscale serve --https=3300 http://127.0.0.1:3300
+```
+
+For a local server with its own certificate, pass the connection on unchanged:
+
+```sh
+sudo tailscale serve --bg --tcp=443 tcp://127.0.0.1:443
 ```
 
 `--bg` keeps the proxy running across reboots.
