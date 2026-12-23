@@ -143,6 +143,11 @@ test_tray_unit() {
 		"RestrictSUIDSGID=yes" \
 		"SystemCallArchitectures=native" \
 		"CapabilityBoundingSet="
+	if [ "$(awk '/^\[/ { section = $0 } section == "[Unit]"' "$unit" | grep -c '^StartLimitIntervalSec=60$')" -eq 1 ]; then
+		pass "aegis-runner-tray.service ends the restarts of a tray that cannot start"
+	else
+		fail "aegis-runner-tray.service restarts a tray that cannot start without a limit"
+	fi
 }
 
 line_of() {
