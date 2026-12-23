@@ -300,9 +300,8 @@ Mutating operations share one `flock` on `/run/aegis-forgejo.lock`
   during `remove.sh`).
 - `aegis-forgejo backup` and `aegis-forgejo mirror-sync` start their unit
   without taking the lock themselves so they cannot deadlock with its script.
-  Both compare `InvocationID` before and after `systemctl start` (tracking
-  lookup failure separately) so they never print stale logs on failure and emit
-  an explicit result on success.
+  Both use `systemctl start --verbose`, which prints the log of the unit from
+  the start of the job to its end.
 - `restore.sh` invokes `configure.sh` and `service.sh` directly under the
   dispatcher's lock instead of re-invoking `aegis-forgejo`.
 - `lock.sh` honors a systemd `OpenFile=` descriptor (`LISTEN_PID`, `LISTEN_FDS`
@@ -429,9 +428,9 @@ desktop notification daemon.
 
 `mirror-sync.sh` runs in `aegis-forgejo-mirror-sync.service` (`Type=oneshot`).
 `mirror-sync.sh --only <name>` runs the same script as root under the
-dispatcher's lock for one repository. The two runs differ only in the
-credential source and in who takes the lock. `--only` also skips the reports
-about organizations and other repositories.
+dispatcher's lock for one repository. The two runs differ in the credential
+source, in who takes the lock and in the wait for GitHub. `--only` also skips
+the reports about organizations and other repositories.
 
 Service identity: the script talks to the network and parses remote responses,
 so the unit uses `DynamicUser=`. systemd passes both credentials through
@@ -450,13 +449,24 @@ Lists:
 - Organization memberships come from `GET /user/memberships/orgs`.
   `GET /user/orgs` returns an empty list for every fine-grained token.
 
-Migration: `POST /api/v1/repos/migrate` blocks until the clone is complete, so
-its timeout is one hour. Forgejo continues the clone when the client
-disconnects, so the result of the call does not show the final state. The script
-therefore reads the Forgejo list again after the migrations and reports each
-repository that is still absent. A failed call counts as a fault in any case.
-The request has no prune setting, which keeps the Forgejo default of pruning
-deleted refs.
+Migration: up to four workers run at the same time. Each worker reads the whole
+list of missing mirrors and takes the next unclaimed entry, so one large
+repository does not stop the others. A claim is a file that the worker creates
+under `set -C`, which fails if the file exists. `mkdir` of uutils 0.8 is not a
+safe claim, because it can succeed for two workers. A worker with a failed
+migration exits 1, which the script counts as a fault.
+
+`POST /api/v1/repos/migrate` blocks until the clone is complete, so its timeout
+is one hour. Forgejo continues the clone when the client disconnects, so the
+result of the call does not show the final state. The script therefore reads the
+Forgejo list again after the migrations and reports each repository that is
+still absent. A failed call counts as a fault in any case. The request has no
+prune setting, which keeps the Forgejo default of pruning deleted refs.
+
+Unreachable GitHub: a run of the unit repeats the credential check every 5
+seconds for up to 5 minutes while its result is `unknown`.
+`network-online.target` covers only the boot. After a resume from suspend, the
+timer can fire before the network is back. `--only` does not wait.
 
 Killed migration: a server that stops during a migration leaves a repository
 with `mirror: true` and an empty `mirror_interval`, because Forgejo inserts the
@@ -541,10 +551,12 @@ backups, restores or offline updates where the next boot loads the new binary.
 - `AEGIS_FORGEJO_TEST_API_URL`: overrides the local Forgejo API base URL
   (effective only alongside `AEGIS_FORGEJO_TEST_ROOT`).
 - `AEGIS_FORGEJO_TEST_PAGE_SIZE`, `AEGIS_FORGEJO_TEST_GITHUB_PAGE_SIZE`,
-  `AEGIS_FORGEJO_TEST_GITHUB_API_URL`, `AEGIS_FORGEJO_TEST_MIGRATE_SERVICE` and
-  `AEGIS_FORGEJO_TEST_MIRROR_WAIT_SECONDS`: override the page sizes, the GitHub
-  API base URL, the `service` value of the migrate request and the wait for a
-  requested sync (effective only alongside `AEGIS_FORGEJO_TEST_ROOT`).
+  `AEGIS_FORGEJO_TEST_GITHUB_API_URL`, `AEGIS_FORGEJO_TEST_MIGRATE_SERVICE`,
+  `AEGIS_FORGEJO_TEST_MIRROR_WAIT_SECONDS` and
+  `AEGIS_FORGEJO_TEST_GITHUB_WAIT_SECONDS`: override the page sizes, the GitHub
+  API base URL, the `service` value of the migrate request, the wait for a
+  requested sync and the wait for GitHub (effective only alongside
+  `AEGIS_FORGEJO_TEST_ROOT`).
 
 All variables are ignored when effective UID is 0. Because `pont` forwards
 caller environment variables into root steps, ignoring test overrides as root

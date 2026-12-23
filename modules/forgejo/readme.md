@@ -128,10 +128,10 @@ All `aegis-forgejo` commands require root. `aegis-forgejo-client` and
 | `aegis-forgejo token <publish\|read>`       | Generates a personal access token (`write:package` or `read:package`) on stdout               | Configuration or admin account is invalid, or token generation fails                               |
 | `aegis-forgejo password`                    | Prompts twice without echo at a terminal and updates the admin password through the admin API | Stdin is not a terminal, entries differ or are empty, API credential is invalid or request fails   |
 | `aegis-forgejo status`                      | Read-only check printing `valid`, `invalid`, `not set` or `unknown` for each managed item     | Any item is not `valid`                                                                            |
-| `aegis-forgejo backup`                      | Starts `aegis-forgejo-backup.service`, waits for completion and prints its journal output     | Backup unit fails (prints run logs to stderr)                                                      |
+| `aegis-forgejo backup`                      | Starts `aegis-forgejo-backup.service` and prints its log until it ends                        | Backup unit fails                                                                                  |
 | `aegis-forgejo restore <archive>`           | Validates archive, extracts beside targets, swaps directories, configures and starts services | Archive fails validation, target is a mount point or any restore step fails                        |
 | `aegis-forgejo restore --verify <archive>`  | Extracts archive into a temporary directory under `BACKUP_DIR` and checks DB, blobs and repos | Validation fails, `BACKUP_DIR` is unset or DB, package checksum or `git fsck` fails                |
-| `aegis-forgejo mirror-sync`                 | Starts `aegis-forgejo-mirror-sync.service`, waits for completion and prints its journal       | A credential file is missing or the unit fails (see [GitHub Mirrors](#github-mirrors))             |
+| `aegis-forgejo mirror-sync`                 | Starts `aegis-forgejo-mirror-sync.service` and prints its log until it ends                   | A credential file is missing or the unit fails (see [GitHub Mirrors](#github-mirrors))             |
 | `aegis-forgejo mirror-sync --only <name>`   | Creates or checks the mirror of one GitHub repository without the unit                        | The repository is not owned by the token's account or its mirror has a fault                       |
 | `aegis-forgejo export <directory>`          | Exports all npm and cargo package files of `PACKAGE_OWNER` with `manifest.json`               | `ADMIN_NAME`, `PACKAGE_OWNER` or API credential is invalid, or download/checksum fails             |
 | `aegis-forgejo-client apply [--auto-login]` | Writes `environment.d/60-aegis-forgejo.conf`, scoped npm registry and optional missing tokens | `instance.env` is invalid, guard trips, `npmrc` is a symlink or auto-login token minting fails     |
@@ -263,10 +263,11 @@ sudo aegis-forgejo password
 ## GitHub Mirrors
 
 `aegis-forgejo-mirror-sync.timer` runs `aegis-forgejo-mirror-sync.service` daily
-at `05:00` with `Persistent=true`. The service keeps one private pull mirror
-under `MIRROR_OWNER` for each repository owned by the GitHub account, with wiki
-and LFS objects. Archived repositories and forks are included. Forgejo itself
-syncs each mirror every 8 hours.
+at `05:00` with `Persistent=true` (missed runs start after the next boot). The
+service waits up to 5 minutes for GitHub, such as after a resume from suspend.
+It keeps one private pull mirror under `MIRROR_OWNER` for each repository owned
+by the GitHub account, with wiki and LFS objects. Archived repositories and
+forks are included. Forgejo itself syncs each mirror every 8 hours.
 
 Set up:
 
@@ -284,9 +285,13 @@ Set up:
    sudo aegis-forgejo mirror-sync
    ```
 
-The first full run downloads every repository and prints its report at the end.
-`journalctl -fu aegis-forgejo-mirror-sync.service` shows its progress. Until the
-token is stored, the service fails each day, `status` reports the
+The first full run downloads every repository, four at a time. `mirror-sync`
+prints the log of the service while it runs, with a line such as
+`Mirroring 12/96: <name>` at the start of each download. Ctrl+C ends only the
+display. The service continues. For a run that the timer started,
+`journalctl -fu aegis-forgejo-mirror-sync.service` shows the same log.
+
+Until the token is stored, the service fails each day, `status` reports the
 `mirror-sync` stamp as invalid and `aegis-forgejo-health` sends its alert.
 
 Each run lists all GitHub repositories, stops without changes when that list is
@@ -511,8 +516,8 @@ cargo tokens and the `forgejo`, `libnotify` and `jq` packages.
 `make test` runs all shell tests, including `test/forgejo-*.test.sh`.
 `make test-forgejo` runs only the Forgejo suite. Unit tests install the module
 into a scratch root with stubbed `systemctl`, `systemd-tmpfiles`,
-`systemd-creds`, `curl`, `journalctl`, `notify-send`, `forgejo`, `npm`, `pnpm`,
-`bun` and `cargo`. They must run as a non-root user.
+`systemd-creds`, `curl`, `notify-send`, `forgejo`, `npm`, `pnpm`, `bun` and
+`cargo`. They must run as a non-root user.
 
 `test/forgejo-binary.test.sh` runs a real `forgejo` binary against the rendered
 `app.ini`. It runs interactive `setup` over a PTY (setting the initial admin
