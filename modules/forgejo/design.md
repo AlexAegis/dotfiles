@@ -5,7 +5,7 @@
 Run one local Forgejo instance using the Arch `forgejo` package, systemd unit,
 service user and data directory as packaged. This module manages instance
 configuration, setup, tokens, passwords, user client configuration, package
-exports, backups, restores and health checks.
+exports, GitHub mirrors, backups, restores and health checks.
 
 Out of scope: remote access, TLS, SSH and Forgejo Actions.
 
@@ -22,9 +22,9 @@ Out of scope: remote access, TLS, SSH and Forgejo Actions.
 - Task scripts: `configure.sh`, `instance-file.sh`, `secrets.sh`,
   `render-app-ini.sh`, `hosts-line.sh`, `service.sh`, `setup.sh`, `token.sh`,
   `password.sh`, `status.sh`, `backup.sh`, `resume.sh`, `restore.sh`,
-  `export.sh` and `write-stamp.sh`. `instance-file.sh`, `secrets.sh`,
-  `render-app-ini.sh` and `hosts-line.sh` accept `--check` for read-only
-  verification.
+  `mirror-sync.sh`, `export.sh` and `write-stamp.sh`. `instance-file.sh`,
+  `secrets.sh`, `render-app-ini.sh` and `hosts-line.sh` accept `--check` for
+  read-only verification.
 - Python tools: `resources/export.py` (exports npm and cargo package files with
   SHA-256 verification and `manifest.json`) and `resources/crate-publish.py`
   (uploads `.crate` archives through the cargo web API).
@@ -34,14 +34,16 @@ Out of scope: remote access, TLS, SSH and Forgejo Actions.
   parser and validator), `lock.sh` (non-blocking, waiting and passed-FD
   `flock`), `stamp.sh` (36-hour stamp freshness), `api.sh` (Forgejo CLI runner,
   `systemd-creds` reader and writer, authenticated `curl` calls and three-state
-  checks), `password-lib.sh` (TTY password prompting and admin API password
+  checks), `github-lib.sh` (GitHub API calls and GitHub credential checks),
+  `password-lib.sh` (hidden TTY input, password prompting and admin API password
   updates), `client-lib.sh` (user `npmrc`, `environment.d` and `bunfig.toml`
   helpers) and `client-auth.sh` (user npm and cargo credential detection and
   publish token minting).
 - Data lists and units: `manifest` (installed files, read exclusively by
   `manifest.sh`), `units` (managed system units and stamp names, read by
   `service.sh`, `status.sh`, `remove.sh` and `aegis-forgejo-health`), system
-  units (`aegis-forgejo-backup.{service,timer}`) and user units under
+  units (`aegis-forgejo-backup.{service,timer}` and
+  `aegis-forgejo-mirror-sync.{service,timer}`) and user units under
   `resources/user/` (`aegis-forgejo-health.{service,timer}`).
 - `resources/manifest.sh` (invoked by `1.root.sh`, `1.root.sh.condition` and
   `remove.sh`), `resources/remove.sh` (invoked by `r2.root.sh`) and
@@ -67,6 +69,10 @@ validates its own preconditions:
   organization.
 - `password` refuses to run without a terminal, when the API credential is not
   valid or when the two entered passwords differ.
+- `mirror-sync` refuses to start its unit while a credential file is missing,
+  because systemd reports that failure outside the journal of the run.
+  `mirror-sync.sh` waits for `/api/healthz` and requires both credentials to be
+  `valid`.
 - `health-timer.sh enable` refuses to run if either installed user unit file
   (`aegis-forgejo-health.service` or `.timer`) is missing.
 
@@ -135,14 +141,21 @@ write `/var/log/forgejo` with the same `[log]` settings as the packaged
   `setup.sh`). `setup.sh` always creates the admin user with
   `--random-password` first and applies an optional interactive password
   afterward through the admin API so the password never appears in `argv`.
+- `mirror-sync.sh` puts the GitHub token into the body of the migrate request
+  with `jq --rawfile` and withholds any Forgejo error message that contains it.
 - The Forgejo API credential is stored host-encrypted at
   `/etc/credstore.encrypted/aegis-forgejo-api` (`0400 root:root`, credential
-  name `forgejo-api`). Root CLI commands (`setup`, `status`, `password` and
-  `export`) pass the default `credstore` source to `api.sh`, decrypting only
-  the on-disk credential with `systemd-creds decrypt` so ambient
-  `CREDENTIALS_DIRECTORY` values cannot override them. Systemd services using
-  `LoadCredentialEncrypted=` select the explicit `unit` source to read
-  `$CREDENTIALS_DIRECTORY/<name>`.
+  name `forgejo-api`). Root CLI commands (`setup`, `status`, `password`,
+  `export` and `mirror-sync --only`) pass the default `credstore` source to
+  `api.sh`, decrypting only the on-disk credential with `systemd-creds decrypt`
+  so ambient `CREDENTIALS_DIRECTORY` values cannot override them. Systemd
+  services using `LoadCredentialEncrypted=` select the explicit `unit` source to
+  read `$CREDENTIALS_DIRECTORY/<name>`.
+- The GitHub token follows the same scheme at
+  `/etc/credstore.encrypted/aegis-forgejo-github` (credential name
+  `forgejo-github`). A read-only fine-grained token without expiration needs no
+  rotation code. The content check of the mirror sync reports the private
+  mirrors after a revocation.
 
 ## Three-State Checks And Setup
 
@@ -156,7 +169,8 @@ Remote and CLI checks in `api.sh` return one of three states:
   in `status`).
 - `invalid`: the server, database or CLI confirmed the artifact is missing or
   rejected (`401`/`403` or decrypt failure for the API credential, `404` for an
-  organization, absent database or admin row). Organizations present with
+  organization, absent database or admin row, `401`/`403` or decrypt failure
+  for the GitHub credential). Organizations present with
   non-private visibility report `not_private` (`invalid` in `status`, explicit
   error in `setup`).
 - `unknown`: transport failure, timeout, `5xx`, non-JSON body, unreadable
@@ -165,6 +179,10 @@ Remote and CLI checks in `api.sh` return one of three states:
 `setup.sh` creates a replacement artifact only on `invalid`. It stops on an
 `unknown` result, keeping artifacts created by earlier steps. An `unknown`
 result for an existing credential does not trigger replacement.
+
+The GitHub credential is the last step, so an unreachable GitHub does not keep
+`setup` from creating the local artifacts and setting the initial password. An
+entered token is stored only after GitHub accepted it.
 
 `status.sh` runs without holding the lock and never invokes `forgejo` CLI
 commands that initialize or write SQLite state. When `/api/v1/user` confirms
@@ -270,20 +288,21 @@ Mutating operations share one `flock` on `/run/aegis-forgejo.lock`
 (`0600 root:root`):
 
 - Interactive CLI commands (`configure`, `service`, `setup`, `token`,
-  `password`, `restore` and `remove.sh`) use non-blocking `flock -n` and exit 1
-  immediately when busy. `token` locks because the Forgejo CLI writes directly
-  to the SQLite database that backup archives as files.
-- Timer jobs (`backup.sh` and `resume.sh`) use a 30-minute lock wait so a
-  nightly run waits for administrative commands instead of failing right away.
-  `backup.sh` restarts an enabled `forgejo.service` before pruning or releasing
-  the lock. `ExecStopPost=resume.sh` (`TimeoutStopSec=35min`) checks enablement
-  before and during 1-second `flock` ticks so it exits immediately when
-  `forgejo.service` is disabled (such as during `remove.sh`).
-- `aegis-forgejo backup` starts `aegis-forgejo-backup.service` without taking
-  the lock itself so it cannot deadlock with `backup.sh`. It compares
-  `InvocationID` before and after `systemctl start` (tracking lookup failure
-  separately) so it never prints stale logs on failure and emits an explicit
-  result on success.
+  `password`, `restore`, `mirror-sync --only` and `remove.sh`) use non-blocking
+  `flock -n` and exit 1 immediately when busy. `token` locks because the Forgejo
+  CLI writes directly to the SQLite database that backup archives as files.
+- Timer jobs (`backup.sh`, `resume.sh` and `mirror-sync.sh`) use a 30-minute
+  lock wait so a scheduled run waits for administrative commands instead of
+  failing right away. `backup.sh` restarts an enabled `forgejo.service` before
+  pruning or releasing the lock. `ExecStopPost=resume.sh`
+  (`TimeoutStopSec=35min`) checks enablement before and during 1-second `flock`
+  ticks so it exits immediately when `forgejo.service` is disabled (such as
+  during `remove.sh`).
+- `aegis-forgejo backup` and `aegis-forgejo mirror-sync` start their unit
+  without taking the lock themselves so they cannot deadlock with its script.
+  Both compare `InvocationID` before and after `systemctl start` (tracking
+  lookup failure separately) so they never print stale logs on failure and emit
+  an explicit result on success.
 - `restore.sh` invokes `configure.sh` and `service.sh` directly under the
   dispatcher's lock instead of re-invoking `aegis-forgejo`.
 - `lock.sh` honors a systemd `OpenFile=` descriptor (`LISTEN_PID`, `LISTEN_FDS`
@@ -332,10 +351,11 @@ overwritten by `configure` or deleted by `remove.sh`).
   `configure.sh --restore` so host moves complete even when an archived
   `BACKUP_DIR` points to an old-host path not yet updated for the new host.
   `aegis-forgejo-client` validates core and client keys
-  (`aegis_forgejo_load_client_instance`) so root-only parent directories on
-  `BACKUP_DIR` do not block user commands. `status`, `setup`, `token`,
-  `password`, `export`, `backup.sh` and `restore --verify` validate every key
-  (`aegis_forgejo_load_instance`).
+  (`aegis_forgejo_load_client_instance`) and `mirror-sync.sh` validates core and
+  mirror keys (`aegis_forgejo_load_mirror_instance`) so root-only parent
+  directories on `BACKUP_DIR` do not block unprivileged readers. `status`,
+  `setup`, `token`, `password`, `export`, `backup.sh` and `restore --verify`
+  validate every key (`aegis_forgejo_load_instance`).
 - Configuration files are parsed line by line instead of sourced, preventing
   code execution. Unknown keys fail validation.
 - Ports below 1024 are rejected because the packaged systemd unit has no
@@ -405,6 +425,61 @@ Health alerts: `aegis-forgejo-health` checks `systemctl is-active` for
 user session (`After=graphical-session.target`) so `notify-send` reaches the
 desktop notification daemon.
 
+## GitHub Mirrors
+
+`mirror-sync.sh` runs in `aegis-forgejo-mirror-sync.service` (`Type=oneshot`).
+`mirror-sync.sh --only <name>` runs the same script as root under the
+dispatcher's lock for one repository. The two runs differ only in the
+credential source and in who takes the lock. `--only` also skips the reports
+about organizations and other repositories.
+
+Service identity: the script talks to the network and parses remote responses,
+so the unit uses `DynamicUser=`. systemd passes both credentials through
+`LoadCredentialEncrypted=` and the open lock file through `OpenFile=`.
+`ExecStartPost=` has the `+` prefix because only root can write the stamp
+directory.
+
+Lists:
+
+- Both lists are read page by page until an empty page. A page shorter than the
+  requested size does not end the list.
+- The GitHub list is complete and validated before the first change. An
+  unexpected name, owner or clone URL stops the run, because these values become
+  parts of URLs.
+- Names are compared without regard to case, as both servers treat them.
+- Organization memberships come from `GET /user/memberships/orgs`.
+  `GET /user/orgs` returns an empty list for every fine-grained token.
+
+Migration: `POST /api/v1/repos/migrate` blocks until the clone is complete, so
+its timeout is one hour. Forgejo continues the clone when the client
+disconnects, so the result of the call does not show the final state. The script
+therefore reads the Forgejo list again after the migrations and reports each
+repository that is still absent. A failed call counts as a fault in any case.
+The request has no prune setting, which keeps the Forgejo default of pruning
+deleted refs.
+
+Killed migration: a server that stops during a migration leaves a repository
+with `mirror: true` and an empty `mirror_interval`, because Forgejo inserts the
+mirror record last. The sync reports it at once, also after a recent push and
+when the branches are already complete.
+
+Content check:
+
+- Compared value: head commit of the default branch on both servers.
+  `mirror_updated` is not used because Forgejo also sets it after a failed sync.
+  An absent branch on both servers counts as equal (empty repository). A head
+  that is not a SHA-1 or SHA-256 commit ID counts as unreadable.
+- Only repositories whose last push is older than 12 hours are compared. The
+  limit is the 8-hour sync interval of Forgejo plus a margin.
+- A powered-off host or the nightly backup can delay a scheduled sync beyond
+  that limit. The script therefore requests a sync for each differing mirror and
+  compares again for up to 5 minutes before it reports the mirror as behind.
+  While it waits, it reads only the mirrors. GitHub heads are read again once at
+  the end, so a push during the wait causes no false report.
+
+The sync never deletes a repository. A mirror whose source is gone is the copy
+that the mirror exists for, so it is reported without a failure.
+
 ## Package Export And Migration
 
 `export.py` reads the API token from stdin or `--token-file`, paginates
@@ -450,22 +525,28 @@ backups, restores or offline updates where the next boot loads the new binary.
 
 ## Test Overrides
 
-`paths.sh` honors six environment overrides:
+`paths.sh` honors these environment overrides:
 
 - `AEGIS_FORGEJO_TEST_ROOT`: prefixes all managed paths and substitutes the
   current user and group for `root` and `forgejo`.
 - `AEGIS_FORGEJO_TEST_HEALTH_WAIT_SECONDS`: overrides the `/api/healthz`
   timeout (effective only alongside `AEGIS_FORGEJO_TEST_ROOT`).
-- `AEGIS_FORGEJO_TEST_LOCK_WAIT_SECONDS`: overrides the backup, resume and
-  client lock wait timeouts (effective only with `AEGIS_FORGEJO_TEST_ROOT`).
+- `AEGIS_FORGEJO_TEST_LOCK_WAIT_SECONDS`: overrides the backup, resume, mirror
+  sync and client lock wait timeouts (effective only with
+  `AEGIS_FORGEJO_TEST_ROOT`).
 - `AEGIS_FORGEJO_TEST_STAMP_MAX_AGE_SECONDS`: overrides the stamp freshness
   threshold (effective only alongside `AEGIS_FORGEJO_TEST_ROOT`).
 - `AEGIS_FORGEJO_TEST_API_TIMEOUT_SECONDS`: overrides the API `curl` timeout
   (effective only alongside `AEGIS_FORGEJO_TEST_ROOT`).
 - `AEGIS_FORGEJO_TEST_API_URL`: overrides the local Forgejo API base URL
   (effective only alongside `AEGIS_FORGEJO_TEST_ROOT`).
+- `AEGIS_FORGEJO_TEST_PAGE_SIZE`, `AEGIS_FORGEJO_TEST_GITHUB_PAGE_SIZE`,
+  `AEGIS_FORGEJO_TEST_GITHUB_API_URL`, `AEGIS_FORGEJO_TEST_MIGRATE_SERVICE` and
+  `AEGIS_FORGEJO_TEST_MIRROR_WAIT_SECONDS`: override the page sizes, the GitHub
+  API base URL, the `service` value of the migrate request and the wait for a
+  requested sync (effective only alongside `AEGIS_FORGEJO_TEST_ROOT`).
 
-All six variables are ignored when effective UID is 0. Because `pont` forwards
+All variables are ignored when effective UID is 0. Because `pont` forwards
 caller environment variables into root steps, ignoring test overrides as root
 prevents redirecting live system operations into a test path. Tests therefore
 refuse to run as root.

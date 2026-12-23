@@ -4,8 +4,9 @@ Local Forgejo instance running as the Arch `forgejo` system service with its
 packaged unit and user. This module generates `/etc/forgejo/app.ini` and secret
 files so Forgejo binds only to `127.0.0.1`, disables open registration and
 requires sign-in to view. It manages instance setup, personal tokens, web
-passwords, user client configuration, package exports, nightly backups, archive
-verification, restore and daily desktop health alerts.
+passwords, user client configuration, package exports, mirrors of GitHub
+repositories, nightly backups, archive verification, restore and daily desktop
+health alerts.
 
 See [design.md](design.md) for architecture and implementation notes.
 
@@ -34,9 +35,9 @@ Steps:
 5. `4.user.systemctl.sh`: runs `resources/health-timer.sh enable` to enable and
    start `aegis-forgejo-health.timer` in the user systemd session.
 6. `5.root.sh`: runs `aegis-forgejo setup` (interactive on a terminal, prompting
-   for an optional admin web password when creating the admin user. Falls back
-   to non-interactive mode without a terminal or when
-   `AEGIS_FORGEJO_NO_PROMPT=1`).
+   for an optional admin web password when creating the admin user and for a
+   missing or rejected GitHub token. Falls back to non-interactive mode without
+   a terminal or when `AEGIS_FORGEJO_NO_PROMPT=1`).
 7. `6.user.sh`: runs `aegis-forgejo-client apply --auto-login`.
 
 Because `pont` continues running later steps after a failure, each command
@@ -53,7 +54,7 @@ Installed files:
 | `/usr/local/share/aegis-forgejo/`                          | `app.ini.in`, `instance.env.example`, `units`, installed `manifest` and `manifest.sha256` |
 | `/etc/tmpfiles.d/aegis-forgejo.conf`                       | State directory and lock file definition                                                  |
 | `/etc/pacman.d/hooks/90-aegis-forgejo-restart.hook`        | Post-upgrade restart hook                                                                 |
-| `/etc/systemd/system/aegis-forgejo-backup.{service,timer}` | Nightly backup oneshot unit and timer                                                     |
+| `/etc/systemd/system/aegis-forgejo-*.{service,timer}`      | Nightly backup and daily mirror sync oneshot units and timers                             |
 | `/etc/systemd/user/aegis-forgejo-health.{service,timer}`   | Daily desktop health check user unit and timer                                            |
 
 Files removed from `resources/manifest` are deleted on the next install.
@@ -123,13 +124,15 @@ All `aegis-forgejo` commands require root. `aegis-forgejo-client` and
 | `aegis-forgejo configure`                   | Runs the configuration steps below in order, stopping on first failure                        | Template or example file is missing, or any step fails                                             |
 | `aegis-forgejo configure --check`           | Read-only check of `instance.env`, rendered `app.ini` and secret files                        | `instance.env` or `app.ini` is missing or outdated, or any secret file is missing or empty         |
 | `aegis-forgejo service`                     | Reloads units, starts or restarts `forgejo.service`, waits up to 2 minutes and enables timers | `configure --check` fails, `/api/healthz` times out or enabling a unit fails                       |
-| `aegis-forgejo setup [--no-prompt]`         | Creates missing admin user, API credential, private orgs and optional interactive password    | `configure --check` fails, `/api/healthz` times out, a check is `unknown` or creation fails        |
+| `aegis-forgejo setup [--no-prompt]`         | Creates missing admin user, API and GitHub credentials, private orgs and optional password    | `configure --check` fails, `/api/healthz` times out, a check is `unknown` or creation fails        |
 | `aegis-forgejo token <publish\|read>`       | Generates a personal access token (`write:package` or `read:package`) on stdout               | Configuration or admin account is invalid, or token generation fails                               |
 | `aegis-forgejo password`                    | Prompts twice without echo at a terminal and updates the admin password through the admin API | Stdin is not a terminal, entries differ or are empty, API credential is invalid or request fails   |
 | `aegis-forgejo status`                      | Read-only check printing `valid`, `invalid`, `not set` or `unknown` for each managed item     | Any item is not `valid`                                                                            |
 | `aegis-forgejo backup`                      | Starts `aegis-forgejo-backup.service`, waits for completion and prints its journal output     | Backup unit fails (prints run logs to stderr)                                                      |
 | `aegis-forgejo restore <archive>`           | Validates archive, extracts beside targets, swaps directories, configures and starts services | Archive fails validation, target is a mount point or any restore step fails                        |
 | `aegis-forgejo restore --verify <archive>`  | Extracts archive into a temporary directory under `BACKUP_DIR` and checks DB, blobs and repos | Validation fails, `BACKUP_DIR` is unset or DB, package checksum or `git fsck` fails                |
+| `aegis-forgejo mirror-sync`                 | Starts `aegis-forgejo-mirror-sync.service`, waits for completion and prints its journal       | A credential file is missing or the unit fails (see [GitHub Mirrors](#github-mirrors))             |
+| `aegis-forgejo mirror-sync --only <name>`   | Creates or checks the mirror of one GitHub repository without the unit                        | The repository is not owned by the token's account or its mirror has a fault                       |
 | `aegis-forgejo export <directory>`          | Exports all npm and cargo package files of `PACKAGE_OWNER` with `manifest.json`               | `ADMIN_NAME`, `PACKAGE_OWNER` or API credential is invalid, or download/checksum fails             |
 | `aegis-forgejo-client apply [--auto-login]` | Writes `environment.d/60-aegis-forgejo.conf`, scoped npm registry and optional missing tokens | `instance.env` is invalid, guard trips, `npmrc` is a symlink or auto-login token minting fails     |
 | `aegis-forgejo-client login`                | Reads a token on stdin and configures `cargo login` and `0600` npm `_authToken`               | Required keys or `60-aegis-forgejo.conf` are missing/outdated, token is invalid or login fails     |
@@ -165,7 +168,8 @@ file from `resources/app.ini.in`.
 file or `/usr/bin/forgejo` changed since the service started (checked using file
 `ctime` so package upgrades trigger a restart). When `forgejo.service` responds
 on `/api/healthz`, `service` enables and starts the remaining enabled units
-listed in `units` (`aegis-forgejo-backup.timer`).
+listed in `units` (`aegis-forgejo-backup.timer` and
+`aegis-forgejo-mirror-sync.timer`).
 
 `setup` checks each item before creating it:
 
@@ -184,6 +188,14 @@ listed in `units` (`aegis-forgejo-backup.timer`).
    applies it through the admin API. If Forgejo rejects the password (HTTP 400
    or 422), `setup` prints the reason and prompts again. Repeat runs skip the
    prompt.
+5. GitHub credential (`/etc/credstore.encrypted/aegis-forgejo-github`,
+   `0400 root`): when it is missing, cannot be decrypted or is rejected by
+   GitHub (HTTP 401 or 403), an interactive `setup` prompts without echo for a
+   token, verifies it with GitHub and encrypts it with
+   `systemd-creds encrypt --name=forgejo-github`. Pressing Enter or running
+   without a prompt prints a `pending:` line and exits 0. When GitHub does not
+   answer, `setup` exits 1 and keeps the stored credential. Items created by the
+   earlier steps stay.
 
 `status` checks:
 
@@ -191,6 +203,7 @@ listed in `units` (`aegis-forgejo-backup.timer`).
 - `state directory` (`0755 root:root`) and `lock file` (`0600 root:root`)
 - `secrets`, `app.ini` and `hosts entry`
 - `admin user`, `api credential`, `package owner` and `mirror owner`
+- `github credential` (decrypts and is accepted by GitHub)
 - `archives` (`BACKUP_DIR` mode `0700 root:root`, at least one
   `forgejo-<stamp>.tar.zst` file and all matching archives `0600 root:root`)
 - `installed files` (verified against `manifest.sha256`)
@@ -201,10 +214,10 @@ listed in `units` (`aegis-forgejo-backup.timer`).
 If the installed `units` file is missing, `status` reports `invalid: unit list`
 instead of per-unit and stamp lines.
 
-`configure`, `service`, `setup`, `token`, `password`, `restore` and `remove.sh`
-lock `/run/aegis-forgejo.lock` without blocking. A concurrent run exits 1
-immediately. Timer jobs (`backup.sh`) wait up to 30 minutes for the same lock
-before exiting 1.
+`configure`, `service`, `setup`, `token`, `password`, `restore`,
+`mirror-sync --only` and `remove.sh` lock `/run/aegis-forgejo.lock` without
+blocking. A concurrent run exits 1 immediately. Timer jobs (`backup.sh` and
+`mirror-sync.sh`) wait up to 30 minutes for the same lock before exiting 1.
 
 ## Tokens, Client Setup And Web Login
 
@@ -246,6 +259,62 @@ time:
 ```sh
 sudo aegis-forgejo password
 ```
+
+## GitHub Mirrors
+
+`aegis-forgejo-mirror-sync.timer` runs `aegis-forgejo-mirror-sync.service` daily
+at `05:00` with `Persistent=true`. The service keeps one private pull mirror
+under `MIRROR_OWNER` for each repository owned by the GitHub account, with wiki
+and LFS objects. Archived repositories and forks are included. Forgejo itself
+syncs each mirror every 8 hours.
+
+Set up:
+
+1. Create a fine-grained personal access token on GitHub with these settings:
+   - Resource owner: the account whose repositories are mirrored
+   - Expiration: none
+   - Repository access: `All repositories`. The sync cannot detect private
+     repositories that the token does not cover.
+   - Permissions: read-only `Contents` and `Metadata`
+2. Run `sudo aegis-forgejo setup` in a terminal and paste the token.
+3. Create the mirror of one public repository, then all others:
+
+   ```sh
+   sudo aegis-forgejo mirror-sync --only <name>
+   sudo aegis-forgejo mirror-sync
+   ```
+
+The first full run downloads every repository and prints its report at the end.
+`journalctl -fu aegis-forgejo-mirror-sync.service` shows its progress. Until the
+token is stored, the service fails each day, `status` reports the
+`mirror-sync` stamp as invalid and `aegis-forgejo-health` sends its alert.
+
+Each run lists all GitHub repositories, stops without changes when that list is
+incomplete or contains an unexpected name, creates missing mirrors and compares
+the default branch of each mirror with GitHub. It never deletes a repository.
+Report lines:
+
+| Line                                         | Exit | Meaning and repair                                                                                                                                                         |
+| -------------------------------------------- | ---- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Created mirror`                             | 0    | New mirror                                                                                                                                                                 |
+| `Requested sync`                             | 0    | Mirror with an old head, synced and checked again for up to 5 minutes                                                                                                      |
+| `Source gone`                                | 0    | GitHub no longer lists the repository, such as after a deletion or rename. The mirror stays until it is deleted in Forgejo                                                 |
+| `missing mirror`                             | 1    | Migration failed. The `cannot mirror` line contains the reason. The next run tries again                                                                                   |
+| `not a mirror`                               | 1    | Regular repository under `MIRROR_OWNER`, which blocks a mirror of that name. Rename, move or delete it                                                                     |
+| `behind`                                     | 1    | Default branch differs from GitHub although the last push is older than 12 hours. Check the token and the mirror settings of the repository                                |
+| `behind: ... (incomplete migration)`         | 1    | Interrupted migration or a clone that still runs after one hour. When the next run reports it again, delete the repository in Forgejo. The run after that creates it again |
+| `organization repositories are not mirrored` | 1    | The account is a member of an organization. The sync covers only repositories owned by the account                                                                         |
+
+Limits:
+
+- Forgejo stores the token in each mirror at creation. After a token is revoked,
+  the private mirrors fall behind. Enter the new token with
+  `aegis-forgejo setup`, then set it in the mirror settings of each affected
+  repository (username `oauth2`) or delete those mirrors and run `mirror-sync`.
+- A branch or tag deleted on GitHub also leaves the mirror at its next sync.
+  Earlier states exist only in the backup archives.
+- Only the default branch is compared. Issues, pull requests and release files
+  are not mirrored.
 
 ## Backup And Restore
 
@@ -308,7 +377,8 @@ Moving to a new host:
 3. Update `/etc/aegis-forgejo/instance.local.env` if values (such as
    `BACKUP_DIR`) differ on the new host.
 4. Run `sudo aegis-forgejo configure`, `sudo aegis-forgejo service`,
-   `sudo aegis-forgejo setup` (creates a new host-encrypted API credential) and
+   `sudo aegis-forgejo setup` (creates a new host-encrypted API credential and
+   asks for the GitHub token again) and
    `aegis-forgejo-client apply --auto-login`.
 
 Health alerts: `aegis-forgejo-health.timer` runs `aegis-forgejo-health --notify`
@@ -431,8 +501,9 @@ Removal runs three steps:
 
 Preserved and printed on removal: `/var/lib/forgejo`, `/etc/forgejo`,
 `/etc/aegis-forgejo/instance.env`, `/etc/aegis-forgejo/instance.local.env` (if
-present), `/etc/credstore.encrypted/aegis-forgejo-api`, backup archives, user
-npm and cargo tokens and the `forgejo`, `libnotify` and `jq` packages.
+present), `/etc/credstore.encrypted/aegis-forgejo-api`,
+`/etc/credstore.encrypted/aegis-forgejo-github`, backup archives, user npm and
+cargo tokens and the `forgejo`, `libnotify` and `jq` packages.
 `/run/aegis-forgejo.lock` remains on tmpfs until reboot.
 
 ## Tests
@@ -450,5 +521,12 @@ updates the admin password over a PTY, verifies `apply --auto-login` and manual
 tokens, publishes and installs npm (and cargo when `cargo` is usable) packages,
 exports them and verifies byte-for-byte equality, backs up the instance, runs
 `restore --verify`, restores over a second instance and confirms post-restore
-setup and HTTP serving. Without `forgejo` on `PATH` it prints `skipped` and
-passes locally. With `CI` set it fails instead.
+setup and HTTP serving.
+
+`test/forgejo-mirror-binary.test.sh` runs two real instances. The first one
+stands in for GitHub. The test creates mirrors in the second one, repeats the
+sync, deletes a branch at the source, kills the server during a migration and
+recreates the incomplete mirror.
+
+Without `forgejo` on `PATH` both tests print `skipped` and pass locally. With
+`CI` set they fail instead.
