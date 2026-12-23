@@ -160,10 +160,10 @@ last_line_of() {
 
 test_aegis_slice_cpu_weight() {
 	dropin="$res/aegis.slice.d/50-aegis-runner.conf"
-	if printf '[Slice]\nCPUWeight=idle\n' | cmp -s - "$dropin"; then
-		pass "aegis.slice drop-in sets only CPUWeight=idle"
+	if printf '[Slice]\nCPUWeight=40\n' | cmp -s - "$dropin"; then
+		pass "aegis.slice drop-in sets only CPUWeight=40"
 	else
-		fail "aegis.slice drop-in is not exactly [Slice] CPUWeight=idle"
+		fail "aegis.slice drop-in is not exactly [Slice] CPUWeight=40"
 	fi
 }
 

@@ -137,12 +137,14 @@ or flushing the table terminates active VMs and blocks new launches.
 
 - `aegis-runner-vm.slice`: aggregate caps across active CI VMs
   (`MemoryMax=22G`, `MemorySwapMax=0`, `CPUQuota=1600%`).
-- `aegis.slice` drop-in `50-aegis-runner.conf`: `CPUWeight=idle`. `aegis.slice`
-  is a sibling of `user.slice`, `system.slice` and `machine.slice`. It contains
-  only `aegis-runner.slice`, which contains `aegis-runner-vm.slice`. The CI VMs
-  therefore get the lowest CPU weight against the desktop. A waking desktop task
-  preempts them. Under full load they still get a small share. `CPUQuota` stays
-  the cap.
+- `aegis.slice` drop-in `50-aegis-runner.conf`: `CPUWeight=40`. `aegis.slice`
+  is a sibling of `user.slice`, `system.slice` and `machine.slice`, which have
+  the default weight of 100. It contains only `aegis-runner.slice`, which
+  contains `aegis-runner-vm.slice`. While the desktop keeps every CPU busy, the
+  CI VMs together get at most 40 of 140 parts of the CPU time. While CPUs are
+  free, the weight has no effect and `CPUQuota` is the cap. Reason for a number
+  in place of `idle`: on a full host, `idle` leaves the VMs almost no CPU time,
+  so their jobs fail at time limits.
 - `aegis-runner-vm@.service`: per-VM caps (`MemoryMax=11G`, `MemorySwapMax=0`,
   `CPUQuota=800%`, `TasksMax=256`, `RuntimeMaxSec=22200`).
 - `/etc/aegis-runner/vm.env`: single authoritative guest sizing file
