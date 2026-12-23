@@ -1,0 +1,9 @@
+[Trigger]
+Operation = Upgrade
+Type = Package
+Target = traefik
+
+[Action]
+Description = Restarting Traefik if running...
+When = PostTransaction
+Exec = /usr/bin/systemctl try-restart traefik.service

@@ -1,0 +1,284 @@
+#!/bin/sh
+set -eu
+umask 022
+LC_ALL=C
+export LC_ALL
+
+domain='@DOMAIN@'
+minimum_days=14
+wait_seconds=180
+root_dir=
+https_port=443
+if [ "$(id -u)" != 0 ]; then
+	root_dir=${AEGIS_TRAEFIK_TEST_ROOT:-}
+	https_port=${AEGIS_TRAEFIK_TEST_PORT:-443}
+	wait_seconds=${AEGIS_TRAEFIK_TEST_WAIT_SECONDS:-180}
+fi
+routes_dir=$root_dir/etc/traefik/routes
+lock_file=$root_dir/run/aegis-route.lock
+error_pattern='(error|unable).*certificate'
+
+fail() {
+	printf 'aegis-route: %s\n' "$1" >&2
+	exit 1
+}
+
+fail_usage() {
+	printf '%s\n' 'Usage: aegis-route set <route> <port> [<host>]' \
+		'       aegis-route remove <route>' \
+		'       aegis-route list' \
+		'       aegis-route check [--wait] [<route>]' >&2
+	exit 2
+}
+
+begin_change() {
+	[ "$(id -u)" = 0 ] || [ -n "$root_dir" ] || fail "$1 requires root"
+	[ -d "$routes_dir" ] || fail "missing $routes_dir"
+	(umask 077 && : >>"$lock_file") || fail "cannot create $lock_file"
+	exec 9<"$lock_file"
+	flock 9 || fail "cannot lock $lock_file"
+}
+
+is_free_label() {
+	case $1 in
+		ping | www | mail) return 1 ;;
+		'' | -* | *- | *[!a-z0-9-]*) return 1 ;;
+	esac
+	[ "${#1}" -le 63 ]
+}
+
+is_port() {
+	case $1 in
+		'' | 0* | *[!0-9]* | ??????*) return 1 ;;
+	esac
+	[ "$1" -ge 1024 ] && [ "$1" -le 65535 ]
+}
+
+read_route() {
+	route_host=$(sed -n 's/^ *rule: Host(.\(.*\).)$/\1/p' "$1")
+	route_port=$(sed -n 's|^ *- url: http://127\.0\.0\.1:||p' "$1")
+}
+
+require_unused_host() {
+	for other_file in "$routes_dir"/[!_]*.yml; do
+		[ -e "$other_file" ] || continue
+		[ "$other_file" != "$routes_dir/$1.yml" ] || continue
+		read_route "$other_file"
+		[ "$route_host" != "$2" ] ||
+			fail "$2 belongs to route $(basename -- "$other_file" .yml)"
+	done
+}
+
+write_route() {
+	cat <<EOF
+http:
+  routers:
+    '$1':
+      rule: Host(\`$3\`)
+      entryPoints:
+        - websecure
+      middlewares:
+        - '$1'
+      service: '$1'
+  middlewares:
+    '$1':
+      headers:
+        customResponseHeaders:
+          X-Aegis-Route: '$1 $2'
+  services:
+    '$1':
+      loadBalancer:
+        servers:
+          - url: http://127.0.0.1:$2
+EOF
+}
+
+port_refuses() {
+	connect_status=0
+	curl -q --silent --noproxy '*' --max-time 2 --output /dev/null \
+		"http://127.0.0.1:$1/" || connect_status=$?
+	[ "$connect_status" -eq 7 ]
+}
+
+set_route() {
+	is_free_label "$1" || fail "not a valid route name: $1"
+	is_port "$2" || fail "not a port from 1024 to 65535: $2"
+	case $3 in
+		*".$domain") ;;
+		*) fail "not a host under $domain: $3" ;;
+	esac
+	is_free_label "${3%".$domain"}" || fail "not a valid host: $3"
+	begin_change set
+	require_unused_host "$1" "$3"
+	new_file=$routes_dir/.$1.new
+	if ! write_route "$@" >"$new_file" ||
+		! mv -f -- "$new_file" "$routes_dir/$1.yml"; then
+		fail "cannot write $routes_dir/$1.yml"
+	fi
+	printf 'https://%s -> 127.0.0.1:%s\n' "$3" "$2"
+	! port_refuses "$2" ||
+		printf 'aegis-route: warning: nothing listens on 127.0.0.1:%s\n' "$2" >&2
+}
+
+remove_route() {
+	is_free_label "$1" || fail "not a valid route name: $1"
+	begin_change remove
+	if [ ! -e "$routes_dir/$1.yml" ]; then
+		printf 'No route: %s\n' "$1"
+		return 0
+	fi
+	rm -f -- "$routes_dir/$1.yml"
+	printf 'Removed: %s\n' "$1"
+}
+
+list_routes() {
+	for listed_file in "$routes_dir"/[!_]*.yml; do
+		[ -e "$listed_file" ] || continue
+		read_route "$listed_file"
+		printf '%-16s https://%s -> 127.0.0.1:%s\n' \
+			"$(basename -- "$listed_file" .yml)" "$route_host" "$route_port"
+	done
+}
+
+request() {
+	request_status=0
+	answer=$(curl -q --silent --noproxy '*' --max-time 10 \
+		--connect-to "$1:443:127.0.0.1:$https_port" --output /dev/null \
+		--write-out '%{http_code} %header{x-aegis-route}\n%{certs}' \
+		"https://$1/") || request_status=$?
+	read -r answer_code answer_route <<EOF
+$answer
+EOF
+}
+
+print_certificate_error() {
+	journalctl --unit=traefik.service --invocation=0 \
+		"--grep=$error_pattern" --lines=1 --output=cat --quiet 2>/dev/null |
+		sed 's/token=[^]&"]*/token=(hidden)/g'
+}
+
+find_certificate_fault() {
+	fault_kind=certificate
+	request "ping.$domain"
+	case $request_status in
+		0) ;;
+		7)
+			fault_kind=service
+			fault="nothing listens on 127.0.0.1:$https_port"
+			return
+			;;
+		35)
+			fault="no certificate for *.$domain"
+			return
+			;;
+		60)
+			fault="certificate for *.$domain is not trusted"
+			return
+			;;
+		*)
+			fault_kind=service
+			fault="no answer from ping.$domain: curl exit $request_status"
+			return
+			;;
+	esac
+	if [ "$answer_code" != 418 ]; then
+		fault_kind=service
+		fault="Traefik did not load $routes_dir"
+		return
+	fi
+	certificate_end=$(printf '%s\n' "$answer" |
+		openssl x509 -noout -enddate | sed 's/^notAfter=//')
+	printf '%s\n' "$answer" |
+		openssl x509 -noout -checkend "$((minimum_days * 86400))" >/dev/null ||
+		fault="certificate for *.$domain ends in less than $minimum_days days: $certificate_end"
+}
+
+find_route_fault() {
+	fault_kind=route
+	request "$route_host"
+	if [ "$request_status" -ne 0 ]; then
+		fault="no answer from $route_host: curl exit $request_status"
+	elif [ "$answer_route" != "$1 $route_port" ]; then
+		fault_kind=service
+		fault="Traefik did not load route $1"
+	elif [ "$answer_code" = 502 ] || [ "$answer_code" = 504 ]; then
+		fault="no answer from 127.0.0.1:$route_port for $route_host"
+	fi
+}
+
+find_fault() {
+	fault=
+	find_certificate_fault
+	[ -z "$fault" ] || return 0
+	[ -z "$1" ] || find_route_fault "$1"
+}
+
+explain_fault() {
+	printf 'aegis-route: %s\n' "$fault" >&2
+	case $fault_kind in
+		certificate)
+			certificate_error=$(print_certificate_error)
+			if [ -n "$certificate_error" ]; then
+				printf 'Last error: %s\n' "$certificate_error"
+			else
+				printf 'Errors: sudo journalctl --unit=traefik.service %s\n' \
+					"--grep='$error_pattern'"
+			fi
+			printf 'Retry: sudo systemctl restart traefik.service\n'
+			;;
+		service) printf 'Status: systemctl status traefik.service\n' ;;
+	esac >&2
+}
+
+check_route() {
+	if [ -n "$2" ]; then
+		is_free_label "$2" || fail "not a valid route name: $2"
+		[ -e "$routes_dir/$2.yml" ] || fail "no route: $2"
+		read_route "$routes_dir/$2.yml"
+	fi
+	find_fault "$2"
+	if [ -n "$fault" ] && [ "$1" -gt 0 ]; then
+		printf 'Waiting up to %s seconds: %s\n' "$1" "$fault"
+		wait_end=$(($(date +%s) + $1))
+		while [ -n "$fault" ] && [ "$(date +%s)" -lt "$wait_end" ]; do
+			[ "$fault_kind" != certificate ] ||
+				[ -z "$(print_certificate_error)" ] || break
+			sleep 2
+			find_fault "$2"
+		done
+	fi
+	[ -z "$fault" ] || {
+		explain_fault
+		exit 1
+	}
+	printf 'Certificate for *.%s: valid until %s\n' "$domain" "$certificate_end"
+	[ -z "$2" ] || printf 'Answer from https://%s\n' "$route_host"
+}
+
+[ "$#" -ge 1 ] || fail_usage
+command_name=$1
+shift
+case $command_name in
+	set)
+		[ "$#" -eq 2 ] || [ "$#" -eq 3 ] || fail_usage
+		set_route "$1" "$2" "${3:-$1.$domain}"
+		;;
+	remove)
+		[ "$#" -eq 1 ] || fail_usage
+		remove_route "$1"
+		;;
+	list)
+		[ "$#" -eq 0 ] || fail_usage
+		list_routes
+		;;
+	check)
+		check_wait=0
+		if [ "${1:-}" = --wait ]; then
+			check_wait=$wait_seconds
+			shift
+		fi
+		[ "$#" -le 1 ] || fail_usage
+		check_route "$check_wait" "${1:-}"
+		;;
+	*) fail_usage ;;
+esac

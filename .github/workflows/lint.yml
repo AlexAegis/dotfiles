@@ -36,6 +36,21 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends inotify-tools zsh
+      - name: Install latest Traefik release
+        if: ${{ !cancelled() }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          download=$(mktemp -d)
+          trap 'rm -rf -- "${download:?}"' EXIT
+          cd "$download"
+          gh release download --repo traefik/traefik \
+            --pattern 'traefik_v*_linux_amd64.tar.gz' \
+            --pattern 'traefik_v*_checksums.txt'
+          sha256sum --check --ignore-missing --strict traefik_v*_checksums.txt
+          tar -xzf traefik_v*_linux_amd64.tar.gz traefik
+          sudo install -m 0755 traefik /usr/local/bin/traefik
+          traefik version
       - name: Check out pont for the tests
         if: ${{ !cancelled() }}
         run: git submodule update --init --depth 1 modules/pont

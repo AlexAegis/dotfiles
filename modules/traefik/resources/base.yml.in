@@ -1,0 +1,12 @@
+http:
+  routers:
+    # Traefik requests the certificate only when a route exists.
+    ping:
+      rule: Host(`ping.@DOMAIN@`)
+      entryPoints:
+        - websecure
+      service: noop@internal
+tls:
+  options:
+    default:
+      sniStrict: true

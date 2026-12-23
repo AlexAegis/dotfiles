@@ -1,0 +1,29 @@
+global:
+  checkNewVersion: false
+  sendAnonymousUsage: false
+log:
+  # Traefik reports some failed renewals only at this level.
+  level: INFO
+  noColor: true
+entryPoints:
+  websecure:
+    address: 127.0.0.1:443
+    transport:
+      respondingTimeouts:
+        # The default ends long Git pushes and package uploads after 60 seconds.
+        readTimeout: 0
+    http:
+      tls:
+        certResolver: letsencrypt
+        domains:
+          - main: '*.@DOMAIN@'
+certificatesResolvers:
+  letsencrypt:
+    acme:
+      email: alexaegis@pm.me
+      storage: /etc/traefik/acme.json
+      dnsChallenge:
+        provider: duckdns
+providers:
+  file:
+    directory: /etc/traefik/routes
