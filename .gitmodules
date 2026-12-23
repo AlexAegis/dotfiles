@@ -38,3 +38,8 @@
 	url = git@github.com:AlexAegis/compute-router.git
 	branch = master
 	ignore = all
+[submodule "modules/approval-queue"]
+	path = modules/approval-queue
+	url = git@github.com:AlexAegis/command-center.git
+	branch = master
+	ignore = all

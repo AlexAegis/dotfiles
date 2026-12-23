@@ -69,7 +69,8 @@ if ! git -C "$root" config --file .gitmodules --get-regexp \
 	exit 1
 fi
 LC_ALL=C sort "$tmp/ignore" >"$tmp/actual"
-for path in modules/ai-prompts modules/b-side modules/compute-router modules/pont; do
+for path in modules/ai-prompts modules/approval-queue modules/b-side \
+	modules/compute-router modules/pont; do
 	name=$(awk -F '\t' -v path="$path" '$1 == path { print $2 }' "$tmp/gm-pairs")
 	[ -n "$name" ] || {
 		printf 'FAIL: missing submodule at %s\n' "$path" >&2
