@@ -69,7 +69,8 @@ writes to DuckDNS. The CNAME record leads Let's Encrypt to it. The token cannot
 change a record of the domain. Whoever has it can get certificates for the
 domain.
 
-- Test address: `https://ping.alexaegis.hu`, an empty page with status 418.
+- Test address: `https://ping.alexaegis.hu`. It answers with status 418 and no
+  content, which a browser shows as `HTTP ERROR 418`.
 - Errors: the command below. When DuckDNS refuses a request, Traefik logs the
   token with the error.
 

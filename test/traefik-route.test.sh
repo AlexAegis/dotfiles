@@ -101,6 +101,10 @@ test_remove() {
 	expect_status 0 'remove of a missing route succeeds' \
 		aegis_route remove notes
 	expect 'remove names the missing route' output_has 'No route: notes'
+	mv -- "$host_routes" "$host/moved-routes" || exit 1
+	expect_status 0 'remove succeeds without the folder of the routes' \
+		aegis_route remove notes
+	mv -- "$host/moved-routes" "$host_routes" || exit 1
 	expect_status 1 'remove refuses the test address' aegis_route remove ping
 	expect_status 1 'remove refuses a path' aegis_route remove ../traefik
 }
