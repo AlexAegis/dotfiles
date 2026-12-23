@@ -276,7 +276,7 @@ fn should_refuse_concurrent_install_and_clean_staging_on_repeated_sighup() {
     let lock = File::create(install.root.join("install.lock")).unwrap();
     lock.lock().unwrap();
     install.run("idle", false);
-    drop(lock);
+    lock.unlock().unwrap();
     install.run("idle", true);
 
     let install = Install::new();

@@ -44,7 +44,7 @@ fn should_install_and_recover_interrupted_pre_move_first_install() {
         "inactive"
     );
     assert_eq!(install.reopen_calls(), "");
-    drop(lock);
+    lock.unlock().unwrap();
 
     install.run_switch("idle", true);
     install.assert_native_installed("first install after no:no:no recovery");
@@ -144,7 +144,7 @@ fn should_recover_v2_first_with_launch_lock_and_bin_rollback_states() {
     install.run_switch("idle", false);
     assert!(install.root.join("bin.rollback").is_dir());
     assert!(install.root.join("switching").exists());
-    drop(lock);
+    lock.unlock().unwrap();
 
     install.mark_file("prompt-active");
     install.run_switch("idle", false);
