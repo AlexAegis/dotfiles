@@ -6,7 +6,7 @@ use super::{
     signal::{HostState, IdleReading},
 };
 
-pub const SAMPLE_CADENCE: Duration = Duration::from_secs(15);
+pub const SAMPLE_CADENCE: Duration = Duration::from_secs(5);
 const MAX_SAMPLE_GAP: Duration = Duration::from_secs(30);
 const MAX_SUSPEND: Duration = Duration::from_secs(1);
 
@@ -100,13 +100,7 @@ impl IdleWindow {
         let busy_percent = (total.busy_usec * 100)
             .checked_div(total.capacity_usec)
             .map(|percent| u32::try_from(percent).unwrap_or(u32::MAX));
-        let covered = match (self.samples.front(), self.samples.back()) {
-            (Some(first), Some(last)) => last.at.awake_since(first.at) >= self.thresholds.window,
-            _ => false,
-        };
-        let state = if !covered {
-            HostState::Measuring
-        } else if !total.below(self.thresholds.cpu_percent) {
+        let state = if !total.below(self.thresholds.cpu_percent) {
             HostState::Busy
         } else if intervals
             .iter()

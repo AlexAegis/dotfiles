@@ -171,16 +171,9 @@ fn should_recover_after_a_background_read_failure() {
     clock.set_and_wait_sampled(awake_for(SAMPLE_CADENCE * 21, Duration::ZERO));
     assert_eq!(signal.observe(), IdleReading::default());
 
-    for step in 22..=40 {
-        host += busy_usec(5);
-        write_cpu_stat(root.path(), host);
-        clock.set_and_wait_sampled(awake_for(SAMPLE_CADENCE * step, Duration::ZERO));
-    }
-    assert_eq!(signal.observe().state, HostState::Measuring);
-
     host += busy_usec(5);
     write_cpu_stat(root.path(), host);
-    clock.set_and_wait_sampled(awake_for(SAMPLE_CADENCE * 41, Duration::ZERO));
+    clock.set_and_wait_sampled(awake_for(SAMPLE_CADENCE * 22, Duration::ZERO));
     assert_eq!(
         signal.observe(),
         IdleReading {
@@ -251,7 +244,7 @@ fn should_reset_on_observe_after_a_suspend_before_the_next_background_tick() {
         host += busy_usec(5);
         write_cpu_stat(root.path(), host);
         clock.set(awake_for(SAMPLE_CADENCE * step, Duration::ZERO));
-        assert_eq!(signal.observe().is_idle(), step == 20, "step {step}");
+        assert!(signal.observe().is_idle(), "step {step}");
     }
 
     clock.set(awake_for(
@@ -324,7 +317,7 @@ fn should_reject_a_zero_tick_and_cleanly_stop_the_default_background_sampler() {
 
     let mut signal =
         CgroupIdleSignal::new(root.path(), &root.path().join("online"), thresholds()).unwrap();
-    assert_eq!(signal.observe(), IdleReading::default());
+    assert_ne!(signal.observe().state, HostState::Unreadable);
     let started = Instant::now();
     drop(signal);
     assert!(started.elapsed() < Duration::from_secs(2));

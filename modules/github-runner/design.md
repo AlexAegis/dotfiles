@@ -167,19 +167,18 @@ checks of [Resource Caps](#resource-caps) apply to every start.
   minus the delta of the `aegis-runner-vm.slice` cgroup, divided by the elapsed
   time and the online CPUs (`/sys/devices/system/cpu/online`). A missing VM
   slice cgroup counts as `0`.
-- Window: one sample every 15 s of awake time (`CLOCK_MONOTONIC`), over
-  `idle_window_secs` (default `300`). Both a 1 s background thread and each
-  observation sample when due, so slow supervisor steps do not cause gaps
-  between samples. If the background thread panics while holding the sampler
-  lock, the supervisor logs it once and reports `unreadable` until restart. The
-  host is idle when the samples cover the whole window, the average is below
+- Window: one sample every 5 s of awake time (`CLOCK_MONOTONIC`). Both a 1 s
+  background thread and each observation sample when due, so slow supervisor
+  steps do not cause gaps between samples. If the background thread panics while
+  holding the sampler lock, the supervisor logs it once and reports `unreadable`
+  until restart. The first interval already gives a state, approximately 5 s
+  after the start of the supervisor. The window then grows to `idle_window_secs`
+  (default `30`). A failed read, a counter that decreases, a gap of more than
+  30 s between samples or a suspend of more than 1 s (`CLOCK_BOOTTIME` ahead of
+  `CLOCK_MONOTONIC`) starts the window again. The first observation after such a
+  suspend samples at once. The host is idle when the average is below
   `idle_cpu_percent` (default `40`) and no interval is above
-  `idle_cpu_peak_percent` (default `50`). A failed read, a counter that
-  decreases, a gap of more than 30 s between samples or a suspend of more than
-  1 s (`CLOCK_BOOTTIME` ahead of `CLOCK_MONOTONIC`) starts the window again.
-  The first observation after such a suspend samples at once. After each start
-  of the supervisor, the first job that is not overdue waits at least one
-  window.
+  `idle_cpu_peak_percent` (default `50`).
 - Deadline: while the host is busy, a job whose `created_at` on GitHub is
   `queue_deadline_secs` (default `72000`, 20 h) or more in the past starts
   anyway, before GitHub cancels it after 24 h in the queue. A job without a

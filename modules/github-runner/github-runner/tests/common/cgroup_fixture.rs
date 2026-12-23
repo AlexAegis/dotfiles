@@ -5,7 +5,7 @@ use tempfile::{TempDir, tempdir};
 
 pub const CPUS: u32 = 32;
 pub const HOST_BASE_USEC: u64 = 972_276_799_851;
-const CADENCE_USEC: u64 = 15_000_000;
+const CADENCE_USEC: u64 = 5_000_000;
 const AWAKE_BASE: Duration = Duration::from_hours(20);
 const BOOT_BASE: Duration = Duration::from_hours(24);
 
@@ -13,7 +13,7 @@ pub fn thresholds() -> IdleThresholds {
     IdleThresholds {
         cpu_percent: 25,
         peak_percent: 50,
-        window: Duration::from_secs(300),
+        window: Duration::from_secs(100),
     }
 }
 

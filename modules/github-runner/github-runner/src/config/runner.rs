@@ -20,7 +20,7 @@ const MIN_POLL_INTERVAL_SECS: u64 = 5;
 const MAX_POLL_INTERVAL_SECS: u64 = 3600;
 const MIN_QUEUED_FALLBACK_SECS: u64 = 15;
 const MAX_QUEUED_FALLBACK_SECS: u64 = 86_400;
-const MIN_IDLE_WINDOW_SECS: u64 = 60;
+const MIN_IDLE_WINDOW_SECS: u64 = 10;
 const MAX_IDLE_WINDOW_SECS: u64 = 3600;
 const MIN_QUEUE_DEADLINE_SECS: u64 = 3600;
 const MAX_QUEUE_DEADLINE_SECS: u64 = 82_800;
@@ -135,7 +135,7 @@ fn default_idle_cpu_peak_percent() -> u32 {
 }
 
 fn default_idle_window_secs() -> u64 {
-    300
+    30
 }
 
 fn default_queue_deadline_secs() -> u64 {

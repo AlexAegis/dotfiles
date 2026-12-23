@@ -135,7 +135,7 @@ fn config_defaults_and_bounds_the_idle_settings() {
             cfg.idle_window_secs,
             cfg.queue_deadline_secs
         ),
-        (40, 50, 300, 72_000)
+        (40, 50, 30, 72_000)
     );
     assert_eq!(
         Config::with_defaults(
@@ -160,10 +160,10 @@ fn config_defaults_and_bounds_the_idle_settings() {
             example_cfg.idle_window_secs,
             example_cfg.queue_deadline_secs
         ),
-        (40, 50, 300, 72_000)
+        (40, 50, 30, 72_000)
     );
     let with = |lines: &str| valid_config_toml().replace("[auth]", &format!("{lines}\n[auth]"));
-    let bounds = "idle_cpu_percent = 1\nidle_cpu_peak_percent = 1\nidle_window_secs = 60\nqueue_deadline_secs = 3600";
+    let bounds = "idle_cpu_percent = 1\nidle_cpu_peak_percent = 1\nidle_window_secs = 10\nqueue_deadline_secs = 3600";
     assert!(Config::from_toml(&with(bounds)).is_ok());
     assert!(Config::from_toml(&with("idle_cpu_peak_percent = 40")).is_ok());
     let upper = "idle_cpu_percent = 100\nidle_cpu_peak_percent = 100\nidle_window_secs = 3600\nqueue_deadline_secs = 82800";
@@ -173,7 +173,7 @@ fn config_defaults_and_bounds_the_idle_settings() {
         "idle_cpu_percent = 101",
         "idle_cpu_peak_percent = 39",
         "idle_cpu_peak_percent = 101",
-        "idle_window_secs = 59",
+        "idle_window_secs = 9",
         "idle_window_secs = 3601",
         "queue_deadline_secs = 3599",
         "queue_deadline_secs = 82801",

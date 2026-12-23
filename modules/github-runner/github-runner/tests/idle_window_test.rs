@@ -70,22 +70,25 @@ impl Feed {
 }
 
 #[test]
-fn should_report_idle_once_a_quiet_host_covers_the_whole_window() {
+fn should_report_a_quiet_host_from_the_first_interval() {
     let mut feed = Feed::new();
-    let before = feed.intervals(19, 10, 0);
+    assert_eq!(feed.window.reading().state, HostState::Measuring);
     assert_eq!(
-        before.state,
-        HostState::Measuring,
-        "19 intervals cover 285 s of 300 s"
-    );
-    let after = feed.interval(10, 0);
-    assert_eq!(
-        after,
+        feed.interval(10, 0),
         IdleReading {
             state: HostState::Idle,
             busy_percent: Some(10),
         }
     );
+}
+
+#[test]
+fn should_grow_the_window_to_its_length_and_then_move_it() {
+    let mut feed = Feed::new();
+    assert_eq!(feed.interval(80, 0).busy_percent, Some(80));
+    assert_eq!(feed.interval(0, 0).busy_percent, Some(40));
+    assert_eq!(feed.intervals(18, 0, 0).busy_percent, Some(4));
+    assert_eq!(feed.interval(0, 0).busy_percent, Some(0));
 }
 
 #[test]
@@ -142,7 +145,6 @@ fn should_restart_the_window_when_the_vm_counter_decreases() {
     feed.vm_usec = 1_000;
     let reading = feed.interval(5, 0);
     assert_eq!(reading, IdleReading::default());
-    assert!(!feed.intervals(19, 5, 0).is_idle());
     assert!(feed.interval(5, 0).is_idle());
 }
 
@@ -155,19 +157,19 @@ fn should_restart_the_window_when_the_host_counter_decreases() {
 }
 
 #[test]
-fn should_restart_the_window_after_a_gap_of_more_than_two_cadences() {
+fn should_restart_the_window_after_a_gap_of_more_than_30_s() {
     let mut feed = Feed::new();
     assert!(feed.intervals(20, 5, 0).is_idle());
-    feed.step += 2;
+    feed.step += 6;
     let reading = feed.interval(5, 0);
     assert_eq!(reading, IdleReading::default());
 }
 
 #[test]
-fn should_keep_the_window_after_a_gap_of_exactly_two_cadences() {
+fn should_keep_the_window_after_a_gap_of_exactly_30_s() {
     let mut feed = Feed::new();
     assert!(feed.intervals(20, 5, 0).is_idle());
-    feed.step += 1;
+    feed.step += 5;
     assert!(feed.interval(5, 0).is_idle());
 }
 
@@ -209,7 +211,7 @@ fn should_take_a_sample_only_once_per_cadence_or_after_a_suspend() {
         host_usec: HOST_BASE_USEC,
         vm_usec: VM_BASE_USEC,
     });
-    for second in 1..15 {
+    for second in 1..5 {
         assert!(!window.is_due(awake_for(Duration::from_secs(second), Duration::ZERO)));
     }
     assert!(window.is_due(awake_for(SAMPLE_CADENCE, Duration::ZERO)));
@@ -261,7 +263,7 @@ fn observe_quiet_window(root: &TempDir, signal: &mut CgroupIdleSignal, now: &Man
         write_cpu_stat(root.path(), host);
         host += busy_usec(5);
         now.set(awake_for(SAMPLE_CADENCE * step, Duration::ZERO));
-        assert_eq!(signal.observe().is_idle(), step == 20, "step {step}");
+        assert_eq!(signal.observe().is_idle(), step > 0, "step {step}");
     }
     host
 }
@@ -318,7 +320,7 @@ fn should_sample_a_signal_observed_every_second_only_at_the_cadence() {
     let busy_second = u64::from(CPUS) * 1_000_000;
     let mut host = HOST_BASE_USEC;
     let mut reading = IdleReading::default();
-    for second in 0..=300 {
+    for second in 0..=200 {
         write_cpu_stat(root.path(), host);
         now.set(awake_for(Duration::from_secs(second), Duration::ZERO));
         reading = signal.observe();

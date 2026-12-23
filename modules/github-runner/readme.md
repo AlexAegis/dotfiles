@@ -376,14 +376,14 @@ that waited `queue_deadline_secs` starts anyway. Set the thresholds in
 `/etc/aegis-runner/config.toml`:
 
 - `idle_cpu_percent`: limit of the average, `1` to `100` (default `40`).
-- `idle_cpu_peak_percent`: limit of each 15 s interval, `idle_cpu_percent` to
+- `idle_cpu_peak_percent`: limit of each 5 s interval, `idle_cpu_percent` to
   `100` (default `50`).
-- `idle_window_secs`: `60` to `3600` (default `300`).
+- `idle_window_secs`: `10` to `3600` (default `30`).
 - `queue_deadline_secs`: `3600` to `82800` (default `72000`).
 
-Each restart of `aegis-runner.service`, such as by `pont -fx github-runner`,
-starts the window again, so the next job that is not overdue waits at least one
-window.
+`aegis-runner setup` writes these keys into `config.toml`. A later change of a
+default does not change that file: set `idle_window_secs` to `30` in a file that
+still has `300`. The service reads the file only at its start.
 
 ## Sizing
 
