@@ -2,8 +2,12 @@
 
 : "${aegis_forgejo_cli_bin:?}" "${aegis_forgejo_effective_uid:?}"
 : "${env_file:?}" "${instance_url:=}" "${package_owner:=}"
-: "${npm_scope:=}" "${cargo_registry:=}" "${host_name:=}"
-: "${http_port:=}" "${has_npm_ecosystem:=0}" "${npmrc_path:=}"
+: "${npm_scope:=}" "${cargo_registry:=}"
+: "${has_npm_ecosystem:=0}" "${npmrc_path:=}" "${client_pending:=}"
+
+npm_auth_key() {
+	printf '%s/api/packages/%s/npm/:_authToken\n' "${1#*:}" "$package_owner"
+}
 
 npm_auth_token_state() {
 	target_npmrc=$1
@@ -64,6 +68,41 @@ strip_npmrc_auth_token() {
 			print
 		}
 	' <"$target_npmrc"
+}
+
+move_npm_auth_token() {
+	target_npmrc=$1
+	old_key=$(npm_auth_key "$2")
+	new_key=$(npm_auth_key "$instance_url")
+	[ "$old_key" != "$new_key" ] || return 0
+	if ! old_state=$(npm_auth_token_state "$target_npmrc" "$old_key") ||
+		! new_state=$(npm_auth_token_state "$target_npmrc" "$new_key"); then
+		client_error "cannot inspect npm credentials in $target_npmrc"
+		return 1
+	fi
+	[ "$old_state" = present ] || return 0
+	begin_user_file "$target_npmrc" || return 1
+	if ! LC_ALL=C awk -v old="$old_key" -v new="$new_key" \
+		-v new_state="$new_state" '
+		{
+			s = $0
+			sub(/^[[:space:]]+/, "", s)
+			eq = index(s, "=")
+			k = substr(s, 1, eq - 1)
+			sub(/[[:space:]]+$/, "", k)
+			if (k == old) {
+				if (new_state == "missing") print new substr(s, eq)
+				next
+			}
+			if (k == new && new_state == "missing") next
+			print
+		}
+	' <"$target_npmrc" >"$client_pending"; then
+		client_error "cannot read $target_npmrc"
+		return 1
+	fi
+	commit_user_file "$target_npmrc" 600 || return 1
+	printf 'Updated npm credentials: %s\n' "$target_npmrc"
 }
 
 cargo_auth_token_state() {
@@ -187,7 +226,7 @@ detect_missing_auth() {
 	need_cargo_auth=0
 	if [ -n "$npm_scope" ] && [ "$has_npm_ecosystem" -eq 1 ]; then
 		resolve_npmrc || return 1
-		auth_key=//$host_name:$http_port/api/packages/$package_owner/npm/:_authToken
+		auth_key=$(npm_auth_key "$instance_url")
 		npm_auth_state=$(npm_auth_token_state "$npmrc_path" "$auth_key") || {
 			client_error "cannot inspect npm credentials in $npmrc_path"
 			return 1

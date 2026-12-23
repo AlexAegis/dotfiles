@@ -3,8 +3,9 @@
 Local Forgejo instance running as the Arch `forgejo` system service with its
 packaged unit and user. This module generates `/etc/forgejo/app.ini` and secret
 files so Forgejo binds only to `127.0.0.1`, disables open registration and
-requires sign-in to view. It manages instance setup, personal tokens, web
-passwords, user client configuration, package exports, mirrors of GitHub
+requires sign-in to view. [Traefik](../traefik/readme.md) opens it at
+`https://code.alexaegis.hu`. The module manages instance setup, personal tokens,
+web passwords, user client configuration, package exports, mirrors of GitHub
 repositories, nightly backups, archive verification, restore and daily desktop
 health alerts.
 
@@ -15,7 +16,7 @@ See [design.md](design.md) for architecture and implementation notes.
 - Arch Linux with `systemd`.
 - Arch packages installed by `0.root.pacman.sh`: `forgejo`, `libnotify` and
   `jq`.
-- Module dependencies: `curl`, `xdg` and `python`.
+- Module dependencies: `curl`, `xdg`, `python` and `traefik`.
 
 ## Install
 
@@ -67,18 +68,18 @@ managed non-secret instance defaults. `configure` keeps it synchronized with
 Put host-specific overrides in `/etc/aegis-forgejo/instance.local.env` (`0644
 root:root`, optional, never overwritten by `configure` or deleted by removal).
 
-| Key              | Default                | Value                                                                                      |
-| ---------------- | ---------------------- | ------------------------------------------------------------------------------------------ |
-| `HOST_NAME`      | `forgejo.internal`     | Hostname used in instance URLs                                                             |
-| `HTTP_PORT`      | `3300`                 | Listen port on `127.0.0.1` (1024 to 65535)                                                 |
-| `BACKUP_KEEP`    | `14`                   | Number of `forgejo-<stamp>.tar.zst` archives to keep (1 to 999999)                         |
-| `ADMIN_NAME`     | `AlexAegis`            | Admin username (letters, digits, `-` and `_`, 1 to 40 chars)                               |
-| `ADMIN_EMAIL`    | `alexaegis@pm.me`      | Admin account email address                                                                |
-| `PACKAGE_OWNER`  | `packages`             | Private Forgejo organization owning npm and cargo packages                                 |
-| `MIRROR_OWNER`   | `mirrors`              | Private Forgejo organization owning mirrored repositories                                  |
-| `CARGO_REGISTRY` | `aegis`                | Cargo registry name configured in user `environment.d`                                     |
-| `NPM_SCOPE`      | `@alexaegis-private`   | Private npm scope starting with `@` (lowercase letters, digits, `-` and `_`)               |
-| `BACKUP_DIR`     | `/var/backups/forgejo` | Dedicated absolute directory (created by `configure` at `0700 root:root`, not `/` or data) |
+| Key              | Default                     | Value                                                                                      |
+| ---------------- | --------------------------- | ------------------------------------------------------------------------------------------ |
+| `INSTANCE_URL`   | `https://code.alexaegis.hu` | Address of the instance: `https://<host>` or `http://<host>:<HTTP_PORT>`                   |
+| `HTTP_PORT`      | `3300`                      | Listen port on `127.0.0.1` (1024 to 65535)                                                 |
+| `BACKUP_KEEP`    | `14`                        | Number of `forgejo-<stamp>.tar.zst` archives to keep (1 to 999999)                         |
+| `ADMIN_NAME`     | `AlexAegis`                 | Admin username (letters, digits, `-` and `_`, 1 to 40 chars)                               |
+| `ADMIN_EMAIL`    | `alexaegis@pm.me`           | Admin account email address                                                                |
+| `PACKAGE_OWNER`  | `packages`                  | Private Forgejo organization owning npm and cargo packages                                 |
+| `MIRROR_OWNER`   | `mirrors`                   | Private Forgejo organization owning mirrored repositories                                  |
+| `CARGO_REGISTRY` | `aegis`                     | Cargo registry name configured in user `environment.d`                                     |
+| `NPM_SCOPE`      | `@alexaegis-private`        | Private npm scope starting with `@` (lowercase letters, digits, `-` and `_`)               |
+| `BACKUP_DIR`     | `/var/backups/forgejo`      | Dedicated absolute directory (created by `configure` at `0700 root:root`, not `/` or data) |
 
 Format:
 
@@ -86,7 +87,7 @@ Format:
 - Lines starting with `#` are comments.
 - Values in `/etc/aegis-forgejo/instance.local.env` (`0644 root:root`, no
   symlinks) override `instance.env`.
-- Clearing core keys (`HOST_NAME`, `HTTP_PORT`, `BACKUP_KEEP`) or setting
+- Clearing core keys (`INSTANCE_URL`, `HTTP_PORT`, `BACKUP_KEEP`) or setting
   unknown keys fails validation.
 - Clearing non-core keys (`KEY=`) in `instance.local.env` leaves them `not set`.
   `setup` and `aegis-forgejo-client apply` print `pending: set <KEY> in ...`,
@@ -96,11 +97,18 @@ Format:
   set it to `0700 root:root`. Symlinks, `.` and `..` path segments, `/` and
   paths inside or containing a backed-up directory are rejected.
 
-`HOST_NAME`: package lockfiles record the registry hostname and port. A
-hostname other than `localhost` stays valid if the instance moves to another
-host. For non-localhost names, `configure` manages a
-`127.0.0.1 <name> # aegis-forgejo` entry in `/etc/hosts`, mapping that name to
-`127.0.0.1` system-wide.
+`INSTANCE_URL`: package lockfiles record this address, so keep it when the
+instance moves to another host.
+
+- `https://<host>`: address through Traefik, also for other devices. The host
+  has to be directly under the domain of Traefik. `configure` sets the route
+  `forgejo` to `HTTP_PORT`.
+- `http://<host>:<HTTP_PORT>`: address without Traefik, only on this machine.
+  `configure` removes the route.
+
+For a host other than `localhost`, `configure` manages a
+`127.0.0.1 <host> # aegis-forgejo` entry in `/etc/hosts`, so this machine
+reaches the instance without Tailscale.
 
 After editing `/etc/aegis-forgejo/instance.local.env`:
 
@@ -138,11 +146,12 @@ All `aegis-forgejo` commands require root. `aegis-forgejo-client` and
 | `aegis-forgejo-client login`                | Reads a token on stdin and configures `cargo login` and `0600` npm `_authToken`               | Required keys or `60-aegis-forgejo.conf` are missing/outdated, token is invalid or login fails     |
 | `aegis-forgejo-client remove`               | Deletes `60-aegis-forgejo.conf` and managed npm scope lines, keeping user tokens              | `NPM_CONFIG_USERCONFIG` guard trips or `npmrc` is a symlink                                        |
 | `aegis-forgejo-client check`                | Checks `environment.d`, `npm`, `pnpm`, `bun` and `cargo` registry resolution                  | Environment file or any installed package manager resolves to the wrong URL                        |
-| `aegis-forgejo-health [--notify]`           | Checks `forgejo.service` active state and 36-hour stamp freshness (`--notify` alerts desktop) | Service is inactive, unit list is missing or any timer stamp is missing, invalid or >= 36h old     |
+| `aegis-forgejo-health [--notify]`           | Checks `forgejo.service`, the route and 36-hour stamp freshness (`--notify` alerts desktop)   | Service is inactive, the route fails, unit list is missing or a stamp is missing, invalid or old   |
 
 Exit status 2 reports a usage error. When `instance.env` is invalid, `status`
-reports `unknown` for dependent items (`app.ini`, `hosts entry`, `admin user`,
-`api credential`, `package owner`, `mirror owner` and `archives`).
+reports `unknown` for dependent items (`app.ini`, `hosts entry`, `route`,
+`admin user`, `api credential`, `package owner`, `mirror owner` and
+`archives`).
 
 `configure` runs these steps:
 
@@ -160,6 +169,11 @@ reports `unknown` for dependent items (`app.ini`, `hosts entry`, `admin user`,
 6. Renders `/etc/forgejo/app.ini` (`0660 root:forgejo`) from `app.ini.in` and
    effective instance settings, writing it only when content changes.
 7. Updates or removes the managed `# aegis-forgejo` entry in `/etc/hosts`.
+8. Sets the Traefik route `forgejo`, or removes it for an `http` address
+   (skipped during `restore`). When this step fails, `service` still starts
+   Forgejo on `127.0.0.1`. Backups and mirrors do not need the route. Browsers,
+   Git, npm and cargo do. On a first install, this step warns that nothing
+   listens on `HTTP_PORT`, because `service` starts Forgejo later.
 
 Do not edit `/etc/forgejo/app.ini` directly: `configure` overwrites the whole
 file from `resources/app.ini.in`.
@@ -202,6 +216,8 @@ listed in `units` (`aegis-forgejo-backup.timer` and
 - `instance config` (plus any `not set` keys)
 - `state directory` (`0755 root:root`) and `lock file` (`0600 root:root`)
 - `secrets`, `app.ini` and `hosts entry`
+- `route` (host and port as in the settings, certificate and answer of
+  `aegis-route check forgejo`, or no route for an `http` address)
 - `admin user`, `api credential`, `package owner` and `mirror owner`
 - `github credential` (decrypts and is accepted by GitHub)
 - `archives` (`BACKUP_DIR` mode `0700 root:root`, at least one
@@ -249,8 +265,11 @@ consumers.
   `60-aegis-forgejo.conf` directly so they work immediately.
 - If `NPM_CONFIG_USERCONFIG` is unset while `$XDG_CONFIG_HOME/node/npmrc`
   exists, `aegis-forgejo-client` exits 1 instead of writing `$HOME/.npmrc`.
-- Re-running `apply` after changing `HOST_NAME`, `HTTP_PORT`, `PACKAGE_OWNER`
-  or `NPM_SCOPE` removes old scope lines pointing to the previous URL.
+- Re-running `apply` after changing `INSTANCE_URL`, `PACKAGE_OWNER` or
+  `NPM_SCOPE` removes old scope lines pointing to the previous URL. After a
+  change of `INSTANCE_URL` with the same `PACKAGE_OWNER`, it also moves the npm
+  token to the new address. The cargo token belongs to the registry name and
+  stays valid.
 
 Web login: interactive `setup` prompts once when creating the admin account
 (press Enter to keep the random password). Set or change the password at any
@@ -372,8 +391,8 @@ Forgejo runs, it extracts each directory beside its target. It then stops and
 disables `forgejo.service`, renames existing directories to
 `<dir>.before-restore-<stamp>` and moves the staged directories into place. It
 prints each preserved path immediately after renaming that directory, then runs
-`configure` and `service`. Remove `.before-restore-*` directories manually
-after confirming the restore.
+`configure`, which skips the route, and `service`. Remove `.before-restore-*`
+directories manually after confirming the restore.
 
 Moving to a new host:
 
@@ -387,9 +406,15 @@ Moving to a new host:
    `aegis-forgejo-client apply --auto-login`.
 
 Health alerts: `aegis-forgejo-health.timer` runs `aegis-forgejo-health --notify`
-daily in the user session (`Persistent=true`). On failure (inactive
-`forgejo.service`, missing stamp, invalid stamp metadata or stamp at least 36
-hours old), it sends a critical notification through `notify-send`.
+daily in the user session (`Persistent=true`). It sends a critical notification
+through `notify-send` in these cases:
+
+- `forgejo.service` is inactive.
+- The instance file or a core key is invalid.
+- The `route` check of `status` fails, such as for a certificate that ends in
+  less than 14 days.
+- The unit list or a stamp is missing, the metadata of a stamp is invalid or a
+  stamp is at least 36 hours old.
 
 ## Move To Another Product
 
@@ -410,7 +435,7 @@ Upload exported packages to another registry:
 /usr/local/libexec/aegis-forgejo/crate-publish.py \
   --token-file /path/to/target-auth-header \
   http://new-registry.example/index \
-  http://old-host:3300/api/packages/<owner>/cargo/ \
+  <INSTANCE_URL>/api/packages/<owner>/cargo/ \
   /path/to/export-dir/cargo/*.crate
 ```
 
@@ -428,14 +453,16 @@ sudo aegis-forgejo backup
 sudo aegis-forgejo restore --verify <archive-path>
 sudo aegis-forgejo status
 aegis-forgejo-client check
+aegis-route check forgejo
 curl --fail --noproxy '*' http://127.0.0.1:3300/api/healthz
 ss -ltn 'sport = :3300'
 ```
 
 Expected: `active` for all three units, backup and `--verify` exit 0, every
-`status` and `aegis-forgejo-client check` line `valid`, `curl` exits 0 with a
-JSON health payload and `ss` lists `127.0.0.1:3300`. Replace `3300` with
-`HTTP_PORT` from `instance.local.env` if customized.
+`status` and `aegis-forgejo-client check` line `valid`, `aegis-route` prints
+`Answer from https://code.alexaegis.hu`, `curl` exits 0 with a JSON health
+payload and `ss` lists `127.0.0.1:3300`. Replace `3300` with `HTTP_PORT` from
+`instance.local.env` if customized.
 
 To verify publishing, authenticated installation across all four clients and
 anonymous refusal end-to-end (after starting a session that loaded
@@ -500,7 +527,8 @@ Removal runs three steps:
    - Stops and disables timers, then stops and disables enabled services, then
      stops static units listed in the installed `units` file (falling back to
      `resources/units` if the installed copy is missing).
-   - Removes the `# aegis-forgejo` entry from `/etc/hosts`.
+   - Removes the `# aegis-forgejo` entry from `/etc/hosts` and the route
+     `forgejo`.
    - Removes all installed files (including system and user unit files), reloads
      systemd units and deletes `/var/lib/aegis-forgejo` if empty.
 
@@ -516,8 +544,8 @@ cargo tokens and the `forgejo`, `libnotify` and `jq` packages.
 `make test` runs all shell tests, including `test/forgejo-*.test.sh`.
 `make test-forgejo` runs only the Forgejo suite. Unit tests install the module
 into a scratch root with stubbed `systemctl`, `systemd-tmpfiles`,
-`systemd-creds`, `curl`, `notify-send`, `forgejo`, `npm`, `pnpm`, `bun` and
-`cargo`. They must run as a non-root user.
+`systemd-creds`, `curl`, `notify-send`, `aegis-route`, `forgejo`, `npm`, `pnpm`,
+`bun` and `cargo`. They must run as a non-root user.
 
 `test/forgejo-binary.test.sh` runs a real `forgejo` binary against the rendered
 `app.ini`. It runs interactive `setup` over a PTY (setting the initial admin
@@ -533,5 +561,11 @@ stands in for GitHub. The test creates mirrors in the second one, repeats the
 sync, deletes a branch at the source, kills the server during a migration and
 recreates the incomplete mirror.
 
-Without `forgejo` on `PATH` both tests print `skipped` and pass locally. With
-`CI` set they fail instead.
+`test/forgejo-traefik.test.sh` opens a real instance through a real Traefik at
+the `https` address: npm and cargo publish and install, and a Git push whose
+upload takes more than 60 seconds. The same push has to fail with the default
+time limit of Traefik.
+
+Without `forgejo` on `PATH` these tests print `skipped` and pass locally. With
+`CI` set they fail instead. The Traefik test also needs `traefik`, `npm` and
+`cargo`.

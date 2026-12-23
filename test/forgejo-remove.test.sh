@@ -11,7 +11,7 @@ remove_module() {
 make_installed_host() {
 	make_host "$1"
 	printf '%s\n' '10.0.0.7 printer' >"$host_root/etc/hosts"
-	write_instance_env HOST_NAME=forge.test "BACKUP_DIR=$host/backup"
+	write_instance_env INSTANCE_URL=http://forge.test:3300 "BACKUP_DIR=$host/backup"
 	aegis_forgejo configure >/dev/null || exit 1
 	mkdir -p "$host_root/var/lib/forgejo/data" || exit 1
 	printf 'data\n' >"$host_root/var/lib/forgejo/data/forgejo.db"
@@ -26,7 +26,7 @@ installed_file_count() {
 kept_data_intact() {
 	cmp -s "$forgejo_resources/instance.env.example" \
 		"$host_root/etc/aegis-forgejo/instance.env" &&
-		grep -qxF HOST_NAME=forge.test \
+		grep -qxF INSTANCE_URL=http://forge.test:3300 \
 			"$host_root/etc/aegis-forgejo/instance.local.env" &&
 		[ -s "$host_root/etc/forgejo/app.ini" ] &&
 		[ "$(find "$host_root/etc/forgejo/secrets" -type f | wc -l)" -eq 4 ] &&
@@ -35,8 +35,8 @@ kept_data_intact() {
 
 test_removal() {
 	make_installed_host removal
-	expect 'all 46 managed files exist before removal' test \
-		"$(installed_file_count)" -eq 46
+	expect 'all 48 managed files exist before removal' test \
+		"$(installed_file_count)" -eq 48
 	expect_status 0 'remove.sh succeeds' remove_module
 	expect 'remove.sh stops and disables forgejo.service' logged \
 		'systemctl disable --now forgejo.service'

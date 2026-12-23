@@ -105,7 +105,7 @@ test_callers_clean_up_after_failed_rename() {
 		run_job instance-file.sh
 	expect 'instance-file.sh creates no instance.env on failed rename' \
 		test ! -e "$host_root/etc/aegis-forgejo/instance.env"
-	write_instance_env HOST_NAME=forge.test
+	write_instance_env INSTANCE_URL=http://forge.test:3300
 	expect_status 1 'secrets.sh fails when mv fails' run_job secrets.sh
 	mkdir -p "$host_root/etc/forgejo" || exit 1
 	expect_status 1 'render-app-ini.sh fails when mv fails' \

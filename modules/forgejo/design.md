@@ -7,7 +7,8 @@ service user and data directory as packaged. This module manages instance
 configuration, setup, tokens, passwords, user client configuration, package
 exports, GitHub mirrors, backups, restores and health checks.
 
-Out of scope: remote access, TLS, SSH and Forgejo Actions.
+Out of scope: SSH and Forgejo Actions. The `traefik` module provides HTTPS and
+the access from other devices.
 
 ## Layout
 
@@ -20,25 +21,26 @@ Out of scope: remote access, TLS, SSH and Forgejo Actions.
   `resources/aegis-forgejo-health` (non-root service and stamp check with
   optional `notify-send`).
 - Task scripts: `configure.sh`, `instance-file.sh`, `secrets.sh`,
-  `render-app-ini.sh`, `hosts-line.sh`, `service.sh`, `setup.sh`, `token.sh`,
-  `password.sh`, `status.sh`, `backup.sh`, `resume.sh`, `restore.sh`,
-  `mirror-sync.sh`, `export.sh` and `write-stamp.sh`. `instance-file.sh`,
-  `secrets.sh`, `render-app-ini.sh` and `hosts-line.sh` accept `--check` for
-  read-only verification.
+  `render-app-ini.sh`, `hosts-line.sh`, `route.sh`, `service.sh`, `setup.sh`,
+  `token.sh`, `password.sh`, `status.sh`, `backup.sh`, `resume.sh`,
+  `restore.sh`, `mirror-sync.sh`, `export.sh` and `write-stamp.sh`.
+  `instance-file.sh`, `secrets.sh`, `render-app-ini.sh`, `hosts-line.sh` and
+  `route.sh` accept `--check` for read-only verification.
 - Python tools: `resources/export.py` (exports npm and cargo package files with
   SHA-256 verification and `manifest.json`) and `resources/crate-publish.py`
   (uploads `.crate` archives through the cargo web API).
 - Shared helpers: `library.sh` (sources the rest), `paths.sh` (paths and
   timeouts), `messages.sh` (error formatting), `pending-file.sh` (atomic temp
   file and rename), `instance.sh` (`instance.env` and `instance.local.env`
-  parser and validator), `lock.sh` (non-blocking, waiting and passed-FD
-  `flock`), `stamp.sh` (36-hour stamp freshness), `api.sh` (Forgejo CLI runner,
+  parser and validator), `instance-url.sh` (validator, host and scheme of
+  `INSTANCE_URL`), `lock.sh` (non-blocking, waiting and passed-FD `flock`),
+  `stamp.sh` (36-hour stamp freshness), `api.sh` (Forgejo CLI runner,
   `systemd-creds` reader and writer, authenticated `curl` calls and three-state
   checks), `github-lib.sh` (GitHub API calls and GitHub credential checks),
   `password-lib.sh` (hidden TTY input, password prompting and admin API password
   updates), `client-lib.sh` (user `npmrc`, `environment.d` and `bunfig.toml`
-  helpers) and `client-auth.sh` (user npm and cargo credential detection and
-  publish token minting).
+  helpers) and `client-auth.sh` (user npm and cargo credential detection, the
+  move of the npm token to a new address and publish token minting).
 - Data lists and units: `manifest` (installed files, read exclusively by
   `manifest.sh`), `units` (managed system units and stamp names, read by
   `service.sh`, `status.sh`, `remove.sh` and `aegis-forgejo-health`), system
@@ -49,8 +51,8 @@ Out of scope: remote access, TLS, SSH and Forgejo Actions.
   `remove.sh`), `resources/remove.sh` (invoked by `r2.root.sh`) and
   `resources/health-timer.sh` (invoked by `4.user.systemctl.sh` and
   `r1.user.systemctl.sh`) run from `resources/` and source
-  `resources/library.sh`. `remove.sh` also runs
-  `resources/hosts-line.sh --remove`, which sources `resources/library.sh`.
+  `resources/library.sh`. `remove.sh` also runs `resources/hosts-line.sh` and
+  `resources/route.sh` with `--remove`, which source `resources/library.sh`.
   `aegis-forgejo`, `aegis-forgejo-client` and `aegis-forgejo-health` run from
   `/usr/local/bin/`, sourcing `library.sh` and invoking task scripts from
   `/usr/local/libexec/aegis-forgejo/`.
@@ -264,7 +266,11 @@ earlier token names.
   precedence order, honoring `.npmrc` whitespace and quotes and parsing TOML
   with Python `tomllib`) and Cargo's resolved index and credential provider
   variables.
-- `60-aegis-forgejo.conf` is the sole state record of prior `apply` runs.
+- `60-aegis-forgejo.conf` is the sole state record of prior `apply` runs. When
+  its URL differs from `INSTANCE_URL`, `apply` renames the key of the npm token
+  before it writes the new URL, so a failed run repeats the move. A token that
+  the new address already has stays. Cargo stores its token under the registry
+  name, so it needs no move.
 
 ## Restart Decision
 
@@ -312,16 +318,37 @@ Mutating operations share one `flock` on `/run/aegis-forgejo.lock`
   `restore --verify`, `export`, `aegis-forgejo-client` and
   `aegis-forgejo-health`) do not take the root lock.
 
-## Hostname
+## Address
 
-Package lockfiles embed the full registry URL (scheme, host, port and path). A
-dedicated hostname survives moving the registry to another machine, whereas a
-raw loopback IP does not.
+Package lockfiles embed the full registry URL (scheme, host, port and path). One
+setting, `INSTANCE_URL`, contains the address. `ROOT_URL`, the `/etc/hosts`
+entry, the route and the client configuration come from it. The host name says
+what the service is for and not which program runs, so another program can take
+over the name.
+
+- Local callers (`api.sh`, backup, mirror sync and export) use
+  `http://127.0.0.1:<HTTP_PORT>` directly and do not depend on the address.
+- An `http` address repeats `HTTP_PORT`, because browsers and package managers
+  need the port. Validation refuses a different port.
+- The host has to be lowercase: npm looks up its token under the lowercase name.
 
 `hosts-line.sh` manages a single `# aegis-forgejo`-tagged line in `/etc/hosts`
-by stripping all tagged lines and appending the current entry (or none when
-`HOST_NAME=localhost`). Avoiding block-range deletion prevents a corrupted
-marker from deleting unrelated `/etc/hosts` entries.
+by stripping all tagged lines and appending the current entry (or none for
+`localhost`). Avoiding block-range deletion prevents a corrupted marker from
+deleting unrelated `/etc/hosts` entries. The entry leads this machine to
+`127.0.0.1`, where Traefik listens too, so it needs neither DNS nor Tailscale.
+
+`route.sh` calls `aegis-route` of the `traefik` module. The route name is always
+`forgejo`, so a new host name replaces the route of the old one.
+
+- It is the last step of `configure`: a missing Traefik fails the step after
+  everything that `service` needs is in place.
+- `configure --check` does not include it, so `service` and `setup` run without
+  Traefik.
+- `restore` skips it, so a restore finishes on a machine without Traefik.
+- `--check` compares the route with the settings before it asks Traefik, because
+  a failed or skipped step leaves the route of the old address.
+- `--remove` reads no settings, so a removal works when they are invalid.
 
 ## Instance Configuration
 
@@ -337,24 +364,24 @@ overwritten by `configure` or deleted by `remove.sh`).
   or non-`0644 root:root` files) and records each key's source file for
   validation errors. New keys added in later versions inherit defaults without
   editing host override files.
-- Core keys (`HOST_NAME`, `HTTP_PORT`, `BACKUP_KEEP`) fail validation if
+- Core keys (`INSTANCE_URL`, `HTTP_PORT`, `BACKUP_KEEP`) fail validation if
   cleared. Non-core keys (`ADMIN_NAME`, `ADMIN_EMAIL`, `PACKAGE_OWNER`,
   `MIRROR_OWNER`, `CARGO_REGISTRY`, `NPM_SCOPE` and `BACKUP_DIR`) inherit
   defaults from `instance.env` and record as `not set` if explicitly cleared in
   `instance.local.env`.
-- `configure.sh`, `render-app-ini.sh`, `hosts-line.sh` and `service.sh` validate
-  format, unknown keys and core keys (`aegis_forgejo_load_core_instance`).
-  Unless called with `--restore`, `configure.sh` also validates a non-empty
-  `BACKUP_DIR` and creates or enforces it as `0700 root:root` (creating missing
-  parents without tightening their permissions). `restore.sh` invokes
-  `configure.sh --restore` so host moves complete even when an archived
-  `BACKUP_DIR` points to an old-host path not yet updated for the new host.
-  `aegis-forgejo-client` validates core and client keys
-  (`aegis_forgejo_load_client_instance`) and `mirror-sync.sh` validates core and
-  mirror keys (`aegis_forgejo_load_mirror_instance`) so root-only parent
-  directories on `BACKUP_DIR` do not block unprivileged readers. `status`,
-  `setup`, `token`, `password`, `export`, `backup.sh` and `restore --verify`
-  validate every key (`aegis_forgejo_load_instance`).
+- `configure.sh`, `render-app-ini.sh`, `hosts-line.sh`, `route.sh` and
+  `service.sh` validate format, unknown keys and core keys
+  (`aegis_forgejo_load_core_instance`). Unless called with `--restore`,
+  `configure.sh` also validates a non-empty `BACKUP_DIR` and creates or enforces
+  it as `0700 root:root` (creating missing parents without tightening their
+  permissions). `restore.sh` invokes `configure.sh --restore` so host moves
+  complete even when an archived `BACKUP_DIR` points to an old-host path not yet
+  updated for the new host. `aegis-forgejo-client` validates core and client
+  keys (`aegis_forgejo_load_client_instance`) and `mirror-sync.sh` validates
+  core and mirror keys (`aegis_forgejo_load_mirror_instance`) so root-only
+  parent directories on `BACKUP_DIR` do not block unprivileged readers.
+  `status`, `setup`, `token`, `password`, `export`, `backup.sh` and `restore
+  --verify` validate every key (`aegis_forgejo_load_instance`).
 - Configuration files are parsed line by line instead of sourced, preventing
   code execution. Unknown keys fail validation.
 - Ports below 1024 are rejected because the packaged systemd unit has no
@@ -418,11 +445,13 @@ directories owner-writable before removal). It checks `forgejo.db` with
 It then runs `git -c safe.directory='*' fsck --full` on each pruned `*.git`
 repository under `data/forgejo-repositories/`.
 
-Health alerts: `aegis-forgejo-health` checks `systemctl is-active` for
-`forgejo.service` and validates every stamp listed in `units` through
-`stamp.sh`. `aegis-forgejo-health.timer` runs it daily with `--notify` in the
-user session (`After=graphical-session.target`) so `notify-send` reaches the
-desktop notification daemon.
+Health alerts: `aegis-forgejo-health` checks that `forgejo.service` is active,
+validates each stamp in `units` through `stamp.sh` and runs `route.sh --check`.
+The route check also fails for invalid settings. It is the only alert for a
+certificate that Traefik could not renew. `aegis-forgejo-health.timer` runs the
+command daily with `--notify` in the user session
+(`After=graphical-session.target`) so `notify-send` reaches the desktop
+notification daemon.
 
 ## GitHub Mirrors
 

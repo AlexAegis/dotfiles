@@ -18,7 +18,7 @@ make_status_host() {
 	seed_valid_setup_stubs forge-admin packages mirrors
 	set_stub service-active-status 0
 	printf '%s\n' '10.0.0.7 printer' >"$host_root/etc/hosts"
-	write_instance_env HOST_NAME=forge.test ADMIN_NAME=forge-admin \
+	write_instance_env INSTANCE_URL=http://forge.test:3300 ADMIN_NAME=forge-admin \
 		ADMIN_EMAIL=admin@mail.test PACKAGE_OWNER=packages MIRROR_OWNER=mirrors \
 		CARGO_REGISTRY=private NPM_SCOPE=@private "BACKUP_DIR=$host/backup"
 	aegis_forgejo configure >/dev/null || exit 1
@@ -48,7 +48,7 @@ expect_only_fault() {
 	snapshot_before=$(snapshot_host)
 	expect_status_run 1 "status exits 1 for $fault_name"
 	if [ "$(grep -vc '^valid: ' "$status_stdout")" -eq 1 ] &&
-		[ "$(wc -l <"$status_stdout")" -eq 18 ] &&
+		[ "$(wc -l <"$status_stdout")" -eq 19 ] &&
 		grep -qxF -- "$fault_line" "$status_stdout"; then
 		pass "status reports only $fault_name"
 	else

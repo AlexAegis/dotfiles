@@ -3,6 +3,7 @@
 755 aegis-forgejo-health /usr/local/bin/aegis-forgejo-health
 644 library.sh /usr/local/libexec/aegis-forgejo/library.sh
 644 paths.sh /usr/local/libexec/aegis-forgejo/paths.sh
+644 instance-url.sh /usr/local/libexec/aegis-forgejo/instance-url.sh
 644 instance.sh /usr/local/libexec/aegis-forgejo/instance.sh
 644 lock.sh /usr/local/libexec/aegis-forgejo/lock.sh
 644 messages.sh /usr/local/libexec/aegis-forgejo/messages.sh
@@ -18,6 +19,7 @@
 755 secrets.sh /usr/local/libexec/aegis-forgejo/secrets.sh
 755 render-app-ini.sh /usr/local/libexec/aegis-forgejo/render-app-ini.sh
 755 hosts-line.sh /usr/local/libexec/aegis-forgejo/hosts-line.sh
+755 route.sh /usr/local/libexec/aegis-forgejo/route.sh
 755 service.sh /usr/local/libexec/aegis-forgejo/service.sh
 755 setup.sh /usr/local/libexec/aegis-forgejo/setup.sh
 755 token.sh /usr/local/libexec/aegis-forgejo/token.sh

@@ -199,6 +199,7 @@ test_workflow_structure() {
 				if (line ~ /^        id:[[:space:]]*changes[[:space:]]*$/) changes_step = step
 				if (in_env && line ~ /^          EVENT_NAME:[[:space:]]*\$\{\{ github\.event_name \}\}[[:space:]]*$/) event_env_step = step
 				if (index(line, "sha256sum --check") > 0) install_step = step
+				if (line ~ /^        run:[[:space:]]*\*install-traefik[[:space:]]*$/) traefik_step = step
 				if (line ~ /^        run:[[:space:]]*make test-forgejo[[:space:]]*$/) test_step = step
 			}
 		}
@@ -209,6 +210,7 @@ test_workflow_structure() {
 			if (!checkout_step || depth_step != checkout_step || step_has_if[checkout_step]) exit 1
 			if (!changes_step || event_env_step != changes_step || step_has_if[changes_step]) exit 1
 			if (!install_step || !step_if_ok[install_step]) exit 1
+			if (!traefik_step || !step_if_ok[traefik_step] || traefik_step > test_step) exit 1
 			if (!test_step || !step_if_ok[test_step]) exit 1
 			if (!(checkout_step < changes_step && changes_step < install_step && install_step < test_step)) exit 1
 		}
@@ -325,6 +327,12 @@ test_path_filter_behavior() {
 
 	make_pr_merge_checkout test-forgejo test/forgejo-service.test.sh add
 	run_filter_case test-forgejo pull_request true "$scratch/case-test-forgejo/shallow"
+
+	make_pr_merge_checkout mod-traefik modules/traefik/resources/aegis-route add
+	run_filter_case mod-traefik pull_request true "$scratch/case-mod-traefik/shallow"
+
+	make_pr_merge_checkout test-traefik test/traefik-server-helpers.sh add
+	run_filter_case test-traefik pull_request true "$scratch/case-test-traefik/shallow"
 
 	make_pr_merge_checkout root-makefile Makefile add
 	run_filter_case root-makefile pull_request true "$scratch/case-root-makefile/shallow"

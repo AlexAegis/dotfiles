@@ -53,6 +53,9 @@ else
 	add_problem "missing unit list $aegis_forgejo_units_file"
 fi
 
+route_fault=$("$aegis_forgejo_library_dir/route.sh" --check 2>&1 >/dev/null) ||
+	add_problem "$route_fault"
+
 [ -z "$problems" ] && exit 0
 
 if [ "$notify" -eq 1 ]; then

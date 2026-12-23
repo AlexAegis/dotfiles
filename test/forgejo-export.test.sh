@@ -165,7 +165,7 @@ test_export_tool_and_command() {
 	start_mock_server "$host/srv" "token $api_tok"
 	rm -f -- "$host_bin/curl"
 
-	write_instance_env HOST_NAME=forge.test "HTTP_PORT=$mock_port" \
+	write_instance_env "INSTANCE_URL=http://forge.test:$mock_port" "HTTP_PORT=$mock_port" \
 		ADMIN_NAME=forge-admin ADMIN_EMAIL=admin@mail.test \
 		PACKAGE_OWNER=packages MIRROR_OWNER=mirrors "BACKUP_DIR=$host/backup"
 	aegis_forgejo configure >/dev/null || exit 1

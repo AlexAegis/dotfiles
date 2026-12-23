@@ -59,14 +59,12 @@ trap 'trap "" HUP INT TERM; exit 1' HUP INT TERM
 
 load_client_settings() {
 	aegis_forgejo_load_client_instance || return 1
-	host_name=$(aegis_forgejo_instance_value HOST_NAME)
-	http_port=$(aegis_forgejo_instance_value HTTP_PORT)
+	instance_url=$(aegis_forgejo_instance_value INSTANCE_URL)
 	admin_name=$(aegis_forgejo_instance_value ADMIN_NAME)
 	admin_email=$(aegis_forgejo_instance_value ADMIN_EMAIL)
 	package_owner=$(aegis_forgejo_instance_value PACKAGE_OWNER)
 	cargo_registry=$(aegis_forgejo_instance_value CARGO_REGISTRY)
 	npm_scope=$(aegis_forgejo_instance_value NPM_SCOPE)
-	instance_url=http://$host_name:$http_port
 	npm_url=
 	cargo_index_url=
 	cargo_env=
@@ -98,7 +96,7 @@ store_credentials_under_lock() {
 		fi
 	fi
 	if [ "$want_npm" -eq 1 ]; then
-		auth_key=//$host_name:$http_port/api/packages/$package_owner/npm/:_authToken
+		auth_key=$(npm_auth_key "$instance_url")
 		begin_user_file "$npmrc_path" || return 1
 		if [ -f "$npmrc_path" ]; then
 			strip_npmrc_auth_token "$npmrc_path" "$auth_key" >"$client_pending" || {
@@ -133,7 +131,10 @@ cmd_apply() {
 	if [ -n "$old_url" ] ||
 		{ [ -n "$package_owner" ] && [ -n "$npm_scope" ] && [ "$has_npm_ecosystem" -eq 1 ]; }; then
 		resolve_npmrc || exit 1
-		[ -z "$old_url" ] || strip_npmrc_scopes "$npmrc_path" "$old_url" || exit 1
+		if [ -n "$old_url" ]; then
+			strip_npmrc_scopes "$npmrc_path" "$old_url" || exit 1
+			move_npm_auth_token "$npmrc_path" "$old_url" || exit 1
+		fi
 		strip_npmrc_scopes "$npmrc_path" "$instance_url" || exit 1
 	fi
 

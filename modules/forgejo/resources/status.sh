@@ -139,6 +139,8 @@ report_instance_check "app.ini $aegis_forgejo_app_ini" \
 	"$aegis_forgejo_library_dir/render-app-ini.sh" --check
 report_instance_check "hosts entry $aegis_forgejo_hosts_file" \
 	"$aegis_forgejo_library_dir/hosts-line.sh" --check
+report_instance_check 'route forgejo' \
+	"$aegis_forgejo_library_dir/route.sh" --check
 
 token_file=$status_scratch/api-token
 resp_file=$status_scratch/api-response

@@ -307,7 +307,8 @@ apply_restore() {
 	"$aegis_forgejo_library_dir/configure.sh" --restore || exit 1
 	"$aegis_forgejo_library_dir/service.sh" || exit 1
 
-	printf 'Continue with: sudo aegis-forgejo setup\n'
+	printf '%s\n' 'Continue with:' '  sudo aegis-forgejo configure' \
+		'  sudo aegis-forgejo setup'
 }
 
 case $# in

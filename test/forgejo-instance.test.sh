@@ -7,13 +7,14 @@
 cat >"$scratch/load-instance.sh" <<'EOF' || exit 1
 . "$1/paths.sh"
 . "$1/messages.sh"
+. "$1/instance-url.sh"
 . "$1/instance.sh"
 case ${2:-} in
 	--core) aegis_forgejo_load_core_instance || exit 1 ;;
 	--client) aegis_forgejo_load_client_instance || exit 1 ;;
 	*) aegis_forgejo_load_instance || exit 1 ;;
 esac
-for key in HOST_NAME HTTP_PORT BACKUP_KEEP ADMIN_NAME ADMIN_EMAIL \
+for key in INSTANCE_URL HTTP_PORT BACKUP_KEEP ADMIN_NAME ADMIN_EMAIL \
 	PACKAGE_OWNER MIRROR_OWNER CARGO_REGISTRY NPM_SCOPE BACKUP_DIR; do
 	printf '%s=%s\n' "$key" "$(aegis_forgejo_instance_value "$key")"
 done
@@ -90,7 +91,7 @@ test_instance_file() {
 	expect 'refused symlink-to-directory writes zero files into target dir' \
 		test -z "$(find "$host/sym-target-dir" -mindepth 1)"
 	rm -f -- "$host_root/etc/aegis-forgejo/instance.env"
-	printf 'HOST_NAME=x\n' >"$host/sym-target-file"
+	printf 'INSTANCE_URL=x\n' >"$host/sym-target-file"
 	ln -s "$host/sym-target-file" "$host_root/etc/aegis-forgejo/instance.env" ||
 		exit 1
 	expect_status 1 'instance-file.sh refuses symlink-to-file instance.env' \
@@ -103,7 +104,8 @@ test_defaults() {
 	run_job instance-file.sh >/dev/null || exit 1
 	expect_status 0 'core loader passes with module defaults' \
 		load_instance_arg --core
-	if output_has HOST_NAME=forgejo.internal && output_has HTTP_PORT=3300 &&
+	if output_has INSTANCE_URL=https://code.alexaegis.hu &&
+		output_has HTTP_PORT=3300 &&
 		output_has BACKUP_KEEP=14 && output_has ADMIN_NAME=AlexAegis &&
 		output_has ADMIN_EMAIL=alexaegis@pm.me &&
 		output_has PACKAGE_OWNER=packages && output_has MIRROR_OWNER=mirrors &&
@@ -117,7 +119,8 @@ test_defaults() {
 	write_instance_env "BACKUP_DIR=$host/backup"
 	expect_status 0 'local BACKUP_DIR override passes full validation with zero unset keys' \
 		load_instance_arg BACKUP_DIR
-	if output_has HOST_NAME=forgejo.internal && output_has ADMIN_NAME=AlexAegis &&
+	if output_has INSTANCE_URL=https://code.alexaegis.hu &&
+		output_has ADMIN_NAME=AlexAegis &&
 		output_has "BACKUP_DIR=$host/backup" &&
 		grep -qxF 'unset:' "$command_output"; then
 		pass 'instance.local.env overlays instance.env cleanly'
@@ -136,11 +139,12 @@ test_defaults() {
 	expect 'require_instance_value reports unset key naming instance.local.env' \
 		output_has "$host_root/etc/aegis-forgejo/instance.local.env: BACKUP_DIR is not set"
 
-	write_instance_env '# local override' '' HOST_NAME=forge.test \
+	write_instance_env '# local override' '' INSTANCE_URL=http://forge.test:3300 \
 		"BACKUP_DIR=$host/backup"
 	expect_status 0 'instance.local.env with comments and single override passes' \
 		load_instance
-	if output_has HOST_NAME=forge.test && output_has HTTP_PORT=3300 &&
+	if output_has INSTANCE_URL=http://forge.test:3300 &&
+		output_has HTTP_PORT=3300 &&
 		output_has BACKUP_KEEP=14 && output_has ADMIN_NAME=AlexAegis; then
 		pass 'omitted local keys inherit defaults from instance.env'
 	else
@@ -153,12 +157,12 @@ test_defaults() {
 		"$host_root/usr/local/libexec/aegis-forgejo"
 	expect 'loader ignores exported environment variables' output_has HTTP_PORT=3300
 
-	write_instance_env HOST_NAME=forge-1.home.test HTTP_PORT=65535 \
+	write_instance_env INSTANCE_URL=http://forge-1.home.test:65535 HTTP_PORT=65535 \
 		BACKUP_KEEP=1 ADMIN_NAME=forge_admin ADMIN_EMAIL=admin+forge@mail.test \
 		PACKAGE_OWNER=packages MIRROR_OWNER=mirror-1 CARGO_REGISTRY=private \
 		NPM_SCOPE=@private-scope "BACKUP_DIR=$host/backup"
 	expect_status 0 'complete valid config passes' load_instance_arg BACKUP_DIR
-	if output_has HOST_NAME=forge-1.home.test &&
+	if output_has INSTANCE_URL=http://forge-1.home.test:65535 &&
 		output_has ADMIN_NAME=forge_admin &&
 		output_has NPM_SCOPE=@private-scope &&
 		output_has "BACKUP_DIR=$host/backup" &&
@@ -198,8 +202,8 @@ test_defaults() {
 test_example_defines_all_keys() {
 	make_host example
 	installed_example=$host_root/usr/local/share/aegis-forgejo/instance.env.example
-	write_instance_env HOST_NAME=forge.test
-	printf '%s\n' HOST_NAME=localhost >"$installed_example"
+	write_instance_env INSTANCE_URL=https://forge.test
+	printf '%s\n' INSTANCE_URL=http://localhost:3300 >"$installed_example"
 	expect_status 1 'loader fails when example omits a required key' \
 		load_instance
 	expect 'loader reports missing default key' \
@@ -220,15 +224,19 @@ test_invalid_values() {
 		"$host/backup" "$host/outside-dir" || exit 1
 	ln -s "$host_root/var/lib/forgejo/data" "$host/link-into-work" || exit 1
 	ln -s "$host/outside-dir" "$host/link-outside" || exit 1
-	expect_invalid 'empty hostname' 'HOST_NAME is empty' HOST_NAME=
-	expect_invalid 'hostname with space' 'HOST_NAME is not a valid hostname' \
-		'HOST_NAME=forge test'
-	expect_invalid 'hostname with leading hyphen' \
-		'HOST_NAME is not a valid hostname' HOST_NAME=-forge.test
-	expect_invalid 'hostname with empty label' \
-		'HOST_NAME is not a valid hostname' HOST_NAME=forge..test
-	expect_invalid 'IPv4 address as hostname' 'HOST_NAME is not a valid hostname' \
-		HOST_NAME=127.0.0.1
+	expect_invalid 'the old host name key' ':2: unknown key HOST_NAME' \
+		HOST_NAME=forge.test
+	expect_invalid 'empty address' 'INSTANCE_URL is empty' INSTANCE_URL=
+	for bad_url in 'https://forge test' https://-forge.test https://forge..test \
+		https://127.0.0.1 https:// https://Forge.test https://user@forge.test \
+		https://forge.test/ https://forge.test/git https://forge.test:443 \
+		https://forge.test:3300 http://forge.test http://forge.test:3400 \
+		http://forge.test:3300/ http://:3300 http://a:b:3300 forge.test \
+		HTTPS://forge.test ssh://forge.test "https://$(printf '%064d' 0).test"; do
+		expect_invalid "address $bad_url" \
+			"INSTANCE_URL must be https://<host> or http://<host>:3300, with a lowercase host name: $bad_url" \
+			"INSTANCE_URL=$bad_url"
+	done
 	expect_invalid 'non-numeric port' \
 		'HTTP_PORT must be a port between 1024 and 65535' HTTP_PORT=http
 	expect_invalid 'port 0' 'HTTP_PORT must be a port between 1024 and 65535' \
@@ -311,13 +319,13 @@ test_invalid_values() {
 		'HTTP_PORT = 3411'
 
 	write_instance_env "BACKUP_DIR=$host/backup" \
-		HTTP_PORT=none HOST_NAME=- BACKUP_KEEP=0 NPM_SCOPE=bad
+		HTTP_PORT=none INSTANCE_URL=- BACKUP_KEEP=0 NPM_SCOPE=bad
 	load_instance >"$command_output" 2>&1
 	expect 'validator reports all invalid values in one pass naming instance.local.env' \
 		test "$(grep -c 'instance.local.env: ' "$command_output")" -eq 4
 
 	rm -f -- "$host_root/etc/aegis-forgejo/instance.local.env"
-	printf 'HOST_NAME=forge.test\n' >"$host/real-local.env"
+	printf 'INSTANCE_URL=https://forge.test\n' >"$host/real-local.env"
 	ln -s "$host/real-local.env" "$host_root/etc/aegis-forgejo/instance.local.env" ||
 		exit 1
 	expect_status 1 'loader refuses symlink instance.local.env' load_instance

@@ -48,6 +48,7 @@ for pass in timers enabled static; do
 done
 
 sh "$aegis_forgejo_library_dir/hosts-line.sh" --remove
+sh "$aegis_forgejo_library_dir/route.sh" --remove
 sh "$aegis_forgejo_library_dir/manifest.sh" remove
 systemctl daemon-reload || aegis_forgejo_error 'cannot reload systemd units'
 [ ! -d "$aegis_forgejo_state_dir" ] ||

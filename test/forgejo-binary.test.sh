@@ -223,7 +223,7 @@ test_end_to_end_live_forgejo() {
 	while [ "$other_port" -eq "$first_port" ]; do
 		other_port=$(pick_free_port 1) || exit 1
 	done
-	write_instance_env HOST_NAME=localhost "HTTP_PORT=$http_port" \
+	write_instance_env "INSTANCE_URL=http://localhost:$http_port" "HTTP_PORT=$http_port" \
 		ADMIN_NAME=forge_admin ADMIN_EMAIL=admin@example.invalid \
 		PACKAGE_OWNER=packages MIRROR_OWNER=mirrors \
 		CARGO_REGISTRY=private NPM_SCOPE=@priv "BACKUP_DIR=$host/backup"

@@ -19,7 +19,7 @@ run_password_pty() {
 make_password_host() {
 	make_host "$1"
 	mkdir -p "$host/backup" || exit 1
-	write_instance_env HOST_NAME=forge.test ADMIN_NAME=forge-admin \
+	write_instance_env INSTANCE_URL=http://forge.test:3300 ADMIN_NAME=forge-admin \
 		ADMIN_EMAIL=admin@mail.test PACKAGE_OWNER=packages MIRROR_OWNER=mirrors \
 		"BACKUP_DIR=$host/backup"
 	aegis_forgejo configure >/dev/null || exit 1

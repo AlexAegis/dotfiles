@@ -52,7 +52,7 @@ seed_valid_instance_data() {
 make_archive_host() {
 	make_host "$1"
 	seed_valid_instance_data
-	write_instance_env HOST_NAME=forge.test HTTP_PORT=3411 \
+	write_instance_env INSTANCE_URL=http://forge.test:3411 HTTP_PORT=3411 \
 		"BACKUP_DIR=$host/backup"
 	aegis_forgejo configure >/dev/null || exit 1
 	install_stamp_date_stub
@@ -195,7 +195,7 @@ test_restore_swap_recovery_and_host_move() {
 	make_archive_host swap
 	sqlite3 "$host_root/var/lib/forgejo/data/forgejo.db" \
 		"UPDATE items SET name = 'v2' WHERE id = 1;" || exit 1
-	write_instance_env HOST_NAME=other.test HTTP_PORT=3412 \
+	write_instance_env INSTANCE_URL=http://other.test:3412 HTTP_PORT=3412 \
 		"BACKUP_DIR=$host/backup"
 	aegis_forgejo configure >/dev/null || exit 1
 	: >"$host_log"
@@ -209,14 +209,16 @@ test_restore_swap_recovery_and_host_move() {
 		'systemctl start forgejo.service'
 	expect 'restore prints preserved .before-restore directories' \
 		output_has "Preserved previous directory: $host_root/var/lib/forgejo.before-restore-20261221T050000Z"
-	expect 'restore prints setup continuation hint' \
-		output_has 'Continue with: sudo aegis-forgejo setup'
+	expect 'restore names configure and setup as the next commands' \
+		test "$(tail -n 3 "$command_output")" = 'Continue with:
+  sudo aegis-forgejo configure
+  sudo aegis-forgejo setup'
 	expect 'restored sqlite database has v1 data' test \
 		"$(sqlite3 "$host_root/var/lib/forgejo/data/forgejo.db" 'SELECT name FROM items WHERE id=1;')" = v1
 	expect 'preserved .before-restore database kept v2 data' test \
 		"$(sqlite3 "$host_root/var/lib/forgejo.before-restore-20261221T050000Z/data/forgejo.db" 'SELECT name FROM items WHERE id=1;')" = v2
 	expect 'restored instance.local.env has original hostname' grep -qxF \
-		'HOST_NAME=forge.test' "$host_root/etc/aegis-forgejo/instance.local.env"
+		'INSTANCE_URL=http://forge.test:3411' "$host_root/etc/aegis-forgejo/instance.local.env"
 
 	rm -rf -- "$host_root/etc/forgejo"
 	set_stub restore-stamp 20261221T060000Z
@@ -260,8 +262,10 @@ EOF
 	set_stub restore-stamp 20261221T080000Z
 	expect_status 0 'host-move restore succeeds when archived BACKUP_DIR is absent' \
 		aegis_forgejo restore "$host/copied.tar.zst"
-	expect 'host-move restore prints setup hint' \
-		output_has 'Continue with: sudo aegis-forgejo setup'
+	expect 'host-move restore names configure and setup as the next commands' \
+		test "$(tail -n 3 "$command_output")" = 'Continue with:
+  sudo aegis-forgejo configure
+  sudo aegis-forgejo setup'
 }
 
 test_restore_verify() {
@@ -278,11 +282,11 @@ test_restore_verify() {
 
 	bs_dir=$host/'back\dir'
 	mkdir -p "$bs_dir" || exit 1
-	write_instance_env HOST_NAME=forge.test HTTP_PORT=3411 \
+	write_instance_env INSTANCE_URL=http://forge.test:3411 HTTP_PORT=3411 \
 		"BACKUP_DIR=$bs_dir"
 	expect_status 0 'restore --verify handles BACKUP_DIR containing backslash' \
 		aegis_forgejo restore --verify "$good_archive"
-	write_instance_env HOST_NAME=forge.test HTTP_PORT=3411 \
+	write_instance_env INSTANCE_URL=http://forge.test:3411 HTTP_PORT=3411 \
 		"BACKUP_DIR=$host/backup"
 
 	ro_root=$host/ro-archive
@@ -352,7 +356,7 @@ EOF
 	expect 'all --verify failures removed scratch directories' test -z \
 		"$(find "$host/backup" -maxdepth 1 -name '.aegis-forgejo-verify.*')"
 
-	write_instance_env HOST_NAME=forge.test HTTP_PORT=3411 BACKUP_DIR=
+	write_instance_env INSTANCE_URL=http://forge.test:3411 HTTP_PORT=3411 BACKUP_DIR=
 	snapshot_unset=$(snapshot_host)
 	expect_status 1 'restore --verify fails when BACKUP_DIR is unset' \
 		aegis_forgejo restore --verify "$good_archive"

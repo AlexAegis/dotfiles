@@ -18,11 +18,13 @@ esac
 	aegis_forgejo_fail "missing $aegis_forgejo_template_file"
 aegis_forgejo_load_core_instance || exit 1
 
-host_name=$(aegis_forgejo_instance_value HOST_NAME)
+instance_url=$(aegis_forgejo_instance_value INSTANCE_URL)
+host_name=$(aegis_forgejo_instance_host)
 http_port=$(aegis_forgejo_instance_value HTTP_PORT)
 
 rendered=$(
-	AEGIS_FORGEJO_RENDER_HOST_NAME=$host_name \
+	AEGIS_FORGEJO_RENDER_INSTANCE_URL=$instance_url \
+		AEGIS_FORGEJO_RENDER_HOST_NAME=$host_name \
 		AEGIS_FORGEJO_RENDER_HTTP_PORT=$http_port \
 		AEGIS_FORGEJO_RENDER_RUN_USER=$aegis_forgejo_service_user \
 		AEGIS_FORGEJO_RENDER_WORK_PATH=$aegis_forgejo_work_dir \

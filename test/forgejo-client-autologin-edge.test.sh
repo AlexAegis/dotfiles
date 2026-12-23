@@ -56,7 +56,7 @@ make_edge_host() {
 	user_xdg=$host/xdg
 	user_npmrc=$user_xdg/node/npmrc
 	user_cargo=$host/cargo
-	write_instance_env HOST_NAME=forge.test HTTP_PORT=3411 \
+	write_instance_env INSTANCE_URL=http://forge.test:3411 HTTP_PORT=3411 \
 		ADMIN_NAME=forge-admin ADMIN_EMAIL=admin@mail.test \
 		PACKAGE_OWNER=packages MIRROR_OWNER=mirrors \
 		CARGO_REGISTRY=aegis NPM_SCOPE=@aegis "BACKUP_DIR=$host/backup"
@@ -188,7 +188,7 @@ EOF
 	printf '[registries.aegis]\ntoken = "Bearer %s"\n' \
 		"${stub_secret}-cargo-keep" >"$user_cargo/credentials.toml"
 	cat >"$host/stubs/sudo-hook" <<EOF || exit 1
-printf 'HOST_NAME=forge.test\nHTTP_PORT=3411\nADMIN_NAME=forge-admin\nADMIN_EMAIL=admin@mail.test\nPACKAGE_OWNER=packages2\nMIRROR_OWNER=mirrors\nCARGO_REGISTRY=aegis\nNPM_SCOPE=@aegis\nBACKUP_DIR=%s\n' \
+printf 'INSTANCE_URL=http://forge.test:3411\nHTTP_PORT=3411\nADMIN_NAME=forge-admin\nADMIN_EMAIL=admin@mail.test\nPACKAGE_OWNER=packages2\nMIRROR_OWNER=mirrors\nCARGO_REGISTRY=aegis\nNPM_SCOPE=@aegis\nBACKUP_DIR=%s\n' \
 	"$host/backup" >"$host_root/etc/aegis-forgejo/instance.local.env"
 chmod 644 "$host_root/etc/aegis-forgejo/instance.local.env"
 "$host_root/usr/local/bin/aegis-forgejo-client" apply >/dev/null

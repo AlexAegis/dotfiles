@@ -45,7 +45,7 @@ make_backup_host() {
 	mkdir -p "$host/backup" "$host_root/var/lib/forgejo/data" || exit 1
 	printf 'db-bytes\n' >"$host_root/var/lib/forgejo/data/forgejo.db"
 	printf 'wal-bytes\n' >"$host_root/var/lib/forgejo/data/forgejo.db-wal"
-	write_instance_env HOST_NAME=forge.test BACKUP_KEEP=2 \
+	write_instance_env INSTANCE_URL=http://forge.test:3300 BACKUP_KEEP=2 \
 		"BACKUP_DIR=$host/backup"
 	aegis_forgejo configure >/dev/null || exit 1
 	install_stamp_date_stub
@@ -193,7 +193,7 @@ EOF
 	rm -f -- "$host_bin/zstd"
 
 	make_backup_host unvalidatable
-	write_instance_env HOST_NAME=forge.test BACKUP_KEEP=1 \
+	write_instance_env INSTANCE_URL=http://forge.test:3300 BACKUP_KEEP=1 \
 		"BACKUP_DIR=$host/backup"
 	set_stub backup-stamp 20261221T033000Z
 	run_job backup.sh >/dev/null || exit 1
@@ -215,7 +215,7 @@ EOF
 	rm -f -- "$host_root/var/lib/forgejo/data/hl"
 
 	make_backup_host restart-fail
-	write_instance_env HOST_NAME=forge.test BACKUP_KEEP=1 \
+	write_instance_env INSTANCE_URL=http://forge.test:3300 BACKUP_KEEP=1 \
 		"BACKUP_DIR=$host/backup"
 	set_stub backup-stamp 20261221T033000Z
 	run_job backup.sh >/dev/null || exit 1
@@ -249,7 +249,7 @@ EOF
 	rm -f -- "$host_bin/find"
 
 	make_backup_host sort-fail
-	write_instance_env HOST_NAME=forge.test BACKUP_KEEP=1 \
+	write_instance_env INSTANCE_URL=http://forge.test:3300 BACKUP_KEEP=1 \
 		"BACKUP_DIR=$host/backup"
 	set_stub backup-stamp 20261221T033000Z
 	run_job backup.sh >/dev/null || exit 1

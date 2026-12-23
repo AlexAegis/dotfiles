@@ -7,7 +7,7 @@
 make_setup_host() {
 	make_host "$1"
 	mkdir -p "$host/backup" || exit 1
-	write_instance_env HOST_NAME=forge.test ADMIN_NAME=forge-admin \
+	write_instance_env INSTANCE_URL=http://forge.test:3300 ADMIN_NAME=forge-admin \
 		ADMIN_EMAIL=admin@mail.test PACKAGE_OWNER=packages MIRROR_OWNER=mirrors \
 		CARGO_REGISTRY=private NPM_SCOPE=@private "BACKUP_DIR=$host/backup"
 	seed_github_credential
@@ -55,7 +55,7 @@ test_setup_pending_states() {
 		! -e "$host_root/etc/credstore.encrypted/aegis-forgejo-api"
 
 	make_setup_host no-backup-dir
-	write_instance_env HOST_NAME=forge.test ADMIN_NAME=forge-admin \
+	write_instance_env INSTANCE_URL=http://forge.test:3300 ADMIN_NAME=forge-admin \
 		ADMIN_EMAIL=admin@mail.test PACKAGE_OWNER=packages MIRROR_OWNER=mirrors \
 		BACKUP_DIR=
 	set_stub generated-token "${stub_secret}-api-1"
@@ -111,7 +111,7 @@ test_setup_creates_and_rechecks_artifacts() {
 		not_logged_regex '^forgejo .* generate-access-token'
 
 	make_setup_host same-owners
-	write_instance_env HOST_NAME=forge.test ADMIN_NAME=forge-admin \
+	write_instance_env INSTANCE_URL=http://forge.test:3300 ADMIN_NAME=forge-admin \
 		ADMIN_EMAIL=admin@mail.test PACKAGE_OWNER=shared MIRROR_OWNER=shared \
 		"BACKUP_DIR=$host/backup"
 	seed_valid_setup_stubs forge-admin shared shared
@@ -330,15 +330,15 @@ EOF
 	expect_status 1 'token fails when forgejo CLI exits non-zero' \
 		aegis_forgejo token read
 	set_stub token-gen-status 0
-	write_instance_env HOST_NAME=forge.test ADMIN_NAME= "BACKUP_DIR=$host/backup"
+	write_instance_env INSTANCE_URL=http://forge.test:3300 ADMIN_NAME= "BACKUP_DIR=$host/backup"
 	expect_status 1 'token fails when ADMIN_NAME is unset' \
 		aegis_forgejo token read
 	expect 'unset ADMIN_NAME token error names instance.local.env' \
 		output_has "$host_root/etc/aegis-forgejo/instance.local.env: ADMIN_NAME is not set"
 
-	write_instance_env HOST_NAME=forge.test ADMIN_NAME=forge-admin \
+	write_instance_env INSTANCE_URL=http://forge.test:3300 ADMIN_NAME=forge-admin \
 		"BACKUP_DIR=$host/backup"
-	printf 'HOST_NAME=drifted.test\n' >"$host_root/etc/aegis-forgejo/instance.env"
+	printf 'INSTANCE_URL=http://drifted.test:3300\n' >"$host_root/etc/aegis-forgejo/instance.env"
 	expect_status 1 'direct token.sh refuses drifted instance.env' \
 		run_job token.sh publish
 	expect 'direct token.sh reports invalid configuration' \

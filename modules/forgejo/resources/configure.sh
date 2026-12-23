@@ -60,3 +60,4 @@ systemd-tmpfiles --create "$aegis_forgejo_tmpfiles_file" ||
 "$aegis_forgejo_library_dir/secrets.sh" || exit 1
 "$aegis_forgejo_library_dir/render-app-ini.sh" || exit 1
 "$aegis_forgejo_library_dir/hosts-line.sh" || exit 1
+[ "$restore_mode" -eq 1 ] || "$aegis_forgejo_library_dir/route.sh" || exit 1

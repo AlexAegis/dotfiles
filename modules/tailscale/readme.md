@@ -13,7 +13,7 @@
        {
          "src": ["autogroup:member"],
          "dst": ["autogroup:self"],
-         "ip": ["tcp:443", "tcp:3300"]
+         "ip": ["tcp:443"]
        }
      ]
    }
@@ -32,8 +32,10 @@
 
 ## Serve A Local Port
 
+Allow the port in the access controls first.
+
 ```sh
-sudo tailscale serve --https=3300 http://127.0.0.1:3300
+sudo tailscale serve --bg --https=8443 http://127.0.0.1:5000
 ```
 
 For a local server with its own certificate, pass the connection on unchanged:

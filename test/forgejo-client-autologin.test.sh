@@ -73,7 +73,7 @@ make_autologin_host() {
 	user_xdg=$host/xdg
 	user_npmrc=$user_xdg/node/npmrc
 	user_cargo=$host/cargo
-	write_instance_env HOST_NAME=forge.test HTTP_PORT=3411 \
+	write_instance_env INSTANCE_URL=http://forge.test:3411 HTTP_PORT=3411 \
 		ADMIN_NAME=forge-admin ADMIN_EMAIL=admin@mail.test \
 		PACKAGE_OWNER=packages MIRROR_OWNER=mirrors \
 		CARGO_REGISTRY=aegis NPM_SCOPE=@aegis "BACKUP_DIR=$host/backup"
@@ -218,7 +218,7 @@ test_autologin_modes_pending_and_usage() {
 		output_has 'pending: run sudo aegis-forgejo token publish | aegis-forgejo-client login'
 
 	make_autologin_host pending-admin
-	write_instance_env HOST_NAME=forge.test HTTP_PORT=3411 \
+	write_instance_env INSTANCE_URL=http://forge.test:3411 HTTP_PORT=3411 \
 		ADMIN_NAME= ADMIN_EMAIL= "BACKUP_DIR=$host/backup"
 	expect_status 0 'cleared ADMIN_NAME and ADMIN_EMAIL print pending and exit 0' \
 		run_client apply --auto-login </dev/null
@@ -230,7 +230,7 @@ test_autologin_modes_pending_and_usage() {
 		not_logged_regex '^sudo '
 
 	make_autologin_host pending-keys
-	write_instance_env HOST_NAME=forge.test HTTP_PORT=3411 \
+	write_instance_env INSTANCE_URL=http://forge.test:3411 HTTP_PORT=3411 \
 		PACKAGE_OWNER= CARGO_REGISTRY= NPM_SCOPE= "BACKUP_DIR=$host/backup"
 	expect_status 0 'auto-login skips cleanly when client keys are unset' \
 		run_client apply --auto-login </dev/null

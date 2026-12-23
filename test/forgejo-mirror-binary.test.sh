@@ -41,7 +41,7 @@ make_forgejo_host() {
 	mkdir -p "$host_root/var/lib/forgejo" "$host_root/var/log/forgejo" \
 		"$host/backup" || exit 1
 	http_port=$(pick_free_port "$2") || exit 1
-	write_instance_env HOST_NAME=localhost "HTTP_PORT=$http_port" \
+	write_instance_env "INSTANCE_URL=http://localhost:$http_port" "HTTP_PORT=$http_port" \
 		"ADMIN_NAME=$3" ADMIN_EMAIL=admin@example.invalid \
 		PACKAGE_OWNER=packages MIRROR_OWNER=mirrors "BACKUP_DIR=$host/backup"
 	aegis_forgejo configure >/dev/null || exit 1

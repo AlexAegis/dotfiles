@@ -5,10 +5,10 @@
 : "${aegis_forgejo_work_dir:?}" "${aegis_forgejo_config_dir:?}"
 : "${aegis_forgejo_instance_dir:?}"
 
-aegis_forgejo_instance_kinds='HOST_NAME:host_name HTTP_PORT:port
+aegis_forgejo_instance_kinds='INSTANCE_URL:instance_url HTTP_PORT:port
 BACKUP_KEEP:kept_count ADMIN_NAME:name ADMIN_EMAIL:email PACKAGE_OWNER:name
 MIRROR_OWNER:name CARGO_REGISTRY:name NPM_SCOPE:scope BACKUP_DIR:backup_dir'
-aegis_forgejo_core_keys='HOST_NAME HTTP_PORT BACKUP_KEEP'
+aegis_forgejo_core_keys='INSTANCE_URL HTTP_PORT BACKUP_KEEP'
 aegis_forgejo_client_keys="$aegis_forgejo_core_keys PACKAGE_OWNER CARGO_REGISTRY NPM_SCOPE"
 aegis_forgejo_mirror_keys="$aegis_forgejo_core_keys ADMIN_NAME MIRROR_OWNER"
 aegis_forgejo_unset_keys=
@@ -132,12 +132,8 @@ aegis_forgejo_value_fault() {
 	name_pattern='[A-Za-z0-9]([A-Za-z0-9_-]{0,38}[A-Za-z0-9])?'
 	label_pattern='[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?'
 	case $1 in
-		host_name)
-			if [ "${#2}" -gt 253 ] ||
-				! aegis_forgejo_matches "$2" "$label_pattern(\.$label_pattern)*" ||
-				aegis_forgejo_matches "$2" '[0-9.]+'; then
-				printf 'is not a valid hostname\n'
-			fi
+		instance_url)
+			aegis_forgejo_url_fault "$2" "$(aegis_forgejo_instance_value HTTP_PORT)"
 			;;
 		port)
 			if ! aegis_forgejo_matches "$2" '[1-9][0-9]{3,4}' ||

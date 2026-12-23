@@ -31,7 +31,7 @@ make_named_host() {
 	seed_valid_setup_stubs forge-admin packages mirrors
 	set_stub service-active-status 0
 	printf '%s\n' '10.0.0.7 printer' >"$host_root/etc/hosts"
-	write_instance_env HOST_NAME=forge.test ADMIN_NAME=forge-admin \
+	write_instance_env INSTANCE_URL=http://forge.test:3300 ADMIN_NAME=forge-admin \
 		ADMIN_EMAIL=admin@mail.test PACKAGE_OWNER=packages MIRROR_OWNER=mirrors \
 		CARGO_REGISTRY=private NPM_SCOPE=@private "BACKUP_DIR=$host/backup"
 	aegis_forgejo configure >/dev/null || exit 1
@@ -63,6 +63,7 @@ valid: lock file $host_root/run/aegis-forgejo.lock;\
 valid: secrets $host_root/etc/forgejo/secrets;\
 valid: app.ini $host_root/etc/forgejo/app.ini;\
 valid: hosts entry $host_root/etc/hosts;\
+valid: route forgejo;\
 valid: admin user forge-admin;\
 valid: api credential $host_root/etc/credstore.encrypted/aegis-forgejo-api;\
 valid: package owner packages;\
@@ -83,7 +84,7 @@ expect_only_fault() {
 	snapshot_before=$(snapshot_host)
 	expect_status_run 1 "status exits 1 for $fault_name"
 	if [ "$(grep -vc '^valid: ' "$status_stdout")" -eq 1 ] &&
-		[ "$(wc -l <"$status_stdout")" -eq 18 ] &&
+		[ "$(wc -l <"$status_stdout")" -eq 19 ] &&
 		grep -qxF -- "$fault_line" "$status_stdout"; then
 		pass "status reports only $fault_name"
 	else
@@ -343,8 +344,8 @@ test_invalid_instance_config_marks_dependents_unknown() {
 	expect_status_run 1 'status exits 1 on invalid instance.local.env'
 	expect 'status prints instance validation error to stderr' grep -qF -- \
 		'HTTP_PORT must be a port between 1024 and 65535' "$status_stderr"
-	if [ "$(grep -vc '^valid: ' "$status_stdout")" -eq 8 ] &&
-		[ "$(wc -l <"$status_stdout")" -eq 18 ] &&
+	if [ "$(grep -vc '^valid: ' "$status_stdout")" -eq 9 ] &&
+		[ "$(wc -l <"$status_stdout")" -eq 19 ] &&
 		grep -qxF -- \
 			"invalid: instance config $host_root/etc/aegis-forgejo/instance.env" \
 			"$status_stdout" &&
@@ -352,6 +353,7 @@ test_invalid_instance_config_marks_dependents_unknown() {
 			"$status_stdout" &&
 		grep -qxF -- "unknown: hosts entry $host_root/etc/hosts" \
 			"$status_stdout" &&
+		grep -qxF -- 'unknown: route forgejo' "$status_stdout" &&
 		grep -qxF -- 'unknown: admin user' "$status_stdout" &&
 		grep -qxF -- \
 			"unknown: api credential $host_root/etc/credstore.encrypted/aegis-forgejo-api" \
@@ -368,7 +370,7 @@ test_invalid_instance_config_marks_dependents_unknown() {
 		"$(snapshot_host)" = "$snapshot_before"
 
 	make_named_host drifted-instance-env
-	printf 'HOST_NAME=stale.test\n' >"$host_root/etc/aegis-forgejo/instance.env"
+	printf 'INSTANCE_URL=http://stale.test:3300\n' >"$host_root/etc/aegis-forgejo/instance.env"
 	expect_status_run 1 'status exits 1 when managed instance.env drifted'
 	expect 'drifted instance.env marks instance config invalid' grep -qxF -- \
 		"invalid: instance config $host_root/etc/aegis-forgejo/instance.env" \

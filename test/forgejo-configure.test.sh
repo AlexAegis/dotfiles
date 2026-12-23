@@ -14,7 +14,7 @@ test_first_configure() {
 	chmod 755 "$host/backup-parent" || exit 1
 	auto_backup=$host/backup-parent/forgejo
 	mkdir -p "$host_root/etc/aegis-forgejo" || exit 1
-	printf 'HOST_NAME=localhost\nBACKUP_DIR=\n' \
+	printf 'INSTANCE_URL=http://localhost:3300\nBACKUP_DIR=\n' \
 		>"$host_root/etc/aegis-forgejo/instance.env" || exit 1
 	printf 'BACKUP_DIR=%s\n' "$auto_backup" \
 		>"$host_root/etc/aegis-forgejo/instance.local.env" || exit 1
@@ -46,14 +46,14 @@ test_first_configure() {
 		fail 'configure runs systemd-tmpfiles before generating secrets'
 	fi
 	expect 'configure writes app.ini' test -s "$host_root/etc/forgejo/app.ini"
-	expect 'configure adds default forgejo.internal entry to /etc/hosts' \
-		grep -qxF '127.0.0.1 forgejo.internal # aegis-forgejo' \
+	expect 'configure adds default code.alexaegis.hu entry to /etc/hosts' \
+		grep -qxF '127.0.0.1 code.alexaegis.hu # aegis-forgejo' \
 		"$host_root/etc/hosts"
 	expect_status 0 'configure --check succeeds after configure' \
 		aegis_forgejo configure --check
 	expect_status 0 'configure is idempotent on repeat run' aegis_forgejo configure
 
-	write_instance_env HOST_NAME=localhost "BACKUP_DIR=$auto_backup"
+	write_instance_env INSTANCE_URL=http://localhost:3300 "BACKUP_DIR=$auto_backup"
 	expect_status 0 'configure removes /etc/hosts entry when overridden to localhost' \
 		aegis_forgejo configure
 	expect 'localhost override leaves no managed /etc/hosts entry' test \
@@ -116,7 +116,7 @@ test_configure_stops_at_first_failure() {
 		test ! -e "$host_root/etc/forgejo"
 
 	make_host failing-generator
-	write_instance_env HOST_NAME=forge.test "BACKUP_DIR=$host/backup"
+	write_instance_env INSTANCE_URL=http://forge.test:3300 "BACKUP_DIR=$host/backup"
 	set_stub generator-mode fails
 	expect_status 1 'configure fails when secret generation fails' \
 		aegis_forgejo configure
@@ -153,7 +153,7 @@ test_check_failures() {
 	expect_status 1 'configure --check fails before initial configure' \
 		aegis_forgejo configure --check
 	aegis_forgejo configure >/dev/null 2>&1 || exit 1
-	printf 'HOST_NAME=drifted.test\n' \
+	printf 'INSTANCE_URL=http://drifted.test:3300\n' \
 		>"$host_root/etc/aegis-forgejo/instance.env"
 	expect_status 1 'configure --check fails when managed instance.env drifts' \
 		aegis_forgejo configure --check

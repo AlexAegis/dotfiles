@@ -24,7 +24,7 @@ test_custom_hostname_entry() {
 	printf '%s\n' '127.0.0.1 localhost' '# local names' '10.0.0.7 printer' \
 		>"$host_root/etc/hosts"
 	chmod 600 "$host_root/etc/hosts" || exit 1
-	write_instance_env HOST_NAME=forge.test
+	write_instance_env INSTANCE_URL=http://forge.test:3300
 	expect_status 1 'check fails before entry is added' \
 		run_job hosts-line.sh --check
 	expect 'check error prints expected entry' output_has \
@@ -45,7 +45,7 @@ test_custom_hostname_entry() {
 	expect 'repeat run leaves /etc/hosts inode and timestamp unchanged' test \
 		"$(hosts_identity)" = "$identity_before"
 
-	write_instance_env HOST_NAME=forge-2.test
+	write_instance_env INSTANCE_URL=http://forge-2.test:3300
 	expect_status 1 'check fails after hostname changes' \
 		run_job hosts-line.sh --check
 	run_job hosts-line.sh || exit 1
@@ -53,7 +53,7 @@ test_custom_hostname_entry() {
 		'# local names' '10.0.0.7 printer' \
 		'127.0.0.1 forge-2.test # aegis-forgejo'
 
-	write_instance_env HOST_NAME=localhost
+	write_instance_env INSTANCE_URL=http://localhost:3300
 	expect_status 1 'check fails when managed entry exists for localhost' \
 		run_job hosts-line.sh --check
 	expect 'check error reports unexpected tag' output_has \
@@ -69,7 +69,7 @@ test_custom_hostname_entry() {
 
 test_repairs() {
 	make_host repairs
-	write_instance_env HOST_NAME=forge.test
+	write_instance_env INSTANCE_URL=http://forge.test:3300
 	printf '%s\n' '127.0.0.1 old.test # aegis-forgejo' '10.0.0.7 printer' \
 		'127.0.0.1 forge.test # aegis-forgejo  ' '10.0.0.8 scanner' \
 		>"$host_root/etc/hosts"

@@ -75,7 +75,7 @@ test_live_bun_resolution() {
 	bad_user_rc=$host/bad-user-npmrc
 	printf '@priv:registry=http://127.0.0.1:%s/wrong/\n' "$bun_port" >"$bad_user_rc"
 
-	write_instance_env HOST_NAME=localhost "HTTP_PORT=$bun_port" \
+	write_instance_env "INSTANCE_URL=http://localhost:$bun_port" "HTTP_PORT=$bun_port" \
 		PACKAGE_OWNER=packages CARGO_REGISTRY=my-priv NPM_SCOPE=@priv
 	for util in awk basename cat chmod cmp dirname flock grep id mkdir mktemp mv \
 		python3 readlink rm sed stat tail tr; do

@@ -9,6 +9,8 @@
 . "$aegis_forgejo_library_dir/messages.sh"
 # shellcheck source=pending-file.sh
 . "$aegis_forgejo_library_dir/pending-file.sh"
+# shellcheck source=instance-url.sh
+. "$aegis_forgejo_library_dir/instance-url.sh"
 # shellcheck source=instance.sh
 . "$aegis_forgejo_library_dir/instance.sh"
 # shellcheck source=lock.sh

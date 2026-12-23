@@ -53,7 +53,7 @@ EOF
 test_sample_render() {
 	make_host 'sample & host|name'
 	mkdir -p "$host_root/etc/forgejo" || exit 1
-	write_instance_env HOST_NAME=forge.test HTTP_PORT=3411
+	write_instance_env INSTANCE_URL=http://forge.test:3411 HTTP_PORT=3411
 	write_expected_sample || exit 1
 	expect_status 1 'check fails before initial render' \
 		run_job render-app-ini.sh --check
@@ -88,7 +88,7 @@ test_idempotent_render() {
 }
 
 test_changed_inputs() {
-	write_instance_env HOST_NAME=forge.test HTTP_PORT=3412
+	write_instance_env INSTANCE_URL=http://forge.test:3412 HTTP_PORT=3412
 	expect_status 1 'check fails after instance.env changes' \
 		run_job render-app-ini.sh --check
 	expect 'check error reports app.ini mismatch' \

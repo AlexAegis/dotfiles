@@ -60,7 +60,7 @@ make_client_host() {
 	user_xdg=$host/xdg
 	user_npmrc=$user_xdg/node/npmrc
 	mkdir -p "$user_home" "$user_xdg" || exit 1
-	write_instance_env HOST_NAME=forge.test HTTP_PORT=3411 \
+	write_instance_env INSTANCE_URL=http://forge.test:3411 HTTP_PORT=3411 \
 		PACKAGE_OWNER=packages CARGO_REGISTRY=my-priv NPM_SCOPE=@priv \
 		"BACKUP_DIR=$host/missing-root-only-dir"
 }
@@ -73,7 +73,7 @@ run_client() {
 
 test_apply_reapply_and_pending() {
 	make_client_host pending
-	write_instance_env HOST_NAME=forge.test HTTP_PORT=3411 \
+	write_instance_env INSTANCE_URL=http://forge.test:3411 HTTP_PORT=3411 \
 		PACKAGE_OWNER= CARGO_REGISTRY= NPM_SCOPE=
 	expect_status 0 'apply exits 0 with pending notices when client keys are unset' \
 		run_client apply
@@ -121,7 +121,7 @@ test_apply_reapply_and_pending() {
 		fail 'apply writes environment.d file with normalized Cargo vars and credential provider'
 	fi
 
-	write_instance_env HOST_NAME=forge2.test HTTP_PORT=3422 \
+	write_instance_env INSTANCE_URL=http://forge2.test:3422 HTTP_PORT=3422 \
 		PACKAGE_OWNER=pkgs2 CARGO_REGISTRY=newreg NPM_SCOPE=@newpriv
 	expect_status 0 'second apply updates scope and URL cleanly' run_client apply
 	expect 'second apply removes previous scope line' test \
@@ -141,7 +141,7 @@ test_apply_reapply_and_pending() {
 	expect 'apply writes the first scope next to the token' grep -qxF \
 		'@priv:registry=http://forge.test:3411/api/packages/packages/npm/' \
 		"$user_npmrc"
-	write_instance_env HOST_NAME=forge.test HTTP_PORT=3411 \
+	write_instance_env INSTANCE_URL=http://forge.test:3411 HTTP_PORT=3411 \
 		PACKAGE_OWNER=packages CARGO_REGISTRY=my-priv NPM_SCOPE=@owner-private
 	expect_status 0 'apply with a changed scope on the same URL succeeds' \
 		run_client apply
@@ -369,7 +369,7 @@ url = "https://wrong.example/"' \
 	expect_status 0 'repeat remove is idempotent' run_client remove
 
 	make_client_host mixed-case-underscore-reg
-	write_instance_env HOST_NAME=forge.test HTTP_PORT=3411 \
+	write_instance_env INSTANCE_URL=http://forge.test:3411 HTTP_PORT=3411 \
 		PACKAGE_OWNER=packages CARGO_REGISTRY=My_Priv NPM_SCOPE=@priv
 	run_client apply >/dev/null || exit 1
 	rm -f -- "$host_root/etc/aegis-forgejo/instance.env" \
@@ -379,10 +379,10 @@ url = "https://wrong.example/"' \
 	expect 'remove prints verbatim My_Priv registry name without instance.env' \
 		output_has 'cargo logout --registry My_Priv'
 
-	write_instance_env HOST_NAME=forge.test HTTP_PORT=3411 \
+	write_instance_env INSTANCE_URL=http://forge.test:3411 HTTP_PORT=3411 \
 		PACKAGE_OWNER=packages CARGO_REGISTRY=My_Priv NPM_SCOPE=@priv
 	run_client apply >/dev/null || exit 1
-	write_instance_env HOST_NAME=forge.test HTTP_PORT=3411 \
+	write_instance_env INSTANCE_URL=http://forge.test:3411 HTTP_PORT=3411 \
 		PACKAGE_OWNER=packages CARGO_REGISTRY=Other_Reg NPM_SCOPE=@priv
 	expect_status 0 'remove uses previously applied registry when instance.env changed' \
 		run_client remove

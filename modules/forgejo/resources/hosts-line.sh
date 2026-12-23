@@ -29,7 +29,7 @@ case ${1:-} in
 	--remove) wanted_line= ;;
 	'' | --check)
 		aegis_forgejo_load_core_instance || exit 1
-		host_name=$(aegis_forgejo_instance_value HOST_NAME)
+		host_name=$(aegis_forgejo_instance_host)
 		if [ "$host_name" = localhost ]; then
 			wanted_line=
 		else

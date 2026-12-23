@@ -36,7 +36,7 @@ make_edge_host() {
 	user_npmrc=$user_xdg/node/npmrc
 	env_conf=$user_xdg/environment.d/60-aegis-forgejo.conf
 	mkdir -p "$user_home" "$user_xdg" || exit 1
-	write_instance_env HOST_NAME=localhost HTTP_PORT=3411 \
+	write_instance_env INSTANCE_URL=http://localhost:3411 HTTP_PORT=3411 \
 		PACKAGE_OWNER=packages CARGO_REGISTRY=my-priv NPM_SCOPE=@priv
 }
 
@@ -53,7 +53,7 @@ test_env_destination_validation_before_mutation() {
 
 	rm -f -- "$env_conf"
 	mkdir -p "$env_conf" || exit 1
-	write_instance_env HOST_NAME=localhost HTTP_PORT=3411 \
+	write_instance_env INSTANCE_URL=http://localhost:3411 HTTP_PORT=3411 \
 		PACKAGE_OWNER=packages CARGO_REGISTRY=my-priv NPM_SCOPE=@changed
 	expect_status 1 'apply refuses directory env_file before editing npmrc' \
 		run_edge_client apply

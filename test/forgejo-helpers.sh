@@ -178,6 +178,15 @@ EOF
 	write_stub "$host_bin/notify-send" <<'EOF'
 exit "$(stub_value notify-status 0)"
 EOF
+	write_stub "$host_bin/aegis-route" <<'EOF'
+case $1 in
+	set) printf '%-16s https://%s -> 127.0.0.1:%s\n' "$2" "$4" "$3" >"$stub_host/stubs/routes" ;;
+	remove) rm -f -- "$stub_host/stubs/routes" ;;
+	list) [ ! -e "$stub_host/stubs/routes" ] || cat "$stub_host/stubs/routes" ;;
+	check) stub_value route-fault '' >&2 ;;
+esac
+exit "$(stub_value "route-$1-status" 0)"
+EOF
 	write_stub "$host_root/usr/bin/forgejo" <<'EOF'
 while [ "$#" -gt 0 ]; do
 	case $1 in
@@ -251,6 +260,8 @@ run_in_dir() {
 make_host() {
 	make_empty_host "$1"
 	run_in_host sh "$forgejo_resources/manifest.sh" install || exit 1
+	ln -s "$host_bin/aegis-route" "$host_root/usr/local/bin/aegis-route" ||
+		exit 1
 }
 
 aegis_forgejo() {

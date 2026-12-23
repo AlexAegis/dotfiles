@@ -47,6 +47,7 @@ aegis_forgejo_config_owner=$aegis_forgejo_admin_user:$aegis_forgejo_service_grou
 
 aegis_forgejo_libexec_dir=$aegis_forgejo_root_dir/usr/local/libexec/aegis-forgejo
 aegis_forgejo_cli_bin=$aegis_forgejo_root_dir/usr/local/bin/aegis-forgejo
+aegis_forgejo_route_bin=$aegis_forgejo_root_dir/usr/local/bin/aegis-route
 aegis_forgejo_share_dir=$aegis_forgejo_root_dir/usr/local/share/aegis-forgejo
 aegis_forgejo_installed_manifest=$aegis_forgejo_share_dir/manifest
 aegis_forgejo_checksums_file=$aegis_forgejo_share_dir/manifest.sha256
