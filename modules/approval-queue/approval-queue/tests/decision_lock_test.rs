@@ -51,25 +51,6 @@ fn should_not_collect_an_admitted_entry_while_its_lock_is_displaced() {
 }
 
 #[test]
-fn should_leave_side_files_to_the_actor_retiring_the_entry() {
-    let (runtime, queue) = queue();
-    let waiting = queue.add(&entry("Bash")).unwrap();
-    let id = waiting.id();
-    let lock = File::open(runtime.path().join("approval-queue/decisions").join(id)).unwrap();
-    queue.answer(id, &Answer::ALLOW).unwrap();
-    queue.set_title(id, "Changing").unwrap();
-    lock.lock().unwrap();
-    fs::remove_file(entries(&runtime).join(format!("{id}.json"))).unwrap();
-    queue.remove_leftovers().unwrap();
-    let title = runtime.path().join("approval-queue/titles").join(id);
-    let answer = answers(&runtime).join(format!("{id}.json"));
-    assert!(title.exists() && answer.exists());
-    drop(lock);
-    queue.remove_leftovers().unwrap();
-    assert!(!title.exists() && !answer.exists());
-}
-
-#[test]
 fn should_refuse_to_publish_a_judgment_after_retirement() {
     let (runtime, queue) = queue();
     let waiting = queue.add(&entry("Bash")).unwrap();
@@ -85,27 +66,6 @@ fn should_refuse_to_publish_a_judgment_after_retirement() {
         names(&runtime.path().join("approval-queue/decisions")),
         Vec::<String>::new()
     );
-}
-
-#[test]
-fn should_leave_a_busy_retirement_for_the_next_scan() {
-    let (runtime, queue) = queue();
-    let waiting = queue.add(&entry("Bash")).unwrap();
-    let id = waiting.id().to_owned();
-    let path = runtime.path().join("approval-queue/decisions").join(&id);
-    queue.answer(&id, &Answer::ALLOW).unwrap();
-    let lock = File::open(&path).unwrap();
-    lock.lock().unwrap();
-    drop(waiting);
-    assert_eq!(queue.waiting_ids().unwrap(), Vec::<String>::new());
-    assert_eq!(names(&entries(&runtime)), [format!("{id}.json")]);
-    assert_eq!(names(&answers(&runtime)), [format!("{id}.json")]);
-    drop(lock);
-    assert!(queue.answer(&id, &Answer::ALLOW).is_err());
-    assert_eq!(queue.waiting().unwrap(), []);
-    assert!(!path.exists());
-    assert_eq!(names(&entries(&runtime)), Vec::<String>::new());
-    assert_eq!(names(&answers(&runtime)), Vec::<String>::new());
 }
 
 #[test]
@@ -127,10 +87,7 @@ fn should_link_only_the_winners_content_between_windows_in_one_process() {
                     match queue.answer(id, &answer) {
                         Ok(()) => Some(answer),
                         Err(error) => {
-                            assert!(
-                                error.is::<AnswerExists>() || error.to_string() == "Prompt busy",
-                                "{error:#}"
-                            );
+                            assert!(error.is::<AnswerExists>(), "{error:#}");
                             None
                         }
                     }

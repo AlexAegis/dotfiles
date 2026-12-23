@@ -67,13 +67,20 @@ disables commands until the client receives a fresh snapshot.
 
 Admission publishes `decisions/<id>` by hard link before the entry. Only the
 service creates that lock. Its lifetime lock on `entries/<id>.json` stays
-separate. Each writer opens the decision lock, waits up to 100 ms and checks
-that the path still names the locked file. The writer checks for a live
-entry under that lock. Judgment publication, answer validation and linking,
-and retirement use this protocol. The first hard link to `answers/<id>.json`
-wins. Retirement removes the entry before the answer and the decision lock
-last. If the service exits or cannot take the lock, a later scan can finish
-retirement after it takes the lock and checks liveness again.
+separate. Each writer opens the decision lock, waits until the lock is free and
+checks that the path still names the locked file. The wait has no time limit,
+because each holder does only a few file operations and the kernel releases the
+lock of a process that exits. A holder that is paused, such as by `SIGSTOP`,
+keeps the writers waiting until it continues or exits. A window that waits for
+such a holder also shows no updates of other prompts, because one worker runs
+its commands and its refresh. The writer checks for a live entry under that
+lock. Judgment publication, answer validation and linking, and retirement use
+this protocol. The first hard link to `answers/<id>.json` wins. Retirement
+removes the entry before the answer and the decision lock last. If the service
+exits before the retirement, a later scan finishes it after it takes the lock
+and checks liveness again. That scan does not wait: while the lock is taken, it
+leaves the retirement to a later scan. The scan lists a live prompt also while
+its lock is taken.
 
 New prompt IDs append `-2` to the timestamp and process ID. A scan removes the
 entry of a stopped service that has no decision lock only when its ID has the
@@ -281,8 +288,9 @@ from the verdict time, even while no list is open.
 - The link of an owner answer won: the service sends that stored answer
   without `auto_answer`. `QueueFolder::decide` reports the existing answer with
   a typed error.
-- A failed deadline link, including a decision lock timeout, leaves the
-  prompt for a manual answer. The service does not retry the decline.
+- A deadline link waits for the decision lock. After the wait, the service
+  records a decline that is still due. A failed deadline link leaves the prompt
+  for a manual answer. The service does not retry the decline.
 - The drop of the entry keeps `judgments/<id>` for that final state. The
   leftover removal removes it 10 s after the entry left, so a list that reads
   every 250 ms sees it.

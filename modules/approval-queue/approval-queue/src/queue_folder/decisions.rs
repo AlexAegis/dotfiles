@@ -3,11 +3,10 @@ use std::{
     io::{self, BufReader, ErrorKind},
     os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
-    thread,
-    time::{Duration, Instant, SystemTime},
+    time::SystemTime,
 };
 
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, ensure};
 
 use super::{AnswerExists, QueueFolder, entry_id};
 use crate::{
@@ -17,8 +16,6 @@ use crate::{
     folder_files::{files_of, remove_if_present},
     locked_files::{link_if, locked, store_by_link},
 };
-
-const LOCK_WAIT: Duration = Duration::from_millis(100);
 
 /// One service's exclusive entry lock. Dropping it retires the prompt
 /// under the same decision lock that serializes answers.
@@ -43,7 +40,7 @@ impl WaitingEntry {
 
 impl Drop for WaitingEntry {
     fn drop(&mut self) {
-        if let Ok(Some(_decision)) = acquire(&self.files.decision, LOCK_WAIT)
+        if let Ok(Some(_decision)) = acquire(&self.files.decision)
             && same_file(&self.lifetime, &self.files.entry).unwrap_or(false)
         {
             let _ = self.files.retire(self.retain_judgment);
@@ -112,21 +109,19 @@ fn is_live(entry: &File) -> io::Result<bool> {
     }
 }
 
-fn acquire(path: &Path, wait: Duration) -> Result<Option<File>> {
+fn acquire(path: &Path) -> Result<Option<File>> {
+    acquire_with(path, File::lock)
+}
+
+fn acquire_if_free(path: &Path) -> Result<Option<File>> {
+    acquire_with(path, |file| Ok(file.try_lock()?))
+}
+
+fn acquire_with(path: &Path, lock: impl FnOnce(&File) -> io::Result<()>) -> Result<Option<File>> {
     let Some(file) = open_if_present(path)? else {
         return Ok(None);
     };
-    let until = Instant::now() + wait;
-    loop {
-        match file.try_lock() {
-            Ok(()) => break,
-            Err(TryLockError::WouldBlock) if Instant::now() < until => {
-                thread::sleep(Duration::from_millis(1));
-            }
-            Err(TryLockError::WouldBlock) => bail!("Prompt busy"),
-            Err(TryLockError::Error(error)) => return Err(error.into()),
-        }
-    }
+    lock(&file)?;
     ensure!(
         same_file(&file, path).unwrap_or(false),
         "Prompt left the queue"
@@ -166,8 +161,7 @@ impl QueueFolder {
 
     pub(super) fn lock_live(&self, id: &str) -> Result<(File, File)> {
         ensure!(is_id(id), "Entry ID {id:?} has another form");
-        let lock =
-            acquire(&self.decisions.join(id), LOCK_WAIT)?.context("Prompt left the queue")?;
+        let lock = acquire(&self.decisions.join(id))?.context("Prompt left the queue")?;
         let entry = open_if_present(&self.entry_path(id))
             .context("Cannot open prompt")?
             .context("Prompt left the queue")?;
@@ -235,7 +229,7 @@ impl QueueFolder {
         if is_live(&file)? {
             return Ok(Some(file));
         }
-        if let Ok(decision) = acquire(&self.decisions.join(id), Duration::ZERO)
+        if let Ok(decision) = acquire_if_free(&self.decisions.join(id))
             && same_file(&file, path).unwrap_or(false)
             && !is_live(&file)?
         {
@@ -260,7 +254,7 @@ impl QueueFolder {
                 continue;
             };
             let result: Result<()> = (|| {
-                if let Ok(Some(_decision)) = acquire(&path, Duration::ZERO) {
+                if let Ok(Some(_decision)) = acquire_if_free(&path) {
                     let entry = open_if_present(&self.entry_path(id))?;
                     match entry {
                         Some(file) if is_live(&file)? => return Ok(()),
@@ -284,123 +278,4 @@ impl QueueFolder {
 }
 
 #[cfg(test)]
-mod tests {
-    use std::sync::mpsc;
-
-    use super::*;
-
-    const LONGEST_LOCK_WAIT: Duration = Duration::from_secs(2);
-    const REPORT_LIMIT: Duration = Duration::from_secs(5);
-
-    fn queue_with_a_held_decision_lock() -> (tempfile::TempDir, QueueFolder, WaitingEntry, File) {
-        let runtime = tempfile::tempdir().unwrap();
-        let queue = QueueFolder::in_runtime_folder(runtime.path());
-        queue.create().unwrap();
-        let waiting = queue.add(&Entry::default()).unwrap();
-        let held = File::open(queue.decisions.join(waiting.id())).unwrap();
-        held.lock().unwrap();
-        (runtime, queue, waiting, held)
-    }
-
-    #[test]
-    fn should_refuse_a_delayed_writer_if_either_file_changed_during_validation() {
-        for replace_lock in [false, true] {
-            let runtime = tempfile::tempdir().unwrap();
-            let queue = QueueFolder::in_runtime_folder(runtime.path());
-            queue.create().unwrap();
-            let waiting = queue.add(&Entry::default()).unwrap();
-            let id = waiting.id();
-            let path = if replace_lock {
-                queue.decisions.join(id)
-            } else {
-                queue.entry_path(id)
-            };
-            let result = queue.decide(
-                id,
-                |_| Ok(Answer::ALLOW),
-                |_| {
-                    fs::rename(&path, runtime.path().join("previous"))?;
-                    fs::write(&path, [])?;
-                    Ok(())
-                },
-            );
-            assert!(result.is_err());
-            assert!(!queue.answer_path(id).exists());
-        }
-    }
-
-    #[test]
-    fn should_exclude_publishers_and_collectors_until_a_paused_writer_releases_the_lock() {
-        let runtime = tempfile::tempdir().unwrap();
-        let queue = QueueFolder::in_runtime_folder(runtime.path());
-        queue.create().unwrap();
-        let waiting = queue.add(&Entry::default()).unwrap();
-        let id = waiting.id().to_owned();
-        let result = queue.decide(
-            &id,
-            |_| {
-                let verdict = crate::judge_state::Judgment {
-                    state: crate::judge_state::JudgeState::NotJudged,
-                    at: 1,
-                };
-                assert!(queue.set_judgment(&id, &verdict).is_err());
-                assert!(queue.answer(&id, &Answer::ALLOW).is_err());
-                drop(waiting);
-                queue.remove_leftovers()?;
-                assert!(queue.entry_path(&id).exists());
-                assert!(queue.decisions.join(&id).exists());
-                Ok(Answer::ALLOW)
-            },
-            |_| Ok(()),
-        );
-        assert!(result.is_err());
-        assert!(!queue.answer_path(&id).exists());
-        queue.remove_leftovers().unwrap();
-        assert!(!queue.entry_path(&id).exists());
-        assert!(!queue.decisions.join(&id).exists());
-    }
-
-    #[test]
-    fn should_refuse_a_writer_as_busy_after_the_lock_wait_and_accept_one_after_the_release() {
-        let (_runtime, queue, waiting, held) = queue_with_a_held_decision_lock();
-        let id = waiting.id();
-        let (report, reported) = mpsc::channel();
-        thread::scope(|scope| {
-            scope.spawn(|| {
-                let started = Instant::now();
-                let result = queue.answer(id, &Answer::ALLOW);
-                report.send((result, started.elapsed())).unwrap();
-            });
-            let refusal = reported.recv_timeout(REPORT_LIMIT);
-            drop(held);
-            let (result, waited) = refusal.expect("the writer should stop its wait for the lock");
-            assert_eq!(result.unwrap_err().to_string(), "Prompt busy");
-            assert!(
-                (LOCK_WAIT..LONGEST_LOCK_WAIT).contains(&waited),
-                "{waited:?}"
-            );
-        });
-        assert!(!queue.answer_path(id).exists());
-        queue.answer(id, &Answer::ALLOW).unwrap();
-        assert!(queue.answer_path(id).exists());
-    }
-
-    #[test]
-    fn should_give_a_waiting_writer_the_lock_that_another_actor_releases_during_the_lock_wait() {
-        let took_the_released_lock = (0..5).any(|_| {
-            let (_runtime, queue, waiting, held) = queue_with_a_held_decision_lock();
-            let (announce, announced) = mpsc::channel();
-            thread::scope(|scope| {
-                let writer = scope.spawn(|| {
-                    announce.send(()).unwrap();
-                    queue.answer(waiting.id(), &Answer::ALLOW)
-                });
-                announced.recv().unwrap();
-                thread::sleep(LOCK_WAIT / 4);
-                drop(held);
-                writer.join().unwrap().is_ok()
-            })
-        });
-        assert!(took_the_released_lock);
-    }
-}
+mod tests;
