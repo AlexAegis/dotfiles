@@ -370,20 +370,28 @@ its own `MemoryMax=4G`, `MemorySwapMax=0`, `CPUQuota=400%` and `Nice=19` caps.
 
 ## Idle Admission
 
-The supervisor starts a queued job only when the CPU use outside the VMs stays
-low over a window, as [design.md](design.md#idle-admission) describes. A job
-that waited `queue_deadline_secs` starts anyway. Set the thresholds in
+The supervisor starts queued jobs by the CPU use outside the VMs over a window,
+as [design.md](design.md#idle-admission) describes: in every slot on an idle
+host, in one slot at a medium load and in none on a busy host. A job that waited
+`queue_deadline_secs` starts anyway. Set the thresholds in
 `/etc/aegis-runner/config.toml`:
 
-- `idle_cpu_percent`: limit of the average, `1` to `100` (default `40`).
-- `idle_cpu_peak_percent`: limit of each 5 s interval, `idle_cpu_percent` to
-  `100` (default `50`).
-- `idle_window_secs`: `10` to `3600` (default `30`).
+- `idle_cpu_percent`: limit of the average for more than one VM, `1` to `100`
+  (default `40`).
+- `idle_cpu_peak_percent`: limit of each 5 s interval for more than one VM,
+  `idle_cpu_percent` to `100` (default `50`).
+- `first_vm_cpu_percent`: limit of the average for the first VM,
+  `idle_cpu_percent` to `100` (default: the larger of `50` and
+  `idle_cpu_percent`).
+- `idle_window_secs`: `10` to `3600` (default `30`). A longer window shows a
+  rising load later: with `300`, the first VM can still start approximately 2
+  minutes after the host became busy.
 - `queue_deadline_secs`: `3600` to `82800` (default `72000`).
 
-`aegis-runner setup` writes these keys into `config.toml`. A later change of a
-default does not change that file: set `idle_window_secs` to `30` in a file that
-still has `300`. The service reads the file only at its start.
+`aegis-runner setup` writes these keys, except an unset `first_vm_cpu_percent`,
+into `config.toml`. A later change of a default does not change that file: set
+`idle_window_secs` to `30` in a file that still has `300`. The service reads the
+file only at its start.
 
 ## Sizing
 

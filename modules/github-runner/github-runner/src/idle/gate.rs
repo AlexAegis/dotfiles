@@ -19,22 +19,16 @@ impl IdleGate {
         Self { deadline_secs }
     }
 
-    pub fn filter_queued(
+    #[must_use]
+    pub fn overdue_counts(
         &self,
-        counts: &mut BTreeMap<RepoKey, usize>,
         demand: &BTreeMap<RepoKey, QueuedDemand>,
-        host_idle: bool,
         now_unix: u64,
-    ) {
-        if host_idle {
-            return;
-        }
-        for (repo, count) in counts.iter_mut() {
-            let overdue = demand
-                .get(repo)
-                .map_or(0, |jobs| self.overdue(jobs, now_unix));
-            *count = (*count).min(overdue);
-        }
+    ) -> BTreeMap<RepoKey, usize> {
+        demand
+            .iter()
+            .map(|(repo, jobs)| (repo.clone(), self.overdue(jobs, now_unix)))
+            .collect()
     }
 
     #[must_use]

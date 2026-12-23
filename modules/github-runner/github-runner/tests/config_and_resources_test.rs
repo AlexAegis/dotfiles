@@ -186,6 +186,30 @@ fn config_defaults_and_bounds_the_idle_settings() {
 }
 
 #[test]
+fn config_defaults_bounds_and_writes_the_limit_of_the_first_vm() {
+    let with = |lines: &str| {
+        Config::from_toml(&valid_config_toml().replace("[auth]", &format!("{lines}\n[auth]")))
+    };
+    for (idle_cpu_percent, limit) in [(40, 50), (50, 50), (70, 70), (100, 100)] {
+        let cfg = with(&format!(
+            "idle_cpu_percent = {idle_cpu_percent}\nidle_cpu_peak_percent = 100"
+        ))
+        .unwrap();
+        assert_eq!(cfg.first_vm_limit_percent(), limit, "{idle_cpu_percent}");
+        assert!(!cfg.to_toml_pretty().unwrap().contains("first_vm"));
+    }
+    for (value, valid) in [(39, false), (40, true), (100, true), (101, false)] {
+        let cfg = with(&format!("first_vm_cpu_percent = {value}"));
+        assert_eq!(cfg.is_ok(), valid, "{value}");
+        if let Ok(cfg) = cfg {
+            assert_eq!(cfg.first_vm_limit_percent(), value);
+            let written = Config::from_toml(&cfg.to_toml_pretty().unwrap()).unwrap();
+            assert_eq!(written, cfg);
+        }
+    }
+}
+
+#[test]
 fn vm_sizing_parses_env_file_and_rejects_disk_below_40_gib() {
     let parsed = VmSizing::from_env_str(
         "# comment\nAEGIS_VM_VCPUS=8\nAEGIS_VM_RAM_MIB=\"10240\"\nAEGIS_VM_DISK_GIB='60'\n",

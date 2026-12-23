@@ -2,7 +2,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use super::Supervisor;
 use crate::{
-    scheduler::AdmissionLimits,
+    scheduler::{AdmissionLimits, JobDemand},
     slot::state::{SlotEvent, SupervisorMode},
 };
 
@@ -12,18 +12,22 @@ impl Supervisor<'_> {
             return;
         }
         let now = self.deps.clock.now();
-        let mut queued_counts = self.poller.queued_counts(&self.rate_limits, now);
+        let mut queued = self.poller.queued_counts(&self.rate_limits, now);
         self.provision_backoff
-            .filter_queued(&mut queued_counts, now, &self.rate_limits);
-        let demand = self.poller.queued_demand();
-        let host_idle = self.idle_reading.is_idle();
+            .filter_queued(&mut queued, now, &self.rate_limits);
+        let queued_jobs = self.poller.queued_demand();
         let now_unix = self.deps.clock.wall_unix_secs();
-        self.idle_gate
-            .filter_queued(&mut queued_counts, &demand, host_idle, now_unix);
+        let vm_limit = self.idle_reading.vm_limit(self.slots.len());
+        let vms = self.slots.iter().filter(|slot| slot.may_run_vm()).count();
+        let demand = JobDemand {
+            queued,
+            overdue: self.idle_gate.overdue_counts(&queued_jobs, now_unix),
+            free_vms: vm_limit.saturating_sub(vms),
+        };
         self.queue_wait = self.idle_gate.queue_wait(
             &self.poller.known_demand(),
             &self.scheduler.in_flight(&self.slots, now),
-            host_idle,
+            self.idle_reading.is_idle(),
             now_unix,
         );
         let resources = match self.deps.resources.snapshot() {
@@ -41,7 +45,7 @@ impl Supervisor<'_> {
         let assignments = self.scheduler.plan_assignments(
             self.mode,
             &self.config.repos,
-            &queued_counts,
+            &demand,
             &self.slots,
             resources,
             limits,

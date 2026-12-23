@@ -286,6 +286,7 @@ fn should_show_host_state_and_busy_percent_while_holding() {
         HostState::Measuring,
         HostState::Unreadable,
         HostState::Busy,
+        HostState::FirstVmOnly,
         HostState::CpuPeak,
         HostState::Idle,
     ];
@@ -302,6 +303,10 @@ fn should_show_host_state_and_busy_percent_while_holding() {
             HostState::Busy => (
                 "holding, 1 job waits for an idle host (busy 15%)",
                 "holding, 1 job waits for an idle host (busy)",
+            ),
+            HostState::FirstVmOnly => (
+                "holding, 1 job waits for an idle host (first VM only, busy 15%)",
+                "holding, 1 job waits for an idle host (first VM only)",
             ),
             HostState::CpuPeak => (
                 "holding, 1 job waits for an idle host (CPU peak, busy 15%)",

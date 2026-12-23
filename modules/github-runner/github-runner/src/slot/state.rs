@@ -179,6 +179,14 @@ impl SlotState {
     }
 
     #[must_use]
+    pub const fn may_run_vm(&self) -> bool {
+        !matches!(
+            self,
+            Self::Idle | Self::Cleaning { .. } | Self::QuarantinedClean { .. }
+        )
+    }
+
+    #[must_use]
     pub const fn requires_sleep_inhibit(&self) -> bool {
         !matches!(
             self,

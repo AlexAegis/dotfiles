@@ -20,6 +20,7 @@ const MIN_POLL_INTERVAL_SECS: u64 = 5;
 const MAX_POLL_INTERVAL_SECS: u64 = 3600;
 const MIN_QUEUED_FALLBACK_SECS: u64 = 15;
 const MAX_QUEUED_FALLBACK_SECS: u64 = 86_400;
+const DEFAULT_FIRST_VM_CPU_PERCENT: u32 = 50;
 const MIN_IDLE_WINDOW_SECS: u64 = 10;
 const MAX_IDLE_WINDOW_SECS: u64 = 3600;
 const MIN_QUEUE_DEADLINE_SECS: u64 = 3600;
@@ -98,6 +99,8 @@ pub struct Config {
     pub idle_cpu_percent: u32,
     #[serde(default = "default_idle_cpu_peak_percent")]
     pub idle_cpu_peak_percent: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub first_vm_cpu_percent: Option<u32>,
     #[serde(default = "default_idle_window_secs")]
     pub idle_window_secs: u64,
     #[serde(default = "default_queue_deadline_secs")]
@@ -169,11 +172,19 @@ impl Config {
             runner_labels: runner_labels.unwrap_or_else(default_runner_labels),
             idle_cpu_percent: default_idle_cpu_percent(),
             idle_cpu_peak_percent: default_idle_cpu_peak_percent(),
+            first_vm_cpu_percent: None,
             idle_window_secs: default_idle_window_secs(),
             queue_deadline_secs: default_queue_deadline_secs(),
             auth,
             repos,
         }
+    }
+
+    /// The average CPU use below which the first VM may start.
+    #[must_use]
+    pub fn first_vm_limit_percent(&self) -> u32 {
+        self.first_vm_cpu_percent
+            .unwrap_or_else(|| self.idle_cpu_percent.max(DEFAULT_FIRST_VM_CPU_PERCENT))
     }
 
     pub fn to_toml_pretty(&self) -> Result<String> {
@@ -223,6 +234,9 @@ impl Config {
         }
         if !(self.idle_cpu_percent..=100).contains(&self.idle_cpu_peak_percent) {
             bail!("idle_cpu_peak_percent must be between idle_cpu_percent and 100");
+        }
+        if !(self.idle_cpu_percent..=100).contains(&self.first_vm_limit_percent()) {
+            bail!("first_vm_cpu_percent must be between idle_cpu_percent and 100");
         }
         if !(MIN_IDLE_WINDOW_SECS..=MAX_IDLE_WINDOW_SECS).contains(&self.idle_window_secs) {
             bail!(

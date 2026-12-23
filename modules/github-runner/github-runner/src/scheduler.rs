@@ -49,6 +49,27 @@ pub fn check_admission(resources: ResourceSnapshot, limits: AdmissionLimits) -> 
     AdmissionDecision::Allowed
 }
 
+/// The queued jobs of each repository, the overdue ones among them and the
+/// number of VMs that the load of the host lets start.
+#[derive(Debug, Clone, Default)]
+pub struct JobDemand {
+    pub queued: BTreeMap<RepoKey, usize>,
+    pub overdue: BTreeMap<RepoKey, usize>,
+    pub free_vms: usize,
+}
+
+impl JobDemand {
+    fn queued_overdue(&self) -> BTreeMap<RepoKey, usize> {
+        self.queued
+            .iter()
+            .map(|(repo, queued)| {
+                let overdue = self.overdue.get(repo).copied().unwrap_or(0);
+                (repo.clone(), overdue.min(*queued))
+            })
+            .collect()
+    }
+}
+
 fn in_flight_counts(
     slots: &[SlotState],
     now: Instant,
@@ -118,7 +139,7 @@ impl Scheduler {
         &mut self,
         mode: SupervisorMode,
         repos: &[RepoKey],
-        raw_queued: &BTreeMap<RepoKey, usize>,
+        demand: &JobDemand,
         slots: &[SlotState],
         resources: ResourceSnapshot,
         limits: AdmissionLimits,
@@ -127,10 +148,11 @@ impl Scheduler {
         if mode != SupervisorMode::Active || repos.is_empty() {
             return Vec::new();
         }
-        let mut remaining = net_demand(repos, raw_queued, slots, now, self.lag_grace);
-        if remaining.is_empty() {
+        let mut queued = net_demand(repos, &demand.queued, slots, now, self.lag_grace);
+        if queued.is_empty() {
             return Vec::new();
         }
+        let mut overdue = net_demand(repos, &demand.queued_overdue(), slots, now, self.lag_grace);
         let mut projected = resources;
         for slot in slots {
             if matches!(
@@ -150,7 +172,9 @@ impl Scheduler {
             if check_admission(projected, limits) != AdmissionDecision::Allowed {
                 break;
             }
-            let Some(repo) = self.pick_next_repo(repos, &mut remaining) else {
+            let load_allows = assignments.len() < demand.free_vms;
+            let Some(repo) = self.pick_next_job(repos, &mut queued, &mut overdue, load_allows)
+            else {
                 break;
             };
             projected.mem_available_mib = projected
@@ -159,6 +183,26 @@ impl Scheduler {
             assignments.push((slot_idx, repo));
         }
         assignments
+    }
+
+    fn pick_next_job(
+        &mut self,
+        repos: &[RepoKey],
+        queued: &mut BTreeMap<RepoKey, usize>,
+        overdue: &mut BTreeMap<RepoKey, usize>,
+        load_allows: bool,
+    ) -> Option<RepoKey> {
+        if let Some(repo) = self.pick_next_repo(repos, overdue) {
+            if let Some(count) = queued.get_mut(&repo) {
+                *count = count.saturating_sub(1);
+            }
+            return Some(repo);
+        }
+        if load_allows {
+            self.pick_next_repo(repos, queued)
+        } else {
+            None
+        }
     }
 
     fn pick_next_repo(

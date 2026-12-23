@@ -160,8 +160,8 @@ or flushing the table terminates active VMs and blocks new launches.
 
 ## Idle Admission
 
-A queued job starts only when the host is idle. The RAM and disk admission
-checks of [Resource Caps](#resource-caps) apply to every start.
+The CPU use outside the VMs limits how many VMs may run. The RAM and disk
+admission checks of [Resource Caps](#resource-caps) apply to every start.
 
 - CPU use outside the VMs: the `usage_usec` delta of `/sys/fs/cgroup/cpu.stat`
   minus the delta of the `aegis-runner-vm.slice` cgroup, divided by the elapsed
@@ -176,13 +176,28 @@ checks of [Resource Caps](#resource-caps) apply to every start.
   (default `30`). A failed read, a counter that decreases, a gap of more than
   30 s between samples or a suspend of more than 1 s (`CLOCK_BOOTTIME` ahead of
   `CLOCK_MONOTONIC`) starts the window again. The first observation after such a
-  suspend samples at once. The host is idle when the average is below
-  `idle_cpu_percent` (default `40`) and no interval is above
-  `idle_cpu_peak_percent` (default `50`).
-- Deadline: while the host is busy, a job whose `created_at` on GitHub is
-  `queue_deadline_secs` (default `72000`, 20 h) or more in the past starts
-  anyway, before GitHub cancels it after 24 h in the queue. A job without a
-  valid `created_at` waits for an idle host.
+  suspend samples at once.
+- Host state, from the average and the intervals of the window:
+
+  | State | CPU use outside the VMs | VMs that may run |
+  | --- | --- | --- |
+  | `idle` | average below `idle_cpu_percent` (default `40`), no interval above `idle_cpu_peak_percent` (default `50`) | `max_concurrent_vms` |
+  | `cpu_peak` | average below `idle_cpu_percent`, an interval above `idle_cpu_peak_percent` | 1 |
+  | `first_vm_only` | average at or above `idle_cpu_percent`, below `first_vm_cpu_percent` | 1 |
+  | `busy` | average at or above `first_vm_cpu_percent` | 0 |
+  | `measuring` | no interval yet | 0 |
+  | `unreadable` | failed read | 0 |
+
+- First VM: one VM may start at a medium load, so the queue moves while the
+  desktop is in use. Without a value in `config.toml`, `first_vm_cpu_percent` is
+  the larger of `50` and `idle_cpu_percent`.
+- Running VMs: a slot counts from its start until its VM has stopped. A rise of
+  the load stops no VM.
+- Deadline: a job whose `created_at` on GitHub is `queue_deadline_secs` (default
+  `72000`, 20 h) or more in the past starts at any load, before GitHub cancels
+  it after 24 h in the queue. The overdue jobs of all repositories start before
+  the other jobs and count against the VMs that may run. A job without a valid
+  `created_at` is never overdue.
 - Waiting jobs: the queued jobs of a repository after its first `N` jobs,
   oldest first. `N` is the larger of two counts: its overdue jobs and the slots
   that the scheduler counts against its queue. A rate limit hides the queued
@@ -190,9 +205,8 @@ checks of [Resource Caps](#resource-caps) apply to every start.
   the next refresh of the job list.
 - Sleep: the supervisor blocks idle suspend while a job waits for an idle host,
   in `Active` mode only.
-- Status: `status.json` and `aegis-runner status` show the host state
-  (`measuring`, `unreadable`, `busy`, `cpu_peak` or `idle`), the CPU use
-  outside the VMs, the number of waiting jobs and the age of the oldest
+- Status: `status.json` and `aegis-runner status` show the host state, the CPU
+  use outside the VMs, the number of waiting jobs and the age of the oldest
   waiting job. `status.json` also names the job of each running slot (job ID,
   run ID and the name as ASCII text) after the poller sees it, and the failed
   tries of the clean or the kill of each slot. `aegis-runner status` does not

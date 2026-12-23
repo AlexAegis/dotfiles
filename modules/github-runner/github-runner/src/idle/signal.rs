@@ -4,6 +4,7 @@ pub enum HostState {
     Measuring,
     Unreadable,
     Busy,
+    FirstVmOnly,
     CpuPeak,
     Idle,
 }
@@ -15,6 +16,7 @@ impl HostState {
             Self::Measuring => "measuring",
             Self::Unreadable => "unreadable",
             Self::Busy => "busy",
+            Self::FirstVmOnly => "first_vm_only",
             Self::CpuPeak => "cpu_peak",
             Self::Idle => "idle",
         }
@@ -31,6 +33,16 @@ impl IdleReading {
     #[must_use]
     pub fn is_idle(self) -> bool {
         self.state == HostState::Idle
+    }
+
+    /// The number of VMs that may run at this load, of `max` VMs.
+    #[must_use]
+    pub fn vm_limit(self, max: usize) -> usize {
+        match self.state {
+            HostState::Idle => max,
+            HostState::FirstVmOnly | HostState::CpuPeak => max.min(1),
+            HostState::Measuring | HostState::Unreadable | HostState::Busy => 0,
+        }
     }
 }
 

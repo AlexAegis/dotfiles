@@ -5,6 +5,7 @@ use super::{
     sample_time::SampleTime,
     signal::{HostState, IdleReading},
 };
+use crate::config::Config;
 
 pub const SAMPLE_CADENCE: Duration = Duration::from_secs(5);
 const MAX_SAMPLE_GAP: Duration = Duration::from_secs(30);
@@ -14,7 +15,19 @@ const MAX_SUSPEND: Duration = Duration::from_secs(1);
 pub struct IdleThresholds {
     pub cpu_percent: u32,
     pub peak_percent: u32,
+    pub first_vm_percent: u32,
     pub window: Duration,
+}
+
+impl From<&Config> for IdleThresholds {
+    fn from(config: &Config) -> Self {
+        Self {
+            cpu_percent: config.idle_cpu_percent,
+            peak_percent: config.idle_cpu_peak_percent,
+            first_vm_percent: config.first_vm_limit_percent(),
+            window: Duration::from_secs(config.idle_window_secs),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -100,8 +113,10 @@ impl IdleWindow {
         let busy_percent = (total.busy_usec * 100)
             .checked_div(total.capacity_usec)
             .map(|percent| u32::try_from(percent).unwrap_or(u32::MAX));
-        let state = if !total.below(self.thresholds.cpu_percent) {
+        let state = if !total.below(self.thresholds.first_vm_percent) {
             HostState::Busy
+        } else if !total.below(self.thresholds.cpu_percent) {
+            HostState::FirstVmOnly
         } else if intervals
             .iter()
             .any(|interval| interval.exceeds(self.thresholds.peak_percent))

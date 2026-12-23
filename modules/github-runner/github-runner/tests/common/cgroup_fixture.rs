@@ -13,6 +13,7 @@ pub fn thresholds() -> IdleThresholds {
     IdleThresholds {
         cpu_percent: 25,
         peak_percent: 50,
+        first_vm_percent: 40,
         window: Duration::from_secs(100),
     }
 }

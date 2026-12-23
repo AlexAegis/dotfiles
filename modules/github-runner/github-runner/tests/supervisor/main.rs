@@ -3,6 +3,7 @@ mod mock_supervisor;
 
 mod drain_signal;
 mod exit_refresh;
+mod first_vm_admission;
 mod idle_admission;
 mod job_status;
 mod lifecycle;

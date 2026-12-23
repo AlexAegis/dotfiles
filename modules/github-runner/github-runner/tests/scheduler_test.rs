@@ -6,7 +6,9 @@ use std::{
 use github_runner::{
     config::RepoKey,
     host_resources::ResourceSnapshot,
-    scheduler::{AdmissionDecision, AdmissionLimits, Scheduler, check_admission, net_demand},
+    scheduler::{
+        AdmissionDecision, AdmissionLimits, JobDemand, Scheduler, check_admission, net_demand,
+    },
     slot::state::{RunnerRef, RunningJob, SlotState, SupervisorMode},
 };
 
@@ -14,6 +16,14 @@ fn repo(name: &str) -> RepoKey {
     RepoKey {
         owner: "example-org".to_owned(),
         name: name.to_owned(),
+    }
+}
+
+fn on_an_idle_host(queued: &BTreeMap<RepoKey, usize>) -> JobDemand {
+    JobDemand {
+        queued: queued.clone(),
+        overdue: BTreeMap::new(),
+        free_vms: usize::MAX,
     }
 }
 
@@ -81,7 +91,7 @@ fn scheduler_rotates_repos_round_robin_and_caps_by_projected_memory() {
     let first = scheduler.plan_assignments(
         SupervisorMode::Active,
         &repos,
-        &queued,
+        &on_an_idle_host(&queued),
         &slots,
         ResourceSnapshot {
             mem_available_mib: 30_000,
@@ -95,7 +105,7 @@ fn scheduler_rotates_repos_round_robin_and_caps_by_projected_memory() {
     let second = scheduler.plan_assignments(
         SupervisorMode::Active,
         &repos,
-        &queued,
+        &on_an_idle_host(&queued),
         &slots,
         ResourceSnapshot {
             mem_available_mib: 30_000,
@@ -109,7 +119,7 @@ fn scheduler_rotates_repos_round_robin_and_caps_by_projected_memory() {
     let single_fit = scheduler.plan_assignments(
         SupervisorMode::Active,
         &repos,
-        &queued,
+        &on_an_idle_host(&queued),
         &slots,
         ResourceSnapshot {
             mem_available_mib: 16_000,
@@ -193,7 +203,7 @@ fn scheduler_refuses_assignments_in_draining_or_shutting_down() {
         let planned = scheduler.plan_assignments(
             mode,
             &repos,
-            &queued,
+            &on_an_idle_host(&queued),
             &slots,
             resources,
             default_limits(),
@@ -257,7 +267,7 @@ fn scheduler_deducts_uncommitted_ram_for_starting_and_waiting_slots() {
         scheduler.plan_assignments(
             SupervisorMode::Active,
             &repos,
-            &queued,
+            &on_an_idle_host(&queued),
             &starting_slots,
             tight,
             default_limits(),
@@ -269,7 +279,7 @@ fn scheduler_deducts_uncommitted_ram_for_starting_and_waiting_slots() {
         scheduler.plan_assignments(
             SupervisorMode::Active,
             &repos,
-            &queued,
+            &on_an_idle_host(&queued),
             &waiting_slots,
             tight,
             default_limits(),
@@ -281,7 +291,7 @@ fn scheduler_deducts_uncommitted_ram_for_starting_and_waiting_slots() {
         scheduler.plan_assignments(
             SupervisorMode::Active,
             &repos,
-            &queued,
+            &on_an_idle_host(&queued),
             &starting_slots,
             roomy,
             default_limits(),
@@ -293,7 +303,7 @@ fn scheduler_deducts_uncommitted_ram_for_starting_and_waiting_slots() {
         scheduler.plan_assignments(
             SupervisorMode::Active,
             &repos,
-            &queued,
+            &on_an_idle_host(&queued),
             &running_slots,
             tight,
             default_limits(),

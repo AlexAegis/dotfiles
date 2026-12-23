@@ -265,6 +265,7 @@ fn host_state_label(state: &str) -> Option<String> {
     match state.trim_matches(|c: char| c.is_whitespace() || c == '_') {
         "" => None,
         "cpu_peak" => Some("CPU peak".to_owned()),
+        "first_vm_only" => Some("first VM only".to_owned()),
         other => Some(other.replace('_', " ")),
     }
 }

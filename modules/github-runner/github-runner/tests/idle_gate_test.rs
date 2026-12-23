@@ -38,16 +38,12 @@ fn gate_with_slots(
         .iter()
         .map(|(name, jobs)| (repo(name), jobs.clone()))
         .collect();
-    let mut counts = demand
-        .iter()
-        .map(|(repo, jobs)| (repo.clone(), jobs.len()))
-        .collect();
     let in_flight = in_flight
         .iter()
         .map(|(name, slots)| (repo(name), *slots))
         .collect();
     let gate = IdleGate::new(DEADLINE);
-    gate.filter_queued(&mut counts, &demand, host_idle, NOW);
+    let counts = gate.overdue_counts(&demand, NOW);
     let wait = gate.queue_wait(&demand, &in_flight, host_idle, NOW);
     (counts, wait)
 }
@@ -74,9 +70,9 @@ fn should_parse_the_created_at_of_github() {
 }
 
 #[test]
-fn should_pass_all_demand_while_the_host_is_idle() {
-    let (counts, wait) = gate(true, &[("a", demand(&[Some(1), Some(2)]))]);
-    assert_eq!(counts[&repo("a")], 2);
+fn should_count_no_waiting_job_while_the_host_is_idle() {
+    let (counts, wait) = gate(true, &[("a", demand(&[Some(1), Some(21)]))]);
+    assert_eq!(counts[&repo("a")], 1);
     assert_eq!(wait, None);
 }
 
@@ -101,7 +97,7 @@ fn should_hold_new_jobs_while_the_host_is_busy() {
 }
 
 #[test]
-fn should_pass_only_the_overdue_job_of_a_repository_while_busy() {
+fn should_count_only_the_overdue_job_of_a_repository_while_busy() {
     let (counts, wait) = gate(false, &[("a", demand(&[Some(21), Some(0)]))]);
     assert_eq!(counts[&repo("a")], 1);
     assert_eq!(
@@ -155,18 +151,10 @@ fn should_count_the_jobs_past_the_slots_in_flight_as_waiting() {
 }
 
 #[test]
-fn should_pass_a_job_exactly_at_the_deadline() {
+fn should_count_a_job_exactly_at_the_deadline_as_overdue() {
     let (counts, wait) = gate(false, &[("a", demand(&[Some(20)]))]);
     assert_eq!(counts[&repo("a")], 1);
     assert_eq!(wait, None);
-}
-
-#[test]
-fn should_never_raise_a_count_that_an_earlier_filter_lowered() {
-    let demand_map = BTreeMap::from([(repo("a"), demand(&[Some(21), Some(22)]))]);
-    let mut counts = BTreeMap::from([(repo("a"), 0)]);
-    IdleGate::new(DEADLINE).filter_queued(&mut counts, &demand_map, false, NOW);
-    assert_eq!(counts[&repo("a")], 0);
 }
 
 #[test]

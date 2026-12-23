@@ -225,10 +225,7 @@ impl<'a> Supervisor<'a> {
 
     fn poll_vm_units(&mut self, abort: &AtomicBool) {
         for slot in 0..self.slots.len() {
-            if matches!(
-                self.slots[slot],
-                SlotState::Idle | SlotState::Cleaning { .. } | SlotState::QuarantinedClean { .. }
-            ) {
+            if !self.slots[slot].may_run_vm() {
                 continue;
             }
             let unit = vm_unit_name(slot);

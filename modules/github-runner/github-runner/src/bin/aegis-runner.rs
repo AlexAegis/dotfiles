@@ -128,11 +128,7 @@ fn run_supervisor(args: &CliArgs) -> Result<()> {
     let idle = CgroupIdleSignal::new(
         Path::new("/sys/fs/cgroup"),
         Path::new("/sys/devices/system/cpu/online"),
-        IdleThresholds {
-            cpu_percent: config.idle_cpu_percent,
-            peak_percent: config.idle_cpu_peak_percent,
-            window: Duration::from_secs(config.idle_window_secs),
-        },
+        IdleThresholds::from(&config),
     )?;
 
     let mut supervisor = Supervisor::new(

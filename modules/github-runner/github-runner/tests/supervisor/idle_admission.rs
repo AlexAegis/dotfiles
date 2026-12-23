@@ -33,10 +33,10 @@ use crate::{
     },
 };
 
-const NOW: u64 = 1_765_500_000;
+pub const NOW: u64 = 1_765_500_000;
 const HOUR: u64 = 3600;
 
-fn queued_job(id: u64, age_hours: u64) -> WorkflowJob {
+pub fn queued_job(id: u64, age_hours: u64) -> WorkflowJob {
     let created = Timestamp::from_second(i64::try_from(NOW - age_hours * HOUR).unwrap()).unwrap();
     WorkflowJob {
         id,
@@ -48,7 +48,7 @@ fn queued_job(id: u64, age_hours: u64) -> WorkflowJob {
     }
 }
 
-fn api_with_jobs(jobs: Vec<WorkflowJob>) -> MockApi {
+pub fn api_with_jobs(jobs: Vec<WorkflowJob>) -> MockApi {
     MockApi::new(MockApiState {
         runs: vec![WorkflowRun {
             id: 1,
@@ -57,6 +57,18 @@ fn api_with_jobs(jobs: Vec<WorkflowJob>) -> MockApi {
         jobs,
         ..MockApiState::default()
     })
+}
+
+/// Lets the runner of the first started VM take the first job.
+pub fn pick_up_first_job(api: &mut MockApiState) {
+    let runner_name = api.events[0].strip_prefix("jit:").unwrap().to_owned();
+    api.jobs[0].status = "in_progress".to_owned();
+    api.runners.push(GitHubRunner {
+        id: 501,
+        name: runner_name,
+        status: "online".to_owned(),
+        busy: true,
+    });
 }
 
 pub fn supervisor<'a>(
@@ -160,14 +172,7 @@ fn should_start_only_the_overdue_job_while_busy_and_none_after_its_vm_ends() {
     {
         let mut api = api_state.lock().unwrap();
         assert_eq!(api.jit_calls, 1);
-        let runner_name = api.events[0].strip_prefix("jit:").unwrap().to_owned();
-        api.jobs[0].status = "in_progress".to_owned();
-        api.runners.push(GitHubRunner {
-            id: 501,
-            name: runner_name,
-            status: "online".to_owned(),
-            busy: true,
-        });
+        pick_up_first_job(&mut api);
     }
     for _ in 0..4 {
         clock.advance(Duration::from_secs(5));

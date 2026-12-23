@@ -92,11 +92,11 @@ fn should_grow_the_window_to_its_length_and_then_move_it() {
 }
 
 #[test]
-fn should_stay_busy_when_the_average_reaches_the_limit() {
+fn should_not_be_idle_when_the_average_reaches_the_limit() {
     let mut feed = Feed::new();
     let reading = feed.intervals(20, 25, 0);
     assert_eq!(reading.busy_percent, Some(25));
-    assert_eq!(reading.state, HostState::Busy);
+    assert_eq!(reading.state, HostState::FirstVmOnly);
 }
 
 #[test]
@@ -119,7 +119,7 @@ fn should_count_zero_when_the_vm_delta_exceeds_the_host_delta() {
 }
 
 #[test]
-fn should_stay_busy_after_a_burst_above_the_peak_with_a_low_average() {
+fn should_not_be_idle_after_a_burst_above_the_peak_with_a_low_average() {
     let mut feed = Feed::new();
     feed.intervals(10, 5, 0);
     feed.interval(60, 0);
