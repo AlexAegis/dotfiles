@@ -6,6 +6,8 @@ umask 077
 aegis_forgejo_library_dir=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 # shellcheck source=library.sh
 . "$aegis_forgejo_library_dir/library.sh"
+# shellcheck source=github-lib.sh
+. "$aegis_forgejo_library_dir/github-lib.sh"
 
 status_scratch=$(mktemp -d) ||
 	aegis_forgejo_fail 'cannot create temporary directory'
@@ -165,6 +167,9 @@ else
 fi
 report_org_status 'package owner' PACKAGE_OWNER
 report_org_status 'mirror owner' MIRROR_OWNER
+report "$(aegis_forgejo_check_github_credential \
+	"$status_scratch/github-token" "$resp_file")" \
+	"github credential $aegis_forgejo_github_cred_file"
 
 if [ "$instance_state" != valid ]; then
 	report unknown archives

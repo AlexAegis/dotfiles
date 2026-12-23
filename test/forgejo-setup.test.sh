@@ -10,6 +10,7 @@ make_setup_host() {
 	write_instance_env HOST_NAME=forge.test ADMIN_NAME=forge-admin \
 		ADMIN_EMAIL=admin@mail.test PACKAGE_OWNER=packages MIRROR_OWNER=mirrors \
 		CARGO_REGISTRY=private NPM_SCOPE=@private "BACKUP_DIR=$host/backup"
+	seed_github_credential
 	aegis_forgejo configure >/dev/null || exit 1
 	: >"$host_log"
 }

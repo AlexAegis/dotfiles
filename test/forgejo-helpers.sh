@@ -314,6 +314,17 @@ con.close()
 EOF
 }
 
+seed_github_credential() {
+	github_tok="${stub_secret}-github-token"
+	mkdir -p "$host_root/etc/credstore.encrypted" || exit 1
+	chmod 700 "$host_root/etc/credstore.encrypted" || exit 1
+	rm -f -- "$host_root/etc/credstore.encrypted/aegis-forgejo-github"
+	printf 'ENC:forgejo-github:%s\n' "$github_tok" \
+		>"$host_root/etc/credstore.encrypted/aegis-forgejo-github" || exit 1
+	chmod 400 "$host_root/etc/credstore.encrypted/aegis-forgejo-github" || exit 1
+	set_stub github-expected-token "$github_tok"
+}
+
 seed_valid_setup_stubs() {
 	admin_u=${1:-forge-admin}
 	pkg_org=${2:-packages}
@@ -323,13 +334,15 @@ seed_valid_setup_stubs() {
 	seed_admin_db "$admin_u"
 	mkdir -p "$host_root/etc/credstore.encrypted" || exit 1
 	chmod 700 "$host_root/etc/credstore.encrypted" || exit 1
+	rm -f -- "$host_root/etc/credstore.encrypted/aegis-forgejo-api"
 	printf 'ENC:forgejo-api:%s\n' "$api_tok" \
-		>"$host_root/etc/credstore.encrypted/aegis-forgejo-api"
+		>"$host_root/etc/credstore.encrypted/aegis-forgejo-api" || exit 1
 	chmod 400 "$host_root/etc/credstore.encrypted/aegis-forgejo-api" || exit 1
 	set_stub api-expected-token "$api_tok"
 	set_stub api-user-body "{\"login\":\"$admin_u\",\"is_admin\":true}"
 	set_stub "org-$pkg_org" private
 	set_stub "org-$mir_org" private
+	seed_github_credential
 }
 
 snapshot_host() {

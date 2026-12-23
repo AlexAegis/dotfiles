@@ -13,6 +13,12 @@ aegis_forgejo_client_lock_wait_seconds=30
 aegis_forgejo_stamp_max_age_seconds=129600
 aegis_forgejo_api_timeout_seconds=15
 aegis_forgejo_api_url_override=
+aegis_forgejo_page_size=50
+aegis_forgejo_github_api_url=https://api.github.com
+aegis_forgejo_github_page_size=100
+aegis_forgejo_migrate_service=github
+aegis_forgejo_migrate_timeout_seconds=3600
+aegis_forgejo_mirror_wait_seconds=300
 
 if [ "$aegis_forgejo_effective_uid" != 0 ] &&
 	[ -n "${AEGIS_FORGEJO_TEST_ROOT:-}" ]; then
@@ -27,6 +33,11 @@ if [ "$aegis_forgejo_effective_uid" != 0 ] &&
 	aegis_forgejo_stamp_max_age_seconds=${AEGIS_FORGEJO_TEST_STAMP_MAX_AGE_SECONDS:-129600}
 	aegis_forgejo_api_timeout_seconds=${AEGIS_FORGEJO_TEST_API_TIMEOUT_SECONDS:-15}
 	aegis_forgejo_api_url_override=${AEGIS_FORGEJO_TEST_API_URL:-}
+	aegis_forgejo_page_size=${AEGIS_FORGEJO_TEST_PAGE_SIZE:-50}
+	aegis_forgejo_github_api_url=${AEGIS_FORGEJO_TEST_GITHUB_API_URL:-https://api.github.com}
+	aegis_forgejo_github_page_size=${AEGIS_FORGEJO_TEST_GITHUB_PAGE_SIZE:-100}
+	aegis_forgejo_migrate_service=${AEGIS_FORGEJO_TEST_MIGRATE_SERVICE:-github}
+	aegis_forgejo_mirror_wait_seconds=${AEGIS_FORGEJO_TEST_MIRROR_WAIT_SECONDS:-300}
 fi
 
 aegis_forgejo_admin_owner=$aegis_forgejo_admin_user:$aegis_forgejo_admin_group
@@ -52,11 +63,14 @@ aegis_forgejo_hosts_file=$aegis_forgejo_root_dir/etc/hosts
 aegis_forgejo_credstore_dir=$aegis_forgejo_root_dir/etc/credstore.encrypted
 aegis_forgejo_api_cred_name=forgejo-api
 aegis_forgejo_api_cred_file=$aegis_forgejo_credstore_dir/aegis-forgejo-api
+aegis_forgejo_github_cred_name=forgejo-github
+aegis_forgejo_github_cred_file=$aegis_forgejo_credstore_dir/aegis-forgejo-github
 
 aegis_forgejo_binary=$aegis_forgejo_root_dir/usr/bin/forgejo
 aegis_forgejo_service_unit=forgejo.service
 aegis_forgejo_backup_unit=aegis-forgejo-backup.service
 aegis_forgejo_backup_timer_unit=aegis-forgejo-backup.timer
+aegis_forgejo_mirror_sync_unit=aegis-forgejo-mirror-sync.service
 aegis_forgejo_health_service_unit=aegis-forgejo-health.service
 aegis_forgejo_health_timer_unit=aegis-forgejo-health.timer
 aegis_forgejo_config_dir=$aegis_forgejo_root_dir/etc/forgejo

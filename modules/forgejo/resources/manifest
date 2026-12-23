@@ -10,6 +10,7 @@
 644 stamp.sh /usr/local/libexec/aegis-forgejo/stamp.sh
 644 api.sh /usr/local/libexec/aegis-forgejo/api.sh
 644 password-lib.sh /usr/local/libexec/aegis-forgejo/password-lib.sh
+644 github-lib.sh /usr/local/libexec/aegis-forgejo/github-lib.sh
 644 client-lib.sh /usr/local/libexec/aegis-forgejo/client-lib.sh
 644 client-auth.sh /usr/local/libexec/aegis-forgejo/client-auth.sh
 755 configure.sh /usr/local/libexec/aegis-forgejo/configure.sh
@@ -25,6 +26,7 @@
 755 backup.sh /usr/local/libexec/aegis-forgejo/backup.sh
 755 resume.sh /usr/local/libexec/aegis-forgejo/resume.sh
 755 restore.sh /usr/local/libexec/aegis-forgejo/restore.sh
+755 mirror-sync.sh /usr/local/libexec/aegis-forgejo/mirror-sync.sh
 755 export.sh /usr/local/libexec/aegis-forgejo/export.sh
 755 export.py /usr/local/libexec/aegis-forgejo/export.py
 755 crate-publish.py /usr/local/libexec/aegis-forgejo/crate-publish.py
@@ -36,5 +38,7 @@
 644 hooks/90-aegis-forgejo-restart.hook /etc/pacman.d/hooks/90-aegis-forgejo-restart.hook
 644 aegis-forgejo-backup.service /etc/systemd/system/aegis-forgejo-backup.service
 644 aegis-forgejo-backup.timer /etc/systemd/system/aegis-forgejo-backup.timer
+644 aegis-forgejo-mirror-sync.service /etc/systemd/system/aegis-forgejo-mirror-sync.service
+644 aegis-forgejo-mirror-sync.timer /etc/systemd/system/aegis-forgejo-mirror-sync.timer
 644 user/aegis-forgejo-health.service /etc/systemd/user/aegis-forgejo-health.service
 644 user/aegis-forgejo-health.timer /etc/systemd/user/aegis-forgejo-health.timer

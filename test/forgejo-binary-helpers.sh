@@ -60,6 +60,17 @@ pick_free_port() {
 	printf '%s\n' "$((20000 + ($$ * 2 + $1) % 20000))"
 }
 
+use_api_token_as_github_token() {
+	api_credential=$host_root/etc/credstore.encrypted/aegis-forgejo-api
+	sed 's/^ENC:forgejo-api:/ENC:forgejo-github:/' "$api_credential" \
+		>"${api_credential%-api}-github" || exit 1
+	chmod 400 "${api_credential%-api}-github" || exit 1
+	AEGIS_FORGEJO_TEST_GITHUB_API_URL=http://127.0.0.1:$http_port/api/v1
+	NO_PROXY=127.0.0.1,localhost
+	no_proxy=127.0.0.1,localhost
+	export AEGIS_FORGEJO_TEST_GITHUB_API_URL NO_PROXY no_proxy
+}
+
 run_git_http() {
 	(
 		GIT_TERMINAL_PROMPT=0

@@ -1,0 +1,15 @@
+[Unit]
+Description=Mirror GitHub repositories to Forgejo
+Wants=network-online.target
+After=network-online.target forgejo.service
+
+[Service]
+Type=oneshot
+DynamicUser=true
+OpenFile=/run/aegis-forgejo.lock:aegis-forgejo-lock:read-only
+LoadCredentialEncrypted=forgejo-api:/etc/credstore.encrypted/aegis-forgejo-api
+LoadCredentialEncrypted=forgejo-github:/etc/credstore.encrypted/aegis-forgejo-github
+ExecStart=/usr/local/libexec/aegis-forgejo/mirror-sync.sh
+ExecStartPost=+/usr/local/libexec/aegis-forgejo/write-stamp.sh mirror-sync
+TimeoutStartSec=4h
+Nice=10

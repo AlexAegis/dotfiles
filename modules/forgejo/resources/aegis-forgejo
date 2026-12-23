@@ -20,6 +20,7 @@ fail_usage() {
 		'       aegis-forgejo status' \
 		'       aegis-forgejo backup' \
 		'       aegis-forgejo restore [--verify] <archive>' \
+		'       aegis-forgejo mirror-sync [--only <repository>]' \
 		'       aegis-forgejo export <directory>' >&2
 	exit 2
 }
@@ -40,26 +41,27 @@ check_configuration() {
 	[ "$check_fault_count" -eq 0 ]
 }
 
-run_backup_unit() {
+run_unit() {
+	job_unit=$1
 	prev_id_ok=0
 	if prev_invocation_id=$(systemctl show -p InvocationID --value \
-		"$aegis_forgejo_backup_unit" 2>/dev/null); then
+		"$job_unit" 2>/dev/null); then
 		prev_id_ok=1
 	else
 		prev_invocation_id=
 	fi
-	backup_status=0
-	systemctl start "$aegis_forgejo_backup_unit" || backup_status=$?
+	unit_status=0
+	systemctl start "$job_unit" || unit_status=$?
 	invocation_id=
 	new_id_ok=0
 	if [ "$prev_id_ok" -eq 1 ] &&
 		invocation_id=$(systemctl show -p InvocationID --value \
-			"$aegis_forgejo_backup_unit" 2>/dev/null) &&
+			"$job_unit" 2>/dev/null) &&
 		[ -n "$invocation_id" ] &&
 		[ "$invocation_id" != "$prev_invocation_id" ]; then
 		new_id_ok=1
 	fi
-	if [ "$backup_status" -eq 0 ]; then
+	if [ "$unit_status" -eq 0 ]; then
 		journal_output=
 		if [ "$new_id_ok" -eq 1 ]; then
 			journal_output=$(journalctl "_SYSTEMD_INVOCATION_ID=$invocation_id" \
@@ -68,7 +70,7 @@ run_backup_unit() {
 		if [ -n "$journal_output" ]; then
 			printf '%s\n' "$journal_output"
 		else
-			printf 'Backup unit succeeded: %s\n' "$aegis_forgejo_backup_unit"
+			printf 'Unit succeeded: %s\n' "$job_unit"
 		fi
 		return 0
 	fi
@@ -76,7 +78,16 @@ run_backup_unit() {
 		journalctl "_SYSTEMD_INVOCATION_ID=$invocation_id" \
 			--no-pager -o cat >&2 || true
 	fi
-	aegis_forgejo_fail "backup unit failed: $aegis_forgejo_backup_unit"
+	aegis_forgejo_fail "unit failed: $job_unit"
+}
+
+require_credential_files() {
+	for cred_file in "$aegis_forgejo_api_cred_file" \
+		"$aegis_forgejo_github_cred_file"; do
+		aegis_forgejo_cred_file_valid "$cred_file" ||
+			aegis_forgejo_fail \
+				"missing or invalid $cred_file: run aegis-forgejo setup first"
+	done
 }
 
 [ "$#" -ge 1 ] || fail_usage
@@ -156,7 +167,7 @@ case $command_name in
 	backup)
 		[ "$#" -eq 0 ] || fail_usage
 		require_root backup
-		run_backup_unit
+		run_unit "$aegis_forgejo_backup_unit"
 		;;
 	restore)
 		case $# in
@@ -175,6 +186,23 @@ case $command_name in
 				esac
 				require_root 'restore --verify'
 				exec "$aegis_forgejo_library_dir/restore.sh" --verify "$2"
+				;;
+			*) fail_usage ;;
+		esac
+		;;
+	mirror-sync)
+		case $# in
+			0)
+				require_root mirror-sync
+				require_credential_files
+				run_unit "$aegis_forgejo_mirror_sync_unit"
+				;;
+			2)
+				[ "$1" = --only ] || fail_usage
+				[ -n "$2" ] || fail_usage
+				require_root 'mirror-sync --only'
+				aegis_forgejo_take_lock || exit 1
+				exec "$aegis_forgejo_library_dir/mirror-sync.sh" --only "$2"
 				;;
 			*) fail_usage ;;
 		esac

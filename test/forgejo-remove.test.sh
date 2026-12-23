@@ -35,8 +35,8 @@ kept_data_intact() {
 
 test_removal() {
 	make_installed_host removal
-	expect 'all 42 managed files exist before removal' test \
-		"$(installed_file_count)" -eq 42
+	expect 'all 46 managed files exist before removal' test \
+		"$(installed_file_count)" -eq 46
 	expect_status 0 'remove.sh succeeds' remove_module
 	expect 'remove.sh stops and disables forgejo.service' logged \
 		'systemctl disable --now forgejo.service'
@@ -46,6 +46,10 @@ test_removal() {
 		logged 'systemctl stop aegis-forgejo-backup.service'
 	expect 'remove.sh does not call disable on static aegis-forgejo-backup.service' \
 		not_logged 'systemctl disable --now aegis-forgejo-backup.service'
+	expect 'remove.sh stops and disables aegis-forgejo-mirror-sync.timer' logged \
+		'systemctl disable --now aegis-forgejo-mirror-sync.timer'
+	expect 'remove.sh stops static aegis-forgejo-mirror-sync.service' logged \
+		'systemctl stop aegis-forgejo-mirror-sync.service'
 	timer_line=$(grep -nFx 'systemctl disable --now aegis-forgejo-backup.timer' \
 		"$host_log" | head -n 1 | cut -d: -f1)
 	service_line=$(grep -nFx 'systemctl disable --now forgejo.service' \
@@ -78,12 +82,13 @@ test_removal() {
 		output_has "  $host_root/etc/aegis-forgejo/instance.env" &&
 		output_has "  $host_root/etc/aegis-forgejo/instance.local.env" &&
 		output_has "  $host_root/etc/credstore.encrypted/aegis-forgejo-api" &&
+		output_has "  $host_root/etc/credstore.encrypted/aegis-forgejo-github" &&
 		output_has '  backup archives' &&
 		output_has '  forgejo, libnotify and jq packages' &&
 		output_has '  user npm and cargo tokens'; then
-		pass 'remove.sh lists preserved paths, credential, archives, packages and tokens'
+		pass 'remove.sh lists preserved paths, credentials, archives, packages and tokens'
 	else
-		fail 'remove.sh lists preserved paths, credential, archives, packages and tokens'
+		fail 'remove.sh lists preserved paths, credentials, archives, packages and tokens'
 	fi
 	expect_status 0 'repeat remove.sh succeeds when already removed' \
 		remove_module

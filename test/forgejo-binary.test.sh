@@ -246,10 +246,10 @@ test_end_to_end_live_forgejo() {
 	fi
 
 	init_pass=InitSetupPass12!
-	setup_pw_re='(?:New|Confirm) password for [^:\r\n]*: '
+	setup_pw_re='(?:(?:New|Confirm) password for [^:\r\n]*|GitHub token [(]Enter to skip[)]): '
 	expect_status 0 'first interactive setup creates admin, credential, orgs and password' \
 		run_in_host python3 -I "$repo_root/test/forgejo-pty.py" \
-		--inputs "$init_pass|$init_pass" --prompt-regex "$setup_pw_re" \
+		--inputs "$init_pass|$init_pass|" --prompt-regex "$setup_pw_re" \
 		--timeout 20 -- "$host_root/usr/local/bin/aegis-forgejo" setup
 	expect 'first interactive setup never echoes password' \
 		output_lacks "$init_pass"
@@ -260,7 +260,10 @@ test_end_to_end_live_forgejo() {
 		"http://127.0.0.1:$http_port/api/v1/user") || init_basic_code=
 	expect 'initial setup password authenticates via HTTP Basic Auth' \
 		test "$init_basic_code" = 200
+	expect 'first interactive setup leaves the skipped GitHub token pending' \
+		output_has 'pending: GitHub token'
 	cred_first=$(cat "$host_root/etc/credstore.encrypted/aegis-forgejo-api")
+	use_api_token_as_github_token
 	expect_status 0 'second interactive setup is idempotent without prompting' \
 		run_in_host python3 -I "$repo_root/test/forgejo-pty.py" \
 		--inputs '' --prompt-regex "$setup_pw_re" --timeout 15 -- \

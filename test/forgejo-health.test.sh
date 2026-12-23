@@ -12,6 +12,7 @@ make_healthy_host() {
 	write_instance_env "BACKUP_DIR=$host/backup"
 	aegis_forgejo configure >/dev/null || exit 1
 	run_job write-stamp.sh backup >/dev/null || exit 1
+	run_job write-stamp.sh mirror-sync >/dev/null || exit 1
 	: >"$host_log"
 }
 
@@ -45,6 +46,13 @@ test_health_failures_and_notifications() {
 	expect 'missing stamp reports stamp backup missing' \
 		output_has 'stamp backup missing'
 
+	make_healthy_host missing-mirror-stamp
+	rm -f -- "$host_root/var/lib/aegis-forgejo/mirror-sync.ok"
+	expect_status 1 'health check --notify fails on missing mirror sync stamp' \
+		aegis_forgejo_health --notify
+	expect 'missing mirror sync stamp reports stamp mirror-sync missing' \
+		output_has 'stamp mirror-sync missing'
+
 	make_healthy_host stale-stamp
 	touch -d @1000000000 "$host_root/var/lib/aegis-forgejo/backup.ok" || exit 1
 	expect_status 1 'health check --notify fails on stale backup stamp' \
@@ -66,6 +74,7 @@ exec "$real_date" "$@"
 EOF
 	} >"$host_bin/date" || exit 1
 	chmod +x "$host_bin/date" || exit 1
+	touch -d @1700100000 "$host_root/var/lib/aegis-forgejo/mirror-sync.ok" || exit 1
 	touch -d @1700000001 "$host_root/var/lib/aegis-forgejo/backup.ok" || exit 1
 	expect_status 0 'stamp aged 129599s (under 36h) is valid' \
 		aegis_forgejo_health

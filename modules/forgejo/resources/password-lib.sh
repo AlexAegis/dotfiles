@@ -9,20 +9,24 @@ aegis_forgejo_restore_tty() {
 	fi
 }
 
+aegis_forgejo_hide_tty_input() {
+	if ! aegis_forgejo_saved_tty=$(stty -g); then
+		aegis_forgejo_error 'cannot read terminal settings'
+		return 1
+	fi
+	if ! stty -echo; then
+		aegis_forgejo_restore_tty
+		aegis_forgejo_error 'cannot disable terminal echo'
+		return 1
+	fi
+}
+
 aegis_forgejo_prompt_admin_password() {
 	pw_admin=$1
 	pw_allow_empty=$2
 	pw_out_file=$3
 	while :; do
-		aegis_forgejo_saved_tty=$(stty -g) || {
-			aegis_forgejo_error 'cannot read terminal settings'
-			return 1
-		}
-		stty -echo || {
-			aegis_forgejo_restore_tty
-			aegis_forgejo_error 'cannot disable terminal echo'
-			return 1
-		}
+		aegis_forgejo_hide_tty_input || return 1
 		if [ "$pw_allow_empty" -eq 1 ]; then
 			printf 'New password for %s (Enter to keep random): ' "$pw_admin" >&2
 		else
@@ -103,9 +107,7 @@ aegis_forgejo_patch_admin_password() {
 		return 1
 	fi
 	if [ "$patch_code" != 200 ]; then
-		patch_msg=$(jq -r \
-			'if type == "object" and (.message | type) == "string" then .message else empty end' \
-			"$patch_resp_file" 2>/dev/null || true)
+		patch_msg=$(aegis_forgejo_response_message "$patch_resp_file")
 		if [ -n "$patch_msg" ]; then
 			aegis_forgejo_error \
 				"cannot update password for $patch_admin (HTTP $patch_code): $patch_msg"

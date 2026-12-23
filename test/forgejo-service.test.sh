@@ -7,7 +7,7 @@
 health_call="curl -q --silent --fail --noproxy * --max-time 5 --output /dev/null \
 http://127.0.0.1:3411/api/healthz"
 enable_service='systemctl enable forgejo.service;'
-enable_timer='systemctl enable --now aegis-forgejo-backup.timer;'
+enable_timer='systemctl enable --now aegis-forgejo-backup.timer;systemctl enable --now aegis-forgejo-mirror-sync.timer;'
 enable_only="${enable_service}${enable_timer}"
 enable_and_restart="${enable_service}systemctl restart forgejo.service;${enable_timer}"
 real_stat=$(command -v stat) || exit 1
@@ -125,7 +125,7 @@ test_service_starts_stopped_unit() {
 	expect 'service prints ready URL' \
 		output_has 'Forgejo ready: http://127.0.0.1:3411/api/healthz'
 	expect 'service reloads systemd units' logged 'systemctl daemon-reload'
-	expect 'service enables forgejo.service, starts it and enables backup timer' \
+	expect 'service enables forgejo.service, starts it and enables both timers' \
 		test "$(logged_systemctl_changes)" = \
 		"${enable_service}systemctl start forgejo.service;${enable_timer}"
 	expect 'service checks /api/healthz with curl -q and --noproxy' \
@@ -184,7 +184,7 @@ test_service_fails_on_health_timeout() {
 	expect 'service retries once during 1s health wait' test \
 		"$(grep -c '^curl ' "$host_log")" -eq 2
 	expect 'service sleeps 1s between health checks' logged 'sleep 1'
-	expect 'service skips enabling backup timer when health check times out' \
+	expect 'service skips enabling timers when health check times out' \
 		test "$(logged_systemctl_changes)" = \
 		"${enable_service}systemctl start forgejo.service;"
 

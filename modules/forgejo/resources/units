@@ -1,3 +1,5 @@
 forgejo.service enable -
 aegis-forgejo-backup.service - -
 aegis-forgejo-backup.timer enable backup
+aegis-forgejo-mirror-sync.service - -
+aegis-forgejo-mirror-sync.timer enable mirror-sync

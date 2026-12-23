@@ -8,6 +8,8 @@ aegis_forgejo_library_dir=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 . "$aegis_forgejo_library_dir/library.sh"
 # shellcheck source=password-lib.sh
 . "$aegis_forgejo_library_dir/password-lib.sh"
+# shellcheck source=github-lib.sh
+. "$aegis_forgejo_library_dir/github-lib.sh"
 
 no_prompt=0
 case $# in
@@ -65,6 +67,7 @@ token_file=$setup_scratch/api-token
 resp_file=$setup_scratch/api-response
 req_file=$setup_scratch/api-request
 pw_file=$setup_scratch/new-password
+github_token_file=$setup_scratch/github-token
 err_file=$setup_scratch/cli-stderr
 
 note_pending_key() {
@@ -232,6 +235,78 @@ if [ "$admin_created" -eq 1 ] && [ "$api_ready" -eq 1 ] &&
 		esac
 	done
 fi
+
+prompt_github_token() {
+	printf 'Mirrors need a fine-grained GitHub token without expiration: all repositories, read-only Contents and Metadata.\n' >&2
+	while :; do
+		aegis_forgejo_hide_tty_input || return 1
+		printf 'GitHub token (Enter to skip): ' >&2
+		read_status=0
+		IFS= read -r github_input || read_status=$?
+		printf '\n' >&2
+		aegis_forgejo_restore_tty
+		if [ "$read_status" -ne 0 ]; then
+			github_input=
+			aegis_forgejo_error 'aborted reading GitHub token'
+			return 1
+		fi
+		github_input=${github_input%"$(printf '\r')"}
+		[ -n "$github_input" ] || return 10
+		github_state=invalid
+		if aegis_forgejo_valid_token "$github_input"; then
+			printf '%s\n' "$github_input" >"$github_token_file"
+			github_state=$(aegis_forgejo_check_github_token \
+				"$github_token_file" "$resp_file")
+		fi
+		github_input=
+		case $github_state in
+			valid) return 0 ;;
+			invalid)
+				printf 'GitHub token rejected. Try again, or press Enter to skip.\n' >&2
+				;;
+			*)
+				aegis_forgejo_error 'cannot verify GitHub token'
+				return 1
+				;;
+		esac
+	done
+}
+
+github_state=$(aegis_forgejo_check_github_credential \
+	"$github_token_file" "$resp_file")
+case $github_state in
+	valid) ;;
+	invalid)
+		prompt_rc=10
+		if [ "$interactive_setup" -eq 1 ]; then
+			prompt_rc=0
+			prompt_github_token || prompt_rc=$?
+		fi
+		case $prompt_rc in
+			0)
+				aegis_forgejo_encrypt_credential "$aegis_forgejo_github_cred_name" \
+					"$aegis_forgejo_github_cred_file" "$github_token_file" || exit 1
+				if ! aegis_forgejo_read_credential "$aegis_forgejo_github_cred_name" \
+					"$aegis_forgejo_github_cred_file" "$req_file" ||
+					! cmp -s -- "$github_token_file" "$req_file"; then
+					aegis_forgejo_fail \
+						"GitHub credential verification failed: $aegis_forgejo_github_cred_file"
+				fi
+				printf 'Created GitHub credential: %s\n' "$aegis_forgejo_github_cred_file"
+				;;
+			10)
+				printf 'pending: GitHub token for %s (asked on a terminal)\n' \
+					"$aegis_forgejo_github_cred_file"
+				pending=1
+				;;
+			*) exit 1 ;;
+		esac
+		;;
+	*)
+		aegis_forgejo_fail \
+			"cannot verify GitHub credential $aegis_forgejo_github_cred_file"
+		;;
+esac
 
 if [ "$pending" -eq 1 ]; then
 	printf 'Continue with: sudo aegis-forgejo setup\n'

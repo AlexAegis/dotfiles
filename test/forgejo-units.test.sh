@@ -63,6 +63,25 @@ test_systemd_units() {
 		'Persistent=true' \
 		'WantedBy=timers.target'
 
+	expect_lines "$forgejo_resources/aegis-forgejo-mirror-sync.service" \
+		'mirror sync service gets lock and credentials as a dynamic user' \
+		'Wants=network-online.target' \
+		'After=network-online.target forgejo.service' \
+		'Type=oneshot' \
+		'DynamicUser=true' \
+		'OpenFile=/run/aegis-forgejo.lock:aegis-forgejo-lock:read-only' \
+		'LoadCredentialEncrypted=forgejo-api:/etc/credstore.encrypted/aegis-forgejo-api' \
+		'LoadCredentialEncrypted=forgejo-github:/etc/credstore.encrypted/aegis-forgejo-github' \
+		'ExecStart=/usr/local/libexec/aegis-forgejo/mirror-sync.sh' \
+		'ExecStartPost=+/usr/local/libexec/aegis-forgejo/write-stamp.sh mirror-sync' \
+		'TimeoutStartSec=4h'
+
+	expect_lines "$forgejo_resources/aegis-forgejo-mirror-sync.timer" \
+		'mirror sync timer runs daily with Persistent=true' \
+		'OnCalendar=*-*-* 05:00:00' \
+		'Persistent=true' \
+		'WantedBy=timers.target'
+
 	expect_lines "$forgejo_resources/user/aegis-forgejo-health.service" \
 		'health user service runs aegis-forgejo-health --notify after graphical session' \
 		'After=graphical-session.target' \
@@ -89,6 +108,10 @@ test_unit_list() {
 		"$service_unit enable -" "$units"
 	expect 'units list enables aegis-forgejo-backup.timer with backup stamp' \
 		grep -qxF 'aegis-forgejo-backup.timer enable backup' "$units"
+	expect 'units list enables aegis-forgejo-mirror-sync.timer with mirror-sync stamp' \
+		grep -qxF 'aegis-forgejo-mirror-sync.timer enable mirror-sync' "$units"
+	expect 'units list keeps aegis-forgejo-mirror-sync.service static' \
+		grep -qxF 'aegis-forgejo-mirror-sync.service - -' "$units"
 	listed_units=$(cut -d ' ' -f 1 "$units" | grep -vxF "$service_unit" |
 		LC_ALL=C sort)
 	unit_files=$(find "$forgejo_resources" -maxdepth 1 -type f \
@@ -100,8 +123,8 @@ test_unit_list() {
 	while read -r unit_name _ unit_stamp _; do
 		[ "$unit_stamp" != - ] || continue
 		service_file=$forgejo_resources/${unit_name%.timer}.service
-		if ! grep -Fxq -- \
-			"ExecStartPost=/usr/local/libexec/aegis-forgejo/write-stamp.sh $unit_stamp" \
+		if ! grep -Exq -- \
+			"ExecStartPost=\+?/usr/local/libexec/aegis-forgejo/write-stamp\.sh $unit_stamp" \
 			"$service_file"; then
 			printf '    stamp mismatch for %s (%s)\n' "$unit_name" "$unit_stamp"
 			stamp_mismatch_count=$((stamp_mismatch_count + 1))

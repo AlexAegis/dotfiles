@@ -23,6 +23,7 @@ make_status_host() {
 		CARGO_REGISTRY=private NPM_SCOPE=@private "BACKUP_DIR=$host/backup"
 	aegis_forgejo configure >/dev/null || exit 1
 	run_job write-stamp.sh backup >/dev/null || exit 1
+	run_job write-stamp.sh mirror-sync >/dev/null || exit 1
 }
 
 status_stdout=$scratch/status-stdout
@@ -47,7 +48,7 @@ expect_only_fault() {
 	snapshot_before=$(snapshot_host)
 	expect_status_run 1 "status exits 1 for $fault_name"
 	if [ "$(grep -vc '^valid: ' "$status_stdout")" -eq 1 ] &&
-		[ "$(wc -l <"$status_stdout")" -eq 15 ] &&
+		[ "$(wc -l <"$status_stdout")" -eq 18 ] &&
 		grep -qxF -- "$fault_line" "$status_stdout"; then
 		pass "status reports only $fault_name"
 	else
@@ -154,5 +155,34 @@ test_status_admin_and_api_artifacts() {
 		'unknown: package owner packages'
 }
 
+test_status_github_credential() {
+	make_status_host missing-github-cred
+	github_cred=$host_root/etc/credstore.encrypted/aegis-forgejo-github
+	rm -f -- "$github_cred"
+	expect_only_fault 'missing GitHub credential' \
+		"invalid: github credential $github_cred"
+	expect 'missing GitHub credential sends no GitHub request' test \
+		! -e "$host/stubs/github-calls.log"
+
+	make_status_host rejected-github-cred
+	github_cred=$host_root/etc/credstore.encrypted/aegis-forgejo-github
+	set_stub github-expected-token other-token
+	expect_only_fault 'rejected GitHub credential' \
+		"invalid: github credential $github_cred"
+
+	make_status_host github-server-error
+	github_cred=$host_root/etc/credstore.encrypted/aegis-forgejo-github
+	set_stub github-user-code 500
+	expect_only_fault 'HTTP 500 from GitHub' \
+		"unknown: github credential $github_cred"
+
+	make_status_host github-unreachable
+	github_cred=$host_root/etc/credstore.encrypted/aegis-forgejo-github
+	set_stub github-transport-status 1
+	expect_only_fault 'unreachable GitHub' \
+		"unknown: github credential $github_cred"
+}
+
 test_status_admin_and_api_artifacts
+test_status_github_credential
 finish_tests

@@ -9,7 +9,8 @@ aegis_forgejo_instance_kinds='HOST_NAME:host_name HTTP_PORT:port
 BACKUP_KEEP:kept_count ADMIN_NAME:name ADMIN_EMAIL:email PACKAGE_OWNER:name
 MIRROR_OWNER:name CARGO_REGISTRY:name NPM_SCOPE:scope BACKUP_DIR:backup_dir'
 aegis_forgejo_core_keys='HOST_NAME HTTP_PORT BACKUP_KEEP'
-aegis_forgejo_client_keys='HOST_NAME HTTP_PORT BACKUP_KEEP PACKAGE_OWNER CARGO_REGISTRY NPM_SCOPE'
+aegis_forgejo_client_keys="$aegis_forgejo_core_keys PACKAGE_OWNER CARGO_REGISTRY NPM_SCOPE"
+aegis_forgejo_mirror_keys="$aegis_forgejo_core_keys ADMIN_NAME MIRROR_OWNER"
 aegis_forgejo_unset_keys=
 
 aegis_forgejo_kind_of() {
@@ -225,8 +226,8 @@ aegis_forgejo_check_regular_instance_file() {
 	fi
 }
 
-aegis_forgejo_load_instance_mode() {
-	validate_mode=$1
+aegis_forgejo_load_instance_keys() {
+	validated_keys=$1
 	aegis_forgejo_unset_keys=
 	for instance_source in "$aegis_forgejo_example_file" \
 		"$aegis_forgejo_instance_file"; do
@@ -281,17 +282,10 @@ aegis_forgejo_load_instance_mode() {
 		eval "instance_value=\$aegis_forgejo_instance_$instance_key
 			instance_origin=\${aegis_forgejo_source_$instance_key:-\$aegis_forgejo_instance_file}"
 		if [ -n "$instance_value" ]; then
-			if [ "$validate_mode" = defaults ]; then
-				case " $aegis_forgejo_core_keys " in
-					*" $instance_key "*) ;;
-					*) continue ;;
-				esac
-			elif [ "$validate_mode" = client ]; then
-				case " $aegis_forgejo_client_keys " in
-					*" $instance_key "*) ;;
-					*) continue ;;
-				esac
-			fi
+			case " ${validated_keys:-$instance_key} " in
+				*" $instance_key "*) ;;
+				*) continue ;;
+			esac
 			instance_fault=$(aegis_forgejo_value_fault \
 				"${instance_pair#*:}" "$instance_value")
 			instance_fault=${instance_fault:+$instance_fault: $instance_value}
@@ -313,13 +307,17 @@ aegis_forgejo_load_instance_mode() {
 }
 
 aegis_forgejo_load_instance() {
-	aegis_forgejo_load_instance_mode all
+	aegis_forgejo_load_instance_keys ''
 }
 
 aegis_forgejo_load_core_instance() {
-	aegis_forgejo_load_instance_mode defaults
+	aegis_forgejo_load_instance_keys "$aegis_forgejo_core_keys"
 }
 
 aegis_forgejo_load_client_instance() {
-	aegis_forgejo_load_instance_mode client
+	aegis_forgejo_load_instance_keys "$aegis_forgejo_client_keys"
+}
+
+aegis_forgejo_load_mirror_instance() {
+	aegis_forgejo_load_instance_keys "$aegis_forgejo_mirror_keys"
 }

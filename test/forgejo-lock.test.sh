@@ -106,6 +106,11 @@ test_mutating_commands_fail_when_locked() {
 		"$host/archive.tar.zst"
 	expect 'restore reports busy lock path' output_has \
 		"lock busy: $host_root/run/aegis-forgejo.lock"
+	expect_status 1 'mirror-sync --only exits 1 when lock is busy' \
+		with_lock_busy "$host_root/usr/local/bin/aegis-forgejo" mirror-sync \
+		--only widget
+	expect 'mirror-sync --only reports busy lock path' output_has \
+		"lock busy: $host_root/run/aegis-forgejo.lock"
 	expect_status 1 'remove.sh exits 1 when lock is busy' \
 		with_lock_busy sh "$forgejo_resources/remove.sh"
 	expect 'remove.sh reports busy lock path' output_has \
@@ -140,10 +145,14 @@ test_wait_lock_timeout_and_passed_fd() {
 		"$(($(date +%s) - started_at))" -ge 1
 	expect 'backup.sh lock timeout mentions timeout and lock path' output_has \
 		"lock wait timed out after 1s: $host_root/run/aegis-forgejo.lock"
+	expect_status 1 'mirror-sync.sh waits and exits 1 when lock stays busy' \
+		with_lock_busy "$host_root/usr/local/libexec/aegis-forgejo/mirror-sync.sh"
+	expect 'mirror-sync.sh lock timeout mentions timeout and lock path' output_has \
+		"lock wait timed out after 1s: $host_root/run/aegis-forgejo.lock"
 	if [ ! -s "$host_log" ] && [ "$(snapshot_host)" = "$snapshot_before" ]; then
-		pass 'locked backup.sh invokes no commands and changes no files'
+		pass 'locked timer jobs invoke no commands and change no files'
 	else
-		fail 'locked backup.sh invokes no commands and changes no files'
+		fail 'locked timer jobs invoke no commands and change no files'
 	fi
 
 	chmod 000 "$host_root/run/aegis-forgejo.lock" || exit 1

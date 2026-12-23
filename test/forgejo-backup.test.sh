@@ -375,7 +375,7 @@ EOF
 	expect_status 0 'aegis-forgejo backup succeeds with explicit message when id unchanged' \
 		aegis_forgejo backup
 	expect 'unchanged id success emits explicit result instead of empty output' \
-		output_has 'Backup unit succeeded: aegis-forgejo-backup.service'
+		output_has 'Unit succeeded: aegis-forgejo-backup.service'
 
 	set_stub start-status 1
 	set_stub next-invocation-id inv-124

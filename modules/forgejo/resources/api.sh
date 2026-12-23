@@ -201,6 +201,11 @@ aegis_forgejo_api_request() {
 	fi
 }
 
+aegis_forgejo_response_message() {
+	jq -r 'if type == "object" and (.message | type) == "string" then .message else empty end' \
+		"$1" 2>/dev/null || true
+}
+
 aegis_forgejo_check_api_credential() {
 	cred_admin=$1
 	cred_token_file=$2

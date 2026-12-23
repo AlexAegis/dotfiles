@@ -22,6 +22,7 @@ make_running_host() {
 		CARGO_REGISTRY=private NPM_SCOPE=@private "BACKUP_DIR=$host/backup"
 	aegis_forgejo configure >/dev/null || exit 1
 	run_job write-stamp.sh backup >/dev/null || exit 1
+	run_job write-stamp.sh mirror-sync >/dev/null || exit 1
 }
 
 make_named_host() {
@@ -35,6 +36,7 @@ make_named_host() {
 		CARGO_REGISTRY=private NPM_SCOPE=@private "BACKUP_DIR=$host/backup"
 	aegis_forgejo configure >/dev/null || exit 1
 	run_job write-stamp.sh backup >/dev/null || exit 1
+	run_job write-stamp.sh mirror-sync >/dev/null || exit 1
 }
 
 status_stdout=$scratch/status-stdout
@@ -65,11 +67,14 @@ valid: admin user forge-admin;\
 valid: api credential $host_root/etc/credstore.encrypted/aegis-forgejo-api;\
 valid: package owner packages;\
 valid: mirror owner mirrors;\
+valid: github credential $host_root/etc/credstore.encrypted/aegis-forgejo-github;\
 valid: archives $host/backup;\
 valid: installed files $host_root/usr/local/share/aegis-forgejo/manifest.sha256;\
 valid: unit forgejo.service;\
 valid: unit aegis-forgejo-backup.timer;\
-valid: stamp backup $host_root/var/lib/aegis-forgejo/backup.ok;"
+valid: stamp backup $host_root/var/lib/aegis-forgejo/backup.ok;\
+valid: unit aegis-forgejo-mirror-sync.timer;\
+valid: stamp mirror-sync $host_root/var/lib/aegis-forgejo/mirror-sync.ok;"
 }
 
 expect_only_fault() {
@@ -78,7 +83,7 @@ expect_only_fault() {
 	snapshot_before=$(snapshot_host)
 	expect_status_run 1 "status exits 1 for $fault_name"
 	if [ "$(grep -vc '^valid: ' "$status_stdout")" -eq 1 ] &&
-		[ "$(wc -l <"$status_stdout")" -eq 15 ] &&
+		[ "$(wc -l <"$status_stdout")" -eq 18 ] &&
 		grep -qxF -- "$fault_line" "$status_stdout"; then
 		pass "status reports only $fault_name"
 	else
@@ -109,11 +114,13 @@ test_named_host_valid() {
 test_unset_optional_keys() {
 	make_host unset-keys
 	set_stub service-active-status 0
+	seed_github_credential
 	write_instance_env ADMIN_NAME= ADMIN_EMAIL= PACKAGE_OWNER= \
 		MIRROR_OWNER= CARGO_REGISTRY= NPM_SCOPE= BACKUP_DIR=
 	expect_status 0 'configure succeeds while optional keys are unset' \
 		aegis_forgejo configure
 	run_job write-stamp.sh backup >/dev/null || exit 1
+	run_job write-stamp.sh mirror-sync >/dev/null || exit 1
 	expect_status_run 1 'status exits 1 while optional keys are unset'
 	if [ "$(grep -vc '^valid: ' "$status_stdout")" -eq 12 ] &&
 		grep -qxF 'not set: instance config ADMIN_NAME' "$status_stdout" &&
@@ -138,7 +145,8 @@ test_unset_optional_keys() {
 
 test_invalid_artifacts() {
 	make_named_host no-state-dir
-	rm -f -- "$host_root/var/lib/aegis-forgejo/backup.ok"
+	rm -f -- "$host_root/var/lib/aegis-forgejo/backup.ok" \
+		"$host_root/var/lib/aegis-forgejo/mirror-sync.ok"
 	rmdir "$host_root/var/lib/aegis-forgejo" || exit 1
 	snapshot_before=$(snapshot_host)
 	expect_status_run 1 'status exits 1 for missing state directory'
@@ -178,6 +186,11 @@ test_invalid_artifacts() {
 	rm -f -- "$host_root/var/lib/aegis-forgejo/backup.ok"
 	expect_only_fault 'missing backup stamp' \
 		"invalid: stamp backup $host_root/var/lib/aegis-forgejo/backup.ok"
+
+	make_named_host no-mirror-stamp
+	rm -f -- "$host_root/var/lib/aegis-forgejo/mirror-sync.ok"
+	expect_only_fault 'missing mirror sync stamp' \
+		"invalid: stamp mirror-sync $host_root/var/lib/aegis-forgejo/mirror-sync.ok"
 
 	make_named_host stale-backup-stamp
 	touch -d @1000000000 "$host_root/var/lib/aegis-forgejo/backup.ok" || exit 1
@@ -331,7 +344,7 @@ test_invalid_instance_config_marks_dependents_unknown() {
 	expect 'status prints instance validation error to stderr' grep -qF -- \
 		'HTTP_PORT must be a port between 1024 and 65535' "$status_stderr"
 	if [ "$(grep -vc '^valid: ' "$status_stdout")" -eq 8 ] &&
-		[ "$(wc -l <"$status_stdout")" -eq 15 ] &&
+		[ "$(wc -l <"$status_stdout")" -eq 18 ] &&
 		grep -qxF -- \
 			"invalid: instance config $host_root/etc/aegis-forgejo/instance.env" \
 			"$status_stdout" &&

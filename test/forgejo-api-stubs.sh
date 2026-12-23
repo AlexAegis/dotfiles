@@ -18,6 +18,7 @@ case $op in
 		[ "$(stub_value creds-encrypt-status 0)" -eq 0 ] || exit 1
 		plain=$(cat)
 		[ -n "$plain" ] || exit 1
+		[ "$(stub_value creds-encrypt-other 0)" -eq 0 ] || plain=other
 		printf 'ENC:%s:%s\n' "$cred_name" "$plain"
 		;;
 	decrypt)
@@ -56,7 +57,7 @@ while [ "$#" -gt 0 ]; do
 			has_config=1
 			shift 2
 			;;
-		-H | --header | --max-time | --noproxy | --write-out) shift 2 ;;
+		-H | --header | --max-time | --noproxy | --retry | --retry-max-time | --write-out) shift 2 ;;
 		-*) shift ;;
 		*)
 			url=$1
@@ -67,9 +68,78 @@ done
 case $url in
 	*/api/healthz) exit "$(stub_value curl-status 0)" ;;
 esac
-[ "$(stub_value api-transport-status 0)" -eq 0 ] || exit 28
+respond() {
+	[ -z "$out_file" ] || printf '%s\n' "$2" >"$out_file"
+	printf '%s' "$1"
+	exit 0
+}
+respond_page() {
+	page_query=${url#*\?}
+	page=$(printf '%s\n' "$page_query" | tr '&' '\n' | sed -n 's/^page=//p')
+	size=$(printf '%s\n' "$page_query" | tr '&' '\n' | sed -nE 's/^(per_page|limit)=//p')
+	respond 200 "$(jq -c --argjson page "$page" --argjson size "$size" \
+		'.[(($page - 1) * $size):($page * $size)]' "$stub_host/stubs/$1" \
+		2>/dev/null || printf '[]')"
+}
+respond_head() {
+	head_sha=$(jq -r --arg key "$2" '.[$key] // empty' "$stub_host/stubs/$1" 2>/dev/null)
+	[ -n "$head_sha" ] || respond 404 '{"message":"Branch not found"}'
+	respond 200 "$(jq -cn --arg field "$3" --arg head "$head_sha" \
+		'{commit: {($field): $head}}')"
+}
+set_mirror_head() {
+	[ -e "$stub_host/stubs/mirror-heads" ] || printf '{}\n' >"$stub_host/stubs/mirror-heads"
+	jq -c --arg name "$1" --slurpfile source "$stub_host/stubs/github-heads" \
+		'. + ($source[0] | with_entries(select(.key | startswith($name + ":"))))' \
+		"$stub_host/stubs/mirror-heads" >"$stub_host/stubs/mirror-heads.new" &&
+		mv "$stub_host/stubs/mirror-heads.new" "$stub_host/stubs/mirror-heads"
+}
 cfg_line=
 [ "$has_config" -ne 1 ] || cfg_line=$(cat)
+case $url in
+	https://api.github.com/*)
+		[ "$(stub_value github-transport-status 0)" -eq 0 ] || exit 28
+		path=/${url#https://api.github.com/}
+		printf '%s %s\n' "$method" "$path" >>"$stub_host/stubs/github-calls.log"
+		case $cfg_line in
+			*"Authorization: Bearer $(stub_value github-expected-token unset)\""*) ;;
+			*) respond 401 '{"message":"Bad credentials"}' ;;
+		esac
+		case $path in
+			/user) respond "$(stub_value github-user-code 200)" '{"login":"octo"}' ;;
+			/user/memberships/orgs\?*)
+				members_code=$(stub_value github-organizations-code 200)
+				[ "$members_code" = 200 ] ||
+					respond "$members_code" '{"message":"forbidden"}'
+				respond_page github-organizations
+				;;
+			/user/repos\?*)
+				repos_code=$(stub_value github-repos-code 200)
+				[ "$repos_code" = 200 ] || respond "$repos_code" '{"message":"failed"}'
+				case $path in
+					*"&page=$(stub_value github-repos-fail-page none)")
+						respond 502 'bad gateway'
+						;;
+				esac
+				if [ -f "$stub_host/stubs/github-repos-body" ]; then
+					respond 200 "$(cat "$stub_host/stubs/github-repos-body")"
+				fi
+				respond_page github-repositories
+				;;
+			/repos/octo/*/branches/*)
+				head_code=$(stub_value github-head-code 200)
+				[ "$head_code" = 200 ] || respond "$head_code" '{"message":"failed"}'
+				if [ -f "$stub_host/stubs/github-head-body" ]; then
+					respond 200 "$(cat "$stub_host/stubs/github-head-body")"
+				fi
+				head_path=${path#/repos/octo/}
+				respond_head github-heads "${head_path%%/*}:${head_path#*/branches/}" sha
+				;;
+		esac
+		respond 404 '{"message":"Not Found"}'
+		;;
+esac
+[ "$(stub_value api-transport-status 0)" -eq 0 ] || exit 28
 if [ -n "$data_file" ] && [ -f "$data_file" ]; then
 	cp "$data_file" "$stub_host/stubs/last-request-body"
 fi
@@ -94,6 +164,43 @@ case "$method:$path" in
 		body=$(stub_value api-user-body '{"login":"forge-admin","is_admin":true}')
 		[ -z "$out_file" ] || printf '%s\n' "$body" >"$out_file"
 		printf '%s' "$code"
+		;;
+	GET:/api/v1/orgs/*/repos\?*)
+		list_code=$(stub_value mirror-list-code 200)
+		if [ -f "$stub_host/stubs/mirror-list-fails-after-migrate" ] &&
+			[ -e "$stub_host/stubs/migrate-bodies" ]; then
+			list_code=500
+		fi
+		[ "$list_code" = 200 ] || respond "$list_code" '[]'
+		respond_page mirror-repositories
+		;;
+	POST:/api/v1/repos/migrate)
+		cat "$data_file" >>"$stub_host/stubs/migrate-bodies"
+		migrate_name=$(jq -r .repo_name "$data_file")
+		migrate_code=$(stub_value "migrate-code-$migrate_name" 201)
+		if [ "$migrate_code" != 201 ] &&
+			[ "$(stub_value migrate-lists-failed 0)" -eq 0 ]; then
+			respond "$migrate_code" "$(stub_value migrate-error '{"message":"failed"}')"
+		fi
+		[ "$(stub_value migrate-unlisted 0)" -eq 0 ] || respond 201 '{"id":1}'
+		jq -c --arg name "$migrate_name" \
+			'. + [{name: $name, mirror: true, mirror_interval: "8h0m0s"}]' \
+			"$stub_host/stubs/mirror-repositories" >"$stub_host/stubs/repositories.new" &&
+			mv "$stub_host/stubs/repositories.new" "$stub_host/stubs/mirror-repositories"
+		set_mirror_head "$migrate_name"
+		respond "$migrate_code" '{"id":1}'
+		;;
+	POST:/api/v1/repos/mirrors/*/mirror-sync)
+		sync_name=${path#/api/v1/repos/mirrors/}
+		sync_name=${sync_name%/mirror-sync}
+		[ "$(stub_value sync-updates-head 0)" -eq 0 ] || set_mirror_head "$sync_name"
+		respond "$(stub_value sync-code 200)" ''
+		;;
+	GET:/api/v1/repos/mirrors/*/branches/*)
+		head_code=$(stub_value mirror-head-code 200)
+		[ "$head_code" = 200 ] || respond "$head_code" '{"message":"failed"}'
+		head_path=${path#/api/v1/repos/mirrors/}
+		respond_head mirror-heads "${head_path%%/*}:${head_path#*/branches/}" id
 		;;
 	GET:/api/v1/orgs/*)
 		org=${path#/api/v1/orgs/}
