@@ -6,13 +6,17 @@ Shell aliases and helpers for [pont](https://github.com/AlexAegis/pont).
 
 - `pontupgrade`: runs `pont -p` to pull the dotfiles repository and update its
   submodules, then runs `pont -ox` to reinstall outdated installed modules. It
-  refuses to run as root.
+  stops at the first step that fails and refuses to run as root.
+- `PONT_UPGRADE_PRESET`: optional name of a preset, without the `+`. After
+  `pont -ox`, `pontupgrade` installs the missing modules of the preset and their
+  dependencies. An unknown name fails with status 1. A removed module comes back
+  at the next run while the preset contains it.
 - `PONT_POST_UPGRADE`: optional name of an executable on `PATH` (ASCII letters,
   digits, `.`, `_` and `-`, not starting with `-` and not `.` or `..`) that
-  `pontupgrade` runs after `pont -ox` succeeds. Its exit status becomes the
-  status of `pontupgrade`. An invalid name fails with status 1 before `pont -p`.
-  A valid name that resolves to no executable file on `PATH` (including shell
-  builtins) fails with status 1 after `pont -ox`.
+  `pontupgrade` runs last, after the other steps succeed. Its exit status becomes
+  the status of `pontupgrade`. An invalid name fails with status 1 before
+  `pont -p`. A valid name that resolves to no executable file on `PATH`
+  (including shell builtins) fails with status 1 after the other steps.
 
 ## Inspecting upgrades
 

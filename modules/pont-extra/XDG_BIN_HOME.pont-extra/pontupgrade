@@ -21,6 +21,18 @@ fi
 pont -p || exit $?
 pont -ox || exit $?
 
+if [ -n "${PONT_UPGRADE_PRESET:-}" ]; then
+	pont -P | awk '
+		$0 "" == ENVIRON["PONT_UPGRADE_PRESET"] { found = 1 }
+		END { exit !found }
+	' || {
+		printf 'pontupgrade: PONT_UPGRADE_PRESET preset not found: %s\n' \
+			"$PONT_UPGRADE_PRESET" >&2
+		exit 1
+	}
+	pont -bex "+$PONT_UPGRADE_PRESET" || exit $?
+fi
+
 if [ -n "${PONT_POST_UPGRADE:-}" ]; then
 	resolved=$(command -v -- "$PONT_POST_UPGRADE" 2>/dev/null) || resolved=
 	case "$resolved" in

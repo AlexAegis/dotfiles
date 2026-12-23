@@ -47,6 +47,18 @@ run_cmd_unset() {
 	env -i PATH="$tmp/bin:/usr/bin:/bin" HOME="$tmp" "$script"
 }
 
+run_cmd_with_preset() {
+	env -i PATH="$tmp/bin:/usr/bin:/bin" HOME="$tmp" \
+		PONT_UPGRADE_PRESET="$1" PONT_POST_UPGRADE=my-hook "$script"
+}
+
+stub_pont_with_presets() {
+	write_stub pont \
+		"printf 'pont %s\\n' \"\$*\" >>\"$log\"
+[ \"\$1\" != \"$1\" ] || exit 6
+[ \"\$1\" != -P ] || printf 'agent\\nai\\narch\\n'"
+}
+
 stub_uid 1000
 write_stub pont "printf 'pont %s\\n' \"\$*\" >>\"$log\""
 write_stub my-hook "printf 'hook\\n' >>\"$log\""
@@ -176,4 +188,47 @@ for sh_name in sh dash bash; do
 	done
 done
 
-printf 'ok: pontupgrade runs pull, reinstall and optional post-upgrade hook\n'
+write_stub my-hook "printf 'hook\\n' >>\"$log\""
+stub_pont_with_presets no-failure
+
+: >"$log"
+run_cmd_with_preset ai
+expected_preset='pont -p
+pont -ox
+pont -P
+pont -bex +ai
+hook'
+[ "$(cat "$log")" = "$expected_preset" ] ||
+	fail "unexpected execution with a preset: $(cat "$log")"
+
+: >"$log"
+run_cmd_with_preset ''
+[ "$(cat "$log")" = "$expected_all" ] ||
+	fail "unexpected execution with an empty preset: $(cat "$log")"
+
+two_lines='ai
+arch'
+for unknown in a arc aii +ai 'ai arch' "$two_lines" x/ai a. -v 'ai ? true'; do
+	: >"$log"
+	rc=0
+	err=$(run_cmd_with_preset "$unknown" 2>&1) || rc=$?
+	[ "$rc" -eq 1 ] || fail "unknown preset '$unknown' exited $rc instead of 1"
+	[ "$err" = "pontupgrade: PONT_UPGRADE_PRESET preset not found: $unknown" ] ||
+		fail "unknown preset '$unknown' error mismatch: $err"
+	[ "$(cat "$log")" = "$expected_pont_only
+pont -P" ] || fail "continued with unknown preset '$unknown': $(cat "$log")"
+done
+
+for step in -p -ox -bex; do
+	stub_pont_with_presets "$step"
+	: >"$log"
+	rc=0
+	run_cmd_with_preset ai || rc=$?
+	[ "$rc" -eq 6 ] || fail "expected exit 6 from pont $step, got $rc"
+	case "$(tail -n 1 "$log")" in
+		"pont $step"*) ;;
+		*) fail "continued after pont $step failure: $(cat "$log")" ;;
+	esac
+done
+
+printf 'ok: pontupgrade runs pull, reinstall, optional preset and post-upgrade hook\n'
