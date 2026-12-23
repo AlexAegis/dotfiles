@@ -141,6 +141,9 @@ start_source_instance() {
 	create_source_repository widget true filled
 	create_source_repository Gadget false filled
 	create_source_repository blank true empty
+	for extra_index in 1 2 3 4 5 6; do
+		create_source_repository "extra-$extra_index" true filled
+	done
 	push_ref widget main:refs/heads/topic/x
 	push_ref Gadget main:refs/heads/release/1
 	call_api PATCH /repos/octo/Gadget -o /dev/null \
@@ -240,14 +243,17 @@ test_create_and_repeat() {
 		Gadget
 	expect_status 0 'full mirror sync creates the remaining live mirrors' \
 		mirror_sync
+	expect 'full mirror sync announces each remaining repository' \
+		output_has 'Mirroring 8/8: '
 	expect 'full mirror sync reports equal totals' \
-		output_has 'GitHub repositories: 3, mirrors: 3'
+		output_has 'GitHub repositories: 9, mirrors: 9'
 	expect 'live mirrors are private pull mirrors' test \
 		"$(call_api GET '/orgs/mirrors/repos' |
-			jq 'length == 3 and all(.mirror and .private and .mirror_interval == "8h0m0s")')" = \
+			jq 'length == 9 and all(.mirror and .private and .mirror_interval == "8h0m0s")')" = \
 		true
 	expect_same_heads widget 'mirror of a private repository has every branch'
 	expect_same_heads Gadget 'mirror of a public repository has every branch'
+	expect_same_heads extra-6 'mirror from a parallel migration has every branch'
 	expect 'mirror serves the head of a default branch with a slash' test \
 		"$(call_api GET /repos/mirrors/Gadget/branches/release%2F1 |
 			jq -r .commit.id)" = \

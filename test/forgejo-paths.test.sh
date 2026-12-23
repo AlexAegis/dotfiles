@@ -32,9 +32,10 @@ value_of() {
 }
 
 mirror_overrides() {
-	printf '%s %s %s %s %s\n' "$(value_of "$1" page_size)" \
+	printf '%s %s %s %s %s %s\n' "$(value_of "$1" page_size)" \
 		"$(value_of "$1" github_api_url)" "$(value_of "$1" github_page_size)" \
-		"$(value_of "$1" migrate_service)" "$(value_of "$1" mirror_wait_seconds)"
+		"$(value_of "$1" migrate_service)" "$(value_of "$1" mirror_wait_seconds)" \
+		"$(value_of "$1" github_wait_seconds)"
 }
 
 test_non_root_honors_test_root() {
@@ -48,7 +49,8 @@ test_non_root_honors_test_root() {
 		AEGIS_FORGEJO_TEST_GITHUB_API_URL=http://127.0.0.1:4998 \
 		AEGIS_FORGEJO_TEST_GITHUB_PAGE_SIZE=3 \
 		AEGIS_FORGEJO_TEST_MIGRATE_SERVICE=git \
-		AEGIS_FORGEJO_TEST_MIRROR_WAIT_SECONDS=6) || exit 1
+		AEGIS_FORGEJO_TEST_MIRROR_WAIT_SECONDS=6 \
+		AEGIS_FORGEJO_TEST_GITHUB_WAIT_SECONDS=8) || exit 1
 	prefixed_paths=$(printf '%s\n' "$paths" | grep -E "$path_names" |
 		grep -v '^aegis_forgejo_root_dir=')
 	path_count=$(printf '%s\n' "$prefixed_paths" | grep -c . || true)
@@ -77,7 +79,7 @@ test_non_root_honors_test_root() {
 	expect 'non-root test root honors AEGIS_FORGEJO_TEST_API_URL' test \
 		"$(value_of "$paths" api_url_override)" = http://127.0.0.1:4999
 	expect 'non-root test root honors mirror sync overrides' test \
-		"$(mirror_overrides "$paths")" = '2 http://127.0.0.1:4998 3 git 6'
+		"$(mirror_overrides "$paths")" = '2 http://127.0.0.1:4998 3 git 6 8'
 }
 
 assert_real_paths() {
@@ -106,7 +108,7 @@ assert_real_paths() {
 		[ "$(value_of "$2" stamp_max_age_seconds)" = 129600 ] &&
 		[ "$(value_of "$2" api_timeout_seconds)" = 15 ] &&
 		[ "$(value_of "$2" api_url_override)" = '' ] &&
-		[ "$(mirror_overrides "$2")" = '50 https://api.github.com 100 github 300' ] &&
+		[ "$(mirror_overrides "$2")" = '50 https://api.github.com 100 github 300 300' ] &&
 		[ "$(value_of "$2" migrate_timeout_seconds)" = 3600 ] &&
 		! printf '%s\n' "$2" | grep -qF -- "$test_root"; then
 		pass "$1"
@@ -128,7 +130,8 @@ test_root_ignores_overrides() {
 		AEGIS_FORGEJO_TEST_GITHUB_API_URL=http://127.0.0.1:4998 \
 		AEGIS_FORGEJO_TEST_GITHUB_PAGE_SIZE=3 \
 		AEGIS_FORGEJO_TEST_MIGRATE_SERVICE=git \
-		AEGIS_FORGEJO_TEST_MIRROR_WAIT_SECONDS=6) || exit 1
+		AEGIS_FORGEJO_TEST_MIRROR_WAIT_SECONDS=6 \
+		AEGIS_FORGEJO_TEST_GITHUB_WAIT_SECONDS=8) || exit 1
 	expect 'stubbed id reports uid 0' test \
 		"$(value_of "$paths" effective_uid)" = 0
 	assert_real_paths \
@@ -146,7 +149,8 @@ test_non_root_without_test_root_uses_real_paths() {
 		AEGIS_FORGEJO_TEST_GITHUB_API_URL=http://127.0.0.1:4998 \
 		AEGIS_FORGEJO_TEST_GITHUB_PAGE_SIZE=3 \
 		AEGIS_FORGEJO_TEST_MIGRATE_SERVICE=git \
-		AEGIS_FORGEJO_TEST_MIRROR_WAIT_SECONDS=6) || exit 1
+		AEGIS_FORGEJO_TEST_MIRROR_WAIT_SECONDS=6 \
+		AEGIS_FORGEJO_TEST_GITHUB_WAIT_SECONDS=8) || exit 1
 	assert_real_paths \
 		'unset AEGIS_FORGEJO_TEST_ROOT keeps real paths and default overrides' "$paths"
 }

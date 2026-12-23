@@ -75,6 +75,7 @@ run_mirror_sync() {
 	run_in_host env "CREDENTIALS_DIRECTORY=$host/unit-creds" "TMPDIR=$host/tmp" \
 		AEGIS_FORGEJO_TEST_PAGE_SIZE=1 AEGIS_FORGEJO_TEST_GITHUB_PAGE_SIZE=1 \
 		"AEGIS_FORGEJO_TEST_MIRROR_WAIT_SECONDS=${mirror_wait_seconds:-1}" \
+		"AEGIS_FORGEJO_TEST_GITHUB_WAIT_SECONDS=${github_wait_seconds:-0}" \
 		"$host_root/usr/local/libexec/aegis-forgejo/mirror-sync.sh" "$@"
 }
 

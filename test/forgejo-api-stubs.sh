@@ -94,6 +94,22 @@ set_mirror_head() {
 		"$stub_host/stubs/mirror-heads" >"$stub_host/stubs/mirror-heads.new" &&
 		mv "$stub_host/stubs/mirror-heads.new" "$stub_host/stubs/mirror-heads"
 }
+meet_other_migrations() {
+	expected_count=$(stub_value parallel-migrations 0)
+	[ "$expected_count" -gt 0 ] || return 0
+	meeting=$stub_host/stubs/$1
+	mkdir -p "$meeting/$2"
+	meeting_deadline=$(($(date +%s) + 10))
+	until present_count=$(find "$meeting" -mindepth 1 | wc -l) &&
+		printf '%s\n' "$present_count" >>"$meeting-counts" &&
+		{ [ "$present_count" -ge "$expected_count" ] || [ -e "$meeting-met" ]; }; do
+		[ "$(date +%s)" -lt "$meeting_deadline" ] || break
+		/usr/bin/env PATH=/usr/bin:/bin sleep 0.05
+	done
+	: >"$meeting-met"
+	/usr/bin/env PATH=/usr/bin:/bin sleep 0.3
+	rmdir "$meeting/$2"
+}
 cfg_line=
 [ "$has_config" -ne 1 ] || cfg_line=$(cat)
 case $url in
@@ -177,10 +193,22 @@ case "$method:$path" in
 	POST:/api/v1/repos/migrate)
 		cat "$data_file" >>"$stub_host/stubs/migrate-bodies"
 		migrate_name=$(jq -r .repo_name "$data_file")
+		output_file=$(stub_value migrate-output-file '')
+		[ -z "$output_file" ] ||
+			cp -- "$output_file" "$stub_host/stubs/output-at-migration"
+		meet_other_migrations started-migrations "$migrate_name"
+		/usr/bin/env PATH=/usr/bin:/bin sleep "$(stub_value migrate-seconds 0)"
+		exec 8>>"$stub_host/stubs/migrate-lock"
+		flock 8
 		migrate_code=$(stub_value "migrate-code-$migrate_name" 201)
 		if [ "$migrate_code" != 201 ] &&
 			[ "$(stub_value migrate-lists-failed 0)" -eq 0 ]; then
-			respond "$migrate_code" "$(stub_value migrate-error '{"message":"failed"}')"
+			stub_value "migrate-error-$migrate_name" \
+				"$(stub_value migrate-error '{"message":"failed"}')" >"$out_file"
+			flock -u 8
+			meet_other_migrations answered-migrations "$migrate_name"
+			printf '%s' "$migrate_code"
+			exit 0
 		fi
 		[ "$(stub_value migrate-unlisted 0)" -eq 0 ] || respond 201 '{"id":1}'
 		jq -c --arg name "$migrate_name" \

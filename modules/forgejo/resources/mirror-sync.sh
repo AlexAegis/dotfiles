@@ -11,6 +11,7 @@ aegis_forgejo_library_dir=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 
 quiet_seconds=43200
 page_limit=100
+parallel_migrations=4
 commit_pattern='\A[0-9a-f]{40}(?:[0-9a-f]{24})?\z'
 only_name=
 credential_source=unit
@@ -135,6 +136,7 @@ list_forgejo_repositories() {
 }
 
 migrate_repository() {
+	migrate_started=$(date +%s)
 	jq -n --arg name "$1" --arg clone_url "$2" --arg owner "$mirror_owner" \
 		--arg service "$aegis_forgejo_migrate_service" \
 		--rawfile token "$github_token_file" '{
@@ -148,15 +150,49 @@ migrate_repository() {
 		aegis_forgejo_api_request POST /api/v1/repos/migrate \
 			"$api_token_file" "$request_file" "$response_file"
 	) || migrate_code=000
+	migrate_seconds=$(($(date +%s) - migrate_started))
 	if [ "$migrate_code" = 201 ]; then
-		printf 'Created mirror: %s/%s\n' "$mirror_owner" "$1"
+		printf 'Created mirror: %s/%s (%ss)\n' "$mirror_owner" "$1" \
+			"$migrate_seconds"
 		return 0
 	fi
 	migrate_message=$(aegis_forgejo_response_message "$response_file")
 	if printf '%s\n' "$migrate_message" | grep -qF -f "$github_token_file"; then
 		migrate_message='message withheld: contains the GitHub token'
 	fi
-	add_fault "cannot mirror $1 (HTTP $migrate_code)${migrate_message:+: $migrate_message}"
+	add_fault \
+		"cannot mirror $1 after ${migrate_seconds}s (HTTP $migrate_code)${migrate_message:+: $migrate_message}"
+}
+
+run_migrate_worker() {
+	request_file=$sync_scratch/request-$1
+	response_file=$sync_scratch/response-$1
+	fault_count=0
+	missing_index=0
+	while read -r repository_name clone_url; do
+		missing_index=$((missing_index + 1))
+		(set -C && : >"$sync_scratch/claim-$missing_index") 2>/dev/null || continue
+		printf 'Mirroring %s/%s: %s\n' "$missing_index" "$missing_count" \
+			"$repository_name"
+		migrate_repository "$repository_name" "$clone_url"
+	done <"$missing_mirrors"
+	[ "$fault_count" -eq 0 ]
+}
+
+migrate_missing_mirrors() {
+	missing_count=$(wc -l <"$missing_mirrors")
+	worker_index=1
+	worker_pids=
+	while [ "$worker_index" -lt "$parallel_migrations" ] &&
+		[ "$worker_index" -lt "$missing_count" ]; do
+		run_migrate_worker "$worker_index" &
+		worker_pids="$worker_pids $!"
+		worker_index=$((worker_index + 1))
+	done
+	(run_migrate_worker "$worker_index") || fault_count=$((fault_count + 1))
+	for worker_pid in $worker_pids; do
+		wait "$worker_pid" || fault_count=$((fault_count + 1))
+	done
 }
 
 list_missing_mirrors() {
@@ -222,6 +258,22 @@ request_syncs() {
 	done <"$1"
 }
 
+check_github_credential() {
+	github_state=$(aegis_forgejo_check_github_credential \
+		"$github_token_file" "$response_file" "$credential_source")
+}
+
+wait_for_github() {
+	[ "$github_state" = unknown ] || return 0
+	printf 'Waiting for GitHub\n'
+	github_deadline=$(($(date +%s) + aegis_forgejo_github_wait_seconds))
+	while [ "$github_state" = unknown ] &&
+		[ "$(date +%s)" -lt "$github_deadline" ]; do
+		sleep 5
+		check_github_credential
+	done
+}
+
 [ -n "$only_name" ] || aegis_forgejo_wait_lock || exit 1
 aegis_forgejo_load_mirror_instance || exit 1
 admin_name=$(aegis_forgejo_require_instance_value ADMIN_NAME) || exit 1
@@ -232,8 +284,8 @@ api_state=$(aegis_forgejo_check_api_credential "$admin_name" \
 	"$api_token_file" "$response_file" "$credential_source")
 [ "$api_state" = valid ] ||
 	aegis_forgejo_fail "API credential is $api_state: $aegis_forgejo_api_cred_file"
-github_state=$(aegis_forgejo_check_github_credential \
-	"$github_token_file" "$response_file" "$credential_source")
+check_github_credential
+[ -n "$only_name" ] || wait_for_github
 [ "$github_state" = valid ] ||
 	aegis_forgejo_fail \
 		"GitHub credential is $github_state: $aegis_forgejo_github_cred_file"
@@ -254,9 +306,7 @@ list_forgejo_repositories ||
 
 list_missing_mirrors
 if [ -s "$missing_mirrors" ]; then
-	while read -r repository_name clone_url; do
-		migrate_repository "$repository_name" "$clone_url"
-	done <"$missing_mirrors"
+	migrate_missing_mirrors
 	list_forgejo_repositories ||
 		aegis_forgejo_fail "cannot read Forgejo repositories of $mirror_owner"
 	list_missing_mirrors
@@ -296,6 +346,7 @@ jq -r --slurpfile github "$github_repositories" \
 	select($now - .pushed > $quiet) |
 	"\($mirror) \(.full_name) \(.branch)"' \
 	"$forgejo_repositories" >"$candidates"
+printf 'Comparing mirrors: %s\n' "$(wc -l <"$candidates")"
 read_source_heads "$candidates" "$source_heads"
 list_lagging_mirrors "$source_heads" "$lagging"
 if [ -s "$lagging" ]; then

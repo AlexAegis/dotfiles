@@ -35,6 +35,11 @@ test_creates_missing_mirrors_across_pages() {
 			"$host/stubs/migrate-bodies")" = "${stub_secret}-github-token"
 	expect 'mirror sync names a created mirror' \
 		output_has 'Created mirror: mirrors/Gadget'
+	expect 'mirror sync numbers the missing repositories' test \
+		"$(grep -cE '^Mirroring [1-3]/3: ([.]github|Gadget|widget)$' \
+			"$command_output")" -eq 3
+	expect 'mirror sync announces the comparison' \
+		output_has 'Comparing mirrors: 3'
 	expect 'mirror sync reports a mirror whose source is gone' \
 		output_has 'Source gone: mirrors/retired'
 	expect 'mirror sync matches names without regard to case' \
@@ -169,6 +174,32 @@ test_credential_checks() {
 		output_has 'API credential is invalid: '
 	expect 'credential failures send no migrate request' api_not_called migrate
 
+	make_mirror_host late-github
+	add_github_repository widget "$two_days" aaa1
+	set_stub github-transport-status 1
+	write_stub "$host_bin/sleep" <<'EOF'
+[ "$(grep -c '^sleep ' "$stub_host/commands.log")" -lt 2 ] ||
+	rm -f -- "$stub_host/stubs/github-transport-status"
+EOF
+	github_wait_seconds=60
+	expect_status 0 'mirror sync waits until GitHub answers' run_mirror_sync
+	expect 'wait for GitHub is announced once' test \
+		"$(grep -c '^Waiting for GitHub$' "$command_output")" -eq 1
+	expect 'wait for GitHub ends with its first answer' test \
+		"$(grep -c '^sleep ' "$host_log")" -eq 2
+	: >"$host_log"
+	set_stub github-expected-token other
+	expect_status 1 'mirror sync does not wait after a rejected credential' \
+		run_mirror_sync
+	expect 'rejected credential causes no wait' not_logged_regex '^sleep '
+	github_wait_seconds=5
+	set_stub github-transport-status 1
+	expect_status 1 'mirror sync stops when GitHub returns and rejects the token' \
+		run_mirror_sync
+	expect 'wait for GitHub ends with a rejection' test \
+		"$(grep -c '^sleep ' "$host_log")" -eq 2
+	github_wait_seconds=0
+
 	make_mirror_host unit-source
 	expect_status 1 'full mirror sync fails without unit credentials' \
 		run_job mirror-sync.sh
@@ -211,8 +242,8 @@ test_reported_faults() {
 		output_has 'not a mirror: mirrors/occupied'
 	expect 'incomplete migration is reported despite a recent push' \
 		output_has 'behind: mirrors/killed (incomplete migration)'
-	expect 'failed migration prints the Forgejo message' output_has \
-		'cannot mirror rejected (HTTP 422): Migration failed: no access'
+	expect 'failed migration prints the Forgejo message' \
+		output_has '(HTTP 422): Migration failed: no access'
 	expect 'failed migration is reported as missing mirror' \
 		output_has 'missing mirror: mirrors/rejected'
 	expect 'failed migration does not stop later repositories' \
