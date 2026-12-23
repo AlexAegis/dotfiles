@@ -339,7 +339,8 @@ The `image` step of the setup builds the first
 sudo /usr/local/libexec/aegis-runner/build-base-image.sh
 ```
 
-Pass `--force` to rebuild an image younger than 25 days. The build takes
+Pass `--force` to rebuild an image younger than 25 days, such as after a change
+of `provision-guest.sh` or `aegis-runner-guest.sh`. The build takes
 approximately 4 to 5 minutes. It prints stages `[1/7]` to `[7/7]` with the
 time, the milestones of the guest provisioning and a line every 30 s while the
 guest is quiet. On a terminal, `curl` and `qemu-img` also show their progress.
@@ -360,6 +361,8 @@ guest is quiet. On a terminal, `curl` and `qemu-img` also show their progress.
   egress stays under `firewall.nft`.
 - Installs Git from `ppa:git-core/ppa` in the guest and fails the build when
   its version is below 2.56.
+- Replaces the uutils coreutils of the guest with the GNU ones and fails the
+  build when `timeout --version` does not name them.
 - Replaces `base.qcow2` atomically only after QEMU exits `0` and the guest
   serial console emits `AEGIS_PROVISION_OK`.
 

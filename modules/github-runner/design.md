@@ -334,6 +334,10 @@ the Ubuntu 26.04 cloud image, latest `actions/runner` Linux x64 tarball and
 `passt --runas aegis-runner-vm`, verifies `AEGIS_PROVISION_OK` on the serial
 console and compacts with `qemu-img convert -O qcow2 -c` before atomic rename.
 
+The guest script replaces the uutils coreutils of Ubuntu 26.04 with the GNU
+ones. The `timeout` of uutils sends the `SIGKILL` of `-k` only to the command,
+not to its process group, so a child that ignores `SIGTERM` keeps running.
+
 On each ephemeral job boot, `resources/aegis-runner-guest.sh` optionally grows
 the root filesystem when `AEGIS_VM_DISK_GIB > 40`, mounts
 `/dev/disk/by-label/AEGISJIT` read-only, reads `jitconfig`, unmounts it and

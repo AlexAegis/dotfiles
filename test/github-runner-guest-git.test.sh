@@ -27,6 +27,8 @@ gh_fi_line=$(awk '/if ! apt-cache show gh/ { s=1 } s && /^fi$/ { print NR; exit 
 upd_line=$(awk -v after="${gh_fi_line:-0}" 'NR > after && /^apt-get update -qq$/ { print NR; exit }' "$provision")
 git_pkg_line=$(awk -v after="${upd_line:-0}" 'NR > after && /^[[:space:]]*git[[:space:]]*\\?$/ { print NR; exit }' "$provision")
 ver_line=$(awk '/^git_ver=/ { print NR; exit }' "$provision")
+coreutils_pkg_line=$(line_of '^[[:space:]]*coreutils-from-gnu coreutils-from-uutils-$' "$provision")
+coreutils_ver_line=$(line_of '^coreutils_ver=' "$provision")
 
 if [ -n "$spc_line" ] && [ -n "$ppa_line" ] && [ -n "$gh_fi_line" ] && [ -n "$upd_line" ] && [ -n "$git_pkg_line" ] &&
 	[ "$spc_line" -lt "$ppa_line" ] && [ "$ppa_line" -lt "$upd_line" ] && [ "$gh_fi_line" -lt "$upd_line" ] && [ "$upd_line" -lt "$git_pkg_line" ]; then
@@ -42,56 +44,88 @@ else
 	fail "provision-guest missing AEGIS_STAGE milestones or checks Git before its install"
 fi
 
-bin="$tmp/bin"
-mkdir -p "$bin" || exit 1
+if [ -n "$upd_line" ] && [ -n "$coreutils_pkg_line" ] && [ -n "$coreutils_ver_line" ] &&
+	[ "$upd_line" -lt "$coreutils_pkg_line" ] && [ "$coreutils_pkg_line" -lt "$coreutils_ver_line" ] &&
+	[ "$(sed -n "$((coreutils_pkg_line - 1))p" "$provision")" = "apt-get install -y -qq --allow-remove-essential \\" ]; then
+	pass "provision-guest replaces the uutils coreutils after apt-get update and checks them after the install"
+else
+	fail "provision-guest does not replace the uutils coreutils or checks them before the install"
+fi
+
+mkdir -p "$tmp/bin" || exit 1
+bin=$(cd "$tmp/bin" && pwd) || exit 1
+for program in awk sed sh sort; do
+	ln -s "$(command -v "$program")" "$bin/$program" || exit 1
+done
 cat <<'EOF' >"$bin/git"
 #!/bin/sh
-[ -z "${TEST_GIT_VERSION:-}" ] || printf 'git version %s\n' "$TEST_GIT_VERSION"
+[ -z "${TEST_VERSION:-}" ] || printf 'git version %s\n' "$TEST_VERSION"
 EOF
-compare_with=dpkg
-if ! command -v dpkg >/dev/null 2>&1; then
+cat <<'EOF' >"$bin/timeout"
+#!/bin/sh
+[ -z "${TEST_VERSION:-}" ] || printf '%s\nSecond line\n' "$TEST_VERSION"
+EOF
+chmod +x "$bin/git" "$bin/timeout" || exit 1
+if dpkg_path=$(command -v dpkg); then
+	compare_with=dpkg
+	ln -s "$dpkg_path" "$bin/dpkg" || exit 1
+else
 	compare_with='sort -V stand-in for dpkg'
 	cat <<'EOF' >"$bin/dpkg"
 #!/bin/sh
 [ "$1" = --compare-versions ] && [ "$3" = ge ] || exit 2
 [ "$(printf '%s\n%s\n' "$2" "$4" | sort -V | sed -n 1p)" = "$4" ]
 EOF
+	chmod +x "$bin/dpkg" || exit 1
 fi
-chmod +x "$bin"/* || exit 1
 
-check="$tmp/git-check.sh"
-{
-	cat <<'EOF'
+write_check() {
+	awk -v first="$1" -v last="$2" '
+		index($0, first) == 1 { inside = 1 }
+		inside { block = block $0 "\n" }
+		inside && index($0, last) == 1 { printf "%s", block; exit }
+	' "$provision" | sed -e 's|/usr/bin/git |git |g' -e 's|/usr/bin/timeout |timeout |g' >"$tmp/block.sh"
+	if grep -F / "$tmp/block.sh"; then
+		printf 'FAIL: the check from %s names a path without a stand-in\n' "$1"
+		exit 1
+	fi
+	{
+		cat <<'EOF'
 set -eu
 log_stage() {
 	printf 'AEGIS_STAGE: %s\n' "$*"
 }
 EOF
-	awk '/^git_ver=/ { s = 1 } s { print } s && /^log_stage "verified Git/ { exit }' "$provision" |
-		sed "s|/usr/bin/git|$bin/git|"
-} >"$check"
-
-run_check() {
-	env PATH="$bin:$PATH" TEST_GIT_VERSION="$1" sh "$check" >"$tmp/check.out" 2>&1
+		cat "$tmp/block.sh"
+	} >"$tmp/check.sh"
 }
 
 check_case() {
-	cc_version="$1"
-	cc_status="$2"
-	cc_line="$3"
-	run_check "$cc_version"
+	cc_subject="$1"
+	cc_version="$2"
+	cc_status="$3"
+	cc_line="$4"
+	(cd "$tmp" && env PATH="$bin" TEST_VERSION="$cc_version" sh ./check.sh) >"$tmp/check.out" 2>&1
 	cc_rc=$?
-	if [ "$cc_rc" -eq "$cc_status" ] && grep -Fxq "$cc_line" "$tmp/check.out"; then
-		pass "Git check with version '${cc_version:-none}' exits $cc_status ($compare_with)"
+	if [ "$cc_rc" -eq "$cc_status" ] && grep -Fxq "$cc_line" "$tmp/check.out" &&
+		! grep -Fq 'Second line' "$tmp/check.out"; then
+		pass "$cc_subject check with version '${cc_version:-none}' exits $cc_status"
 	else
-		fail "Git check with version '${cc_version:-none}' exited $cc_rc: $(cat "$tmp/check.out")"
+		fail "$cc_subject check with version '${cc_version:-none}' exited $cc_rc: $(cat "$tmp/check.out")"
 	fi
 }
 
-check_case 2.53.0 1 'AEGIS_STAGE: failed: expected Git >= 2.56, got 2.53.0'
-check_case '' 1 'AEGIS_STAGE: failed: expected Git >= 2.56, got unknown'
-check_case 2.56.1 0 'AEGIS_STAGE: verified Git 2.56.1'
-check_case 2.100.0 0 'AEGIS_STAGE: verified Git 2.100.0'
+write_check 'git_ver=' 'log_stage "verified Git'
+check_case "Git ($compare_with)" 2.53.0 1 'AEGIS_STAGE: failed: expected Git >= 2.56, got 2.53.0'
+check_case "Git ($compare_with)" '' 1 'AEGIS_STAGE: failed: expected Git >= 2.56, got unknown'
+check_case "Git ($compare_with)" 2.56.1 0 'AEGIS_STAGE: verified Git 2.56.1'
+check_case "Git ($compare_with)" 2.100.0 0 'AEGIS_STAGE: verified Git 2.100.0'
+
+write_check 'coreutils_ver=' "log_stage \"verified \$coreutils_ver"
+check_case coreutils 'timeout (uutils coreutils) 0.8.0' 1 \
+	'AEGIS_STAGE: failed: expected GNU coreutils, got timeout (uutils coreutils) 0.8.0'
+check_case coreutils '' 1 'AEGIS_STAGE: failed: expected GNU coreutils, got unknown'
+check_case coreutils 'timeout (GNU coreutils) 9.7' 0 'AEGIS_STAGE: verified timeout (GNU coreutils) 9.7'
 
 [ "$failures" -eq 0 ] || {
 	printf '%s test(s) failed\n' "$failures"

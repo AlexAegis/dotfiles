@@ -98,6 +98,19 @@ if [ -z "$git_ver" ] || ! dpkg --compare-versions "$git_ver" ge 2.56; then
 fi
 log_stage "verified Git $git_ver"
 
+apt-get install -y -qq --allow-remove-essential \
+	coreutils-from-gnu coreutils-from-uutils-
+coreutils_ver=$(/usr/bin/timeout --version | sed -n 1p)
+case "$coreutils_ver" in
+	*'GNU coreutils'*) ;;
+	*)
+		log_stage "failed: expected GNU coreutils, got ${coreutils_ver:-unknown}"
+		printf 'provision-guest: expected GNU coreutils, got %s\n' "${coreutils_ver:-unknown}" >&2
+		exit 1
+		;;
+esac
+log_stage "verified $coreutils_ver"
+
 log_stage 'installing rustup toolchain'
 install -m 0755 "$cidata/rustup-init" /tmp/rustup-init
 runuser -u runner -- env HOME=/home/runner USER=runner \
