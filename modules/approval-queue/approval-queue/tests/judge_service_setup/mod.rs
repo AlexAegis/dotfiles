@@ -93,7 +93,7 @@ impl Queue {
         scope: &'scope Scope<'scope, '_>,
         request: &Value,
         no_list_grace: Duration,
-        at_clock_read: impl Fn(&Self) + Send + 'scope,
+        at_clock_read: impl Fn(u64) + Send + 'scope,
     ) -> Hook<'scope> {
         self.serve_with_limits(
             scope,
@@ -110,7 +110,7 @@ impl Queue {
         scope: &'scope Scope<'scope, '_>,
         request: &Value,
         no_list_grace: Duration,
-        at_clock_read: impl Fn(&Self) + Send + 'scope,
+        at_clock_read: impl Fn(u64) + Send + 'scope,
         poll_interval: Duration,
         longest_wait: Duration,
     ) -> Hook<'scope> {
@@ -125,8 +125,8 @@ impl Queue {
                 no_list_grace,
             };
             let clock = || {
-                at_clock_read(self);
                 let wall_millis = self.clock.load(Ordering::SeqCst);
+                at_clock_read(wall_millis);
                 ClockReading {
                     wall_millis,
                     steady_millis: wall_millis - START,

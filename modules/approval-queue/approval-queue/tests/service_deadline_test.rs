@@ -156,10 +156,8 @@ fn should_send_the_answer_of_the_owner_at_11_seconds_without_auto_answer() {
 fn should_send_the_answer_of_the_owner_stored_between_the_last_poll_and_the_link_of_the_deadline() {
     let queue = Queue::new();
     let answered = AtomicBool::new(false);
-    let answer_at_the_deadline = |queue: &Queue| {
-        if queue.clock.load(Ordering::SeqCst) >= START + VERDICT_AFTER + 12_500
-            && !answered.swap(true, Ordering::SeqCst)
-        {
+    let answer_at_the_deadline = |wall_millis| {
+        if wall_millis >= START + VERDICT_AFTER + 12_500 && !answered.swap(true, Ordering::SeqCst) {
             let id = queue.folder.waiting_ids().unwrap().remove(0);
             queue.folder.answer(&id, &Answer::ALLOW).unwrap();
         }
