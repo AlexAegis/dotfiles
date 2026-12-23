@@ -360,46 +360,26 @@ EOF
 		"$(find "$host_root/var/lib/aegis-forgejo" -maxdepth 1 -type f | wc -l)" \
 		-eq 1
 
-	set_stub next-invocation-id inv-123
-	set_stub journal-output 'Created backup: /var/backups/forgejo-test.tar.zst'
-	expect_status 0 'aegis-forgejo backup starts backup unit and prints log' \
+	set_stub unit-output 'Created backup: /var/backups/forgejo-test.tar.zst'
+	expect_status 0 'aegis-forgejo backup starts backup unit' \
 		aegis_forgejo backup
-	expect 'aegis-forgejo backup invokes systemctl start on backup unit' \
-		logged 'systemctl start aegis-forgejo-backup.service'
-	expect 'aegis-forgejo backup prints invocation journal output' \
+	expect 'aegis-forgejo backup follows the output of the backup unit' \
+		logged 'systemctl start --verbose aegis-forgejo-backup.service'
+	expect 'aegis-forgejo backup prints the output of the backup unit' \
 		output_has 'Created backup: /var/backups/forgejo-test.tar.zst'
-
-	rm -f -- "$host/stubs/next-invocation-id"
-	set_stub invocation-id inv-123
-	set_stub journal-output 'Created backup: /var/backups/old.tar.zst'
-	expect_status 0 'aegis-forgejo backup succeeds with explicit message when id unchanged' \
-		aegis_forgejo backup
-	expect 'unchanged id success emits explicit result instead of empty output' \
+	expect 'aegis-forgejo backup prints an explicit result' \
 		output_has 'Unit succeeded: aegis-forgejo-backup.service'
 
 	set_stub start-status 1
-	set_stub next-invocation-id inv-124
-	set_stub journal-output 'aegis-forgejo: BACKUP_DIR is not set'
+	set_stub unit-output 'aegis-forgejo: BACKUP_DIR is not set'
 	expect_status 1 'aegis-forgejo backup exits 1 when backup unit fails' \
 		aegis_forgejo backup
-	expect 'aegis-forgejo backup prints failure journal output' \
+	expect 'failed aegis-forgejo backup prints the output of the backup unit' \
 		output_has 'aegis-forgejo: BACKUP_DIR is not set'
-
-	rm -f -- "$host/stubs/next-invocation-id"
-	set_stub invocation-id inv-123
-	set_stub journal-output 'Created backup: /var/backups/stale-old-run.tar.zst'
-	expect_status 1 'aegis-forgejo backup exits 1 when start fails before new run' \
-		aegis_forgejo backup
-	expect 'stale InvocationID does not print previous run log' \
-		output_lacks 'stale-old-run'
-
-	set_stub show-fail-once 1
-	set_stub invocation-id inv-123
-	set_stub journal-output 'OLD JOURNAL ENTRY'
-	expect_status 1 'aegis-forgejo backup exits 1 when initial InvocationID lookup fails' \
-		aegis_forgejo backup
-	expect 'failed initial lookup never prints previous InvocationID log' \
-		output_lacks 'OLD JOURNAL ENTRY'
+	expect 'failed aegis-forgejo backup names its unit' \
+		output_has 'unit failed: aegis-forgejo-backup.service'
+	expect 'failed aegis-forgejo backup reports no success' \
+		output_lacks 'Unit succeeded'
 }
 
 test_backup_validates_before_stopping_service

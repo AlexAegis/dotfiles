@@ -177,22 +177,20 @@ test_existing_credential_states() {
 test_dispatcher() {
 	make_mirror_host dispatcher
 	set_stub check-lock-on-start 1
-	set_stub next-invocation-id inv-mirror
-	set_stub journal-output 'GitHub repositories: 3, mirrors: 3'
+	set_stub unit-output 'GitHub repositories: 3, mirrors: 3'
 	expect_status 0 'aegis-forgejo mirror-sync starts its unit' \
 		aegis_forgejo mirror-sync
-	expect 'mirror-sync starts aegis-forgejo-mirror-sync.service' \
-		logged 'systemctl start aegis-forgejo-mirror-sync.service'
+	expect 'mirror-sync follows the output of aegis-forgejo-mirror-sync.service' \
+		logged 'systemctl start --verbose aegis-forgejo-mirror-sync.service'
 	expect 'mirror-sync leaves the lock free for its unit' \
 		logged 'lock-free-on-start'
-	expect 'mirror-sync prints the journal of its run' \
+	expect 'mirror-sync prints the output of its unit' \
 		output_has 'GitHub repositories: 3, mirrors: 3'
 	set_stub start-status 1
-	set_stub next-invocation-id inv-mirror-2
-	set_stub journal-output 'aegis-forgejo: behind: mirrors/widget'
+	set_stub unit-output 'aegis-forgejo: behind: mirrors/widget'
 	expect_status 1 'aegis-forgejo mirror-sync exits 1 when its unit fails' \
 		aegis_forgejo mirror-sync
-	expect 'failed mirror-sync prints the journal of its run' \
+	expect 'failed mirror-sync prints the output of its unit' \
 		output_has 'behind: mirrors/widget'
 	expect 'failed mirror-sync names its unit' \
 		output_has 'unit failed: aegis-forgejo-mirror-sync.service'
@@ -239,6 +237,13 @@ test_only_one_repository() {
 	expect '--only reads credentials from the credential store' \
 		grep -q '^systemd-creds decrypt --name=forgejo-github ' "$host_log"
 	expect '--only starts no unit' not_logged_regex '^systemctl start '
+	: >"$host_log"
+	set_stub github-transport-status 1
+	expect_status 1 'mirror-sync --only fails at once without GitHub' \
+		run_in_host env AEGIS_FORGEJO_TEST_GITHUB_WAIT_SECONDS=60 \
+		"$host_root/usr/local/bin/aegis-forgejo" mirror-sync --only widget
+	expect '--only does not wait for GitHub' not_logged_regex '^sleep '
+	rm -f -- "$host/stubs/github-transport-status"
 	expect_status 1 'mirror-sync --only refuses an unknown repository' \
 		aegis_forgejo mirror-sync --only absent
 	expect 'unknown repository is named' \

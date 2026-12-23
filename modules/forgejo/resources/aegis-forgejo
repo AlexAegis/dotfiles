@@ -42,43 +42,8 @@ check_configuration() {
 }
 
 run_unit() {
-	job_unit=$1
-	prev_id_ok=0
-	if prev_invocation_id=$(systemctl show -p InvocationID --value \
-		"$job_unit" 2>/dev/null); then
-		prev_id_ok=1
-	else
-		prev_invocation_id=
-	fi
-	unit_status=0
-	systemctl start "$job_unit" || unit_status=$?
-	invocation_id=
-	new_id_ok=0
-	if [ "$prev_id_ok" -eq 1 ] &&
-		invocation_id=$(systemctl show -p InvocationID --value \
-			"$job_unit" 2>/dev/null) &&
-		[ -n "$invocation_id" ] &&
-		[ "$invocation_id" != "$prev_invocation_id" ]; then
-		new_id_ok=1
-	fi
-	if [ "$unit_status" -eq 0 ]; then
-		journal_output=
-		if [ "$new_id_ok" -eq 1 ]; then
-			journal_output=$(journalctl "_SYSTEMD_INVOCATION_ID=$invocation_id" \
-				--no-pager -o cat || true)
-		fi
-		if [ -n "$journal_output" ]; then
-			printf '%s\n' "$journal_output"
-		else
-			printf 'Unit succeeded: %s\n' "$job_unit"
-		fi
-		return 0
-	fi
-	if [ "$new_id_ok" -eq 1 ]; then
-		journalctl "_SYSTEMD_INVOCATION_ID=$invocation_id" \
-			--no-pager -o cat >&2 || true
-	fi
-	aegis_forgejo_fail "unit failed: $job_unit"
+	systemctl start --verbose "$1" || aegis_forgejo_fail "unit failed: $1"
+	printf 'Unit succeeded: %s\n' "$1"
 }
 
 require_credential_files() {

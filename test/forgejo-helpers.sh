@@ -127,14 +127,9 @@ case $1 in
 		exit "$(stub_value unit-enabled-status 0)"
 		;;
 	show)
-		if [ -f "$stub_host/stubs/show-fail-once" ]; then
-			rm -f -- "$stub_host/stubs/show-fail-once"
-			exit 1
-		fi
 		case " $* " in
 			*' LoadState '*) stub_value unit-load-state loaded ;;
 			*' ExecMainStartTimestamp '*) stub_value service-started-at '' ;;
-			*' InvocationID '*) stub_value invocation-id '' ;;
 		esac
 		;;
 	start)
@@ -145,10 +140,9 @@ case $1 in
 				printf 'lock-held-on-start\n' >>"$stub_host/commands.log"
 			fi
 		fi
-		if [ -f "$stub_host/stubs/next-invocation-id" ]; then
-			cp "$stub_host/stubs/next-invocation-id" \
-				"$stub_host/stubs/invocation-id"
-		fi
+		case " $* " in
+			*' --verbose '*) stub_value unit-output '' ;;
+		esac
 		exit "$(stub_value start-status 0)"
 		;;
 	disable)
@@ -180,10 +174,6 @@ EOF
 	write_api_stubs "$host_bin"
 	write_stub "$host_bin/pacman" <<'EOF'
 exit "$(stub_value pacman-status 0)"
-EOF
-	write_stub "$host_bin/journalctl" <<'EOF'
-stub_value journal-output ''
-exit "$(stub_value journalctl-status 0)"
 EOF
 	write_stub "$host_bin/notify-send" <<'EOF'
 exit "$(stub_value notify-status 0)"
