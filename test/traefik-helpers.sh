@@ -1,10 +1,13 @@
 # shellcheck shell=sh
+# shellcheck source-path=SCRIPTDIR
 # shellcheck disable=SC2034
+
+# shellcheck source=traefik-server-helpers.sh
+. "$(dirname -- "$0")/traefik-server-helpers.sh"
 
 repo_root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd) || exit 1
 traefik_module=$repo_root/modules/traefik
 test_domain=$(cat "$traefik_module/resources/domain") || exit 1
-test_token=01234567-89ab-cdef-0123-456789abcdef
 failures=0
 
 if [ "$(id -u)" = 0 ]; then
@@ -133,19 +136,6 @@ pick_free_port() {
 listener = socket.socket()
 listener.bind(("127.0.0.1", 0))
 print(listener.getsockname()[1])'
-}
-
-wait_for_port() {
-	port_tries=100
-	until [ "$port_tries" -eq 0 ]; do
-		port_status=0
-		curl -q --silent --noproxy '*' --output /dev/null \
-			"http://127.0.0.1:$1/" || port_status=$?
-		[ "$port_status" -eq 7 ] || return 0
-		port_tries=$((port_tries - 1))
-		sleep 0.1
-	done
-	return 1
 }
 
 snapshot_host() {
