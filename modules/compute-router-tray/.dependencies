@@ -1,0 +1,3 @@
+xdg
+rust
+ghostty ? . "$PONT_MODULES_HOME/compute-router-tray/.condition"

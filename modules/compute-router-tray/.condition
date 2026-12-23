@@ -1,0 +1,2 @@
+[ "$systemd" ] && command -v plasmashell >/dev/null && getent passwd agent >/dev/null &&
+	[ -f "$PONT_MODULES_HOME/compute-router/crates/compute_router_tray/Cargo.toml" ]
