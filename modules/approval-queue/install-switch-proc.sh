@@ -16,7 +16,7 @@ acquire_launch_lock() {
 		queue_busy "$root/launch.lock" || :
 		return 1
 	}
-	if ! flock -n 8; then
+	if ! flock -w 2 8; then
 		command exec 8>&- || :
 		queue_busy "$root/launch.lock" || :
 		return 1

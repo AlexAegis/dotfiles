@@ -663,8 +663,11 @@ exists.
   versioned `switching` marker, stops the notifier, the socket and any active
   or queued prompt services (returning waiting prompts to their session
   terminals), stops verified running windows (`SIGTERM`, then `SIGKILL` after
-  3 s), takes exclusive `launch.lock`, moves `bin` to `bin.previous` and checks
-  for remaining locks and processes.
+  3 s), waits up to 2 s for exclusive `launch.lock`, moves `bin` to
+  `bin.previous` and checks for remaining locks and processes. The wait covers a
+  killed window, whose lock the kernel can release shortly after the program is
+  gone. If the lock stays taken, the installer stops and restores the prior
+  units.
 - After publishing the staged set into `bin`, the installer clears unit start
   limits and restart counters, starts the socket and (in a graphical session)
   the `Type=exec` notifier, and verifies both units immediately and 1 second

@@ -1,6 +1,6 @@
 use std::{
     fs::{self, File},
-    os::unix::fs::PermissionsExt,
+    os::unix::fs::{MetadataExt, PermissionsExt},
     path::{Path, PathBuf},
     process::{Command, Stdio},
     thread,
@@ -276,4 +276,30 @@ exit 0"#,
             .unwrap()
             .contains("rollback-ghostty ")
     );
+}
+
+fn has_waiting_installer(lock: &File) -> bool {
+    let inode = format!(":{} ", lock.metadata().unwrap().ino());
+    fs::read_to_string("/proc/locks")
+        .unwrap()
+        .lines()
+        .any(|line| line.contains("-> FLOCK") && line.contains(&inode))
+}
+
+#[test]
+fn should_install_when_the_launch_lock_is_released_during_the_wait() {
+    let install = Install::new();
+    let held = install.hold_shared_launch_lock();
+    thread::scope(|scope| {
+        let switch = scope.spawn(|| install.run("idle", true));
+        while !has_waiting_installer(&held) {
+            assert!(
+                !switch.is_finished(),
+                "the installer did not wait for the lock"
+            );
+            thread::yield_now();
+        }
+        held.unlock().unwrap();
+        switch.join().unwrap();
+    });
 }
