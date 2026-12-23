@@ -83,7 +83,7 @@ fail() {
 	exit 1
 }
 
-awk '/^set -a/ { inside = 1; next } /^set \+a/ { exit } inside' "$pont" \
+awk '/^set -a/ { inside = 1; next } /^set \+a/ { inside = 0 } inside' "$pont" \
 	>"$tmp/pont-exports" || exit 1
 awk "$assignment_awk" "$tmp/pont-exports" >"$tmp/pont-set" || exit 1
 find "$modules" -mindepth 2 -maxdepth 2 -type f >"$tmp/module-files" || exit 1
