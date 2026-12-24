@@ -47,8 +47,8 @@ working directory is a new repository without a commit:
   folders.
 - It has no installed dependencies and no build output. `full-check` installs
   what it needs.
-- It is in `$TMPDIR` or `/tmp`. Where that is in memory, set `TMPDIR` to a
-  folder on a disk in the hooks of a repository whose build output is large.
+- It is in the `TMPDIR` of the caller, or in `/var/tmp` without one. `/tmp` is
+  often in memory, which the build output of a check can fill.
 - Its Git configuration has nothing of the source repository, such as filters or
   remotes.
 
@@ -56,6 +56,9 @@ working directory is a new repository without a commit:
 
 ## Environment Of The Check
 
+- `TMPDIR`: empty folder next to the exported files. It is removed together with
+  them, so `full-check` does not have to remove its temporary files.
+  [Cleanup](#cleanup) lists the limits.
 - Not passed on: `CDPATH` and all variables whose names start with `GIT_` or
   `GITHEAD_`, `GIT_SSH_COMMAND` and `GIT_CONFIG_GLOBAL` included.
 - `FULL_CHECK_CHANGED`: file with the paths that differ from `HEAD`, one per
@@ -102,9 +105,10 @@ Limits:
 - In a partial clone, `staged` and `commit` fail when a file of the tree was
   never fetched. The export cannot fetch it.
 - `kill -9` of `aegis-full-check` leaves the check running and the export in
-  `$TMPDIR` or `/tmp` (`aegis-full-check.*`).
+  the `TMPDIR` of the caller or `/var/tmp` (`aegis-full-check.*`).
 - A process that starts a session of its own, such as with `setsid` or as a
-  daemon, is not ended. It does not keep the lock.
+  daemon, is not ended. It does not keep the lock. Its `TMPDIR` is removed, and
+  files that it writes there later can stay.
 
 ## Install
 

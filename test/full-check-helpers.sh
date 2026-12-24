@@ -129,8 +129,8 @@ is_gone() {
 
 read_fifo() {
 	timeout "$wait_limit_seconds" cat "$1" || {
-		fail "no event on $1 within $wait_limit_seconds s"
-		finish_tests
+		fail "no event on $1 within $wait_limit_seconds s" >&2
+		finish_tests >&2
 	}
 }
 

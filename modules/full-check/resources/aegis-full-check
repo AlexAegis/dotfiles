@@ -167,9 +167,9 @@ clear_git_variables() {
 }
 
 make_export() {
-	export_parent=$(cd -P -- "${TMPDIR:-/tmp}" && pwd -P) ||
-		fail "no folder for temporary files: ${TMPDIR:-/tmp}"
-	[[ -z ${TMPDIR:-} ]] || export TMPDIR=$export_parent
+	local caller_folder=${TMPDIR:-/var/tmp}
+	export_parent=$(cd -P -- "$caller_folder" && pwd -P) ||
+		fail "no folder for temporary files: $caller_folder"
 	hold_signals
 	export_dir=$(
 		trap '' HUP INT TERM
@@ -177,6 +177,8 @@ make_export() {
 	) || fail "cannot make a folder in $export_parent"
 	release_signals
 
+	mkdir "$export_dir/tmp" || fail "cannot make a folder in $export_dir"
+	export TMPDIR=$export_dir/tmp
 	{
 		git init --quiet --template= "--object-format=$object_format" \
 			"$export_dir/tree" &&

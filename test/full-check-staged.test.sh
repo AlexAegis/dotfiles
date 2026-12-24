@@ -285,13 +285,43 @@ test_temporary_folder() {
 	make_repository "$folders"
 	write_check "$folders" <<'EOT'
 printf '%s\n' "$TMPDIR" >"$records/temporary-folder"
+ls -A "$TMPDIR" >"$records/temporary-files" && : >"$TMPDIR/left" || exit 1
+git status --short --untracked-files=all >"$records/changed-files"
 EOT
 	git -C "$folders" add -A || exit 1
 	expect_status 0 'check under a relative TMPDIR passes' \
 		in_dir "$folders" env 'TMPDIR=../export parent' \
 		"$full_check_command" staged
-	expect_text 'check gets the absolute path of TMPDIR' "$export_parent" \
-		"$(record_text temporary-folder)"
+	case $(record_text temporary-folder) in
+		"$export_parent"/aegis-full-check.*) below_the_parent=yes ;;
+		*) below_the_parent=no ;;
+	esac
+	expect_text 'check gets an absolute TMPDIR below the one of the caller' \
+		yes "$below_the_parent"
+	expect_text 'TMPDIR of the check starts empty' '' \
+		"$(record_text temporary-files)"
+	expect_text 'TMPDIR of the check is outside the exported tree' '' \
+		"$(record_text changed-files | grep -v '^A ')"
+	expect 'temporary files of the check are removed' no_export_left
+
+	mkdir -p "$scratch/recording" || exit 1
+	cat >"$scratch/recording/mktemp" <<EOT || exit 1
+#!/bin/sh
+printf '%s\n' "\$2" >"\$records/folder-template"
+exec $(command -v mktemp) -d "$export_parent/without-tmpdir.XXXXXXXX"
+EOT
+	chmod +x "$scratch/recording/mktemp" || exit 1
+	expect_status 0 'check without a TMPDIR of the caller passes' \
+		in_dir "$folders" env -u TMPDIR "PATH=$scratch/recording:$PATH" \
+		"$full_check_command" staged
+	expect_text 'export without a TMPDIR of the caller is in /var/tmp' \
+		/var/tmp/aegis-full-check.XXXXXXXX "$(record_text folder-template)"
+	case $(record_text temporary-folder) in
+		"$export_parent"/without-tmpdir.*/tmp) inside_the_export=yes ;;
+		*) inside_the_export=no ;;
+	esac
+	expect_text 'check without a TMPDIR of the caller gets one in its export' \
+		yes "$inside_the_export"
 }
 
 test_template_folder() {

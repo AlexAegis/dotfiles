@@ -112,7 +112,8 @@ EOT
 
 test_signal_during_the_cleanup() {
 	stage_check <<'EOT'
-sh -c 'trap "printf \"cleaning\n\" >\"\$ready\"; cat \"\$release\" >/dev/null; exit" TERM
+sh -c 'trap "printf \"cleaning\n\" >\"\$ready\"; cat \"\$release\" >/dev/null
+		mkdir -p \"\$TMPDIR/late\"; exit" TERM
 	printf "started\n" >"$ready"
 	while :; do sleep 1000 & wait; done' &
 printf '%s\n' "$!" >"$records/server"
