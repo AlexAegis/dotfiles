@@ -25,6 +25,8 @@ install -Dm 0644 ./resources/firewall.nft \
 	/etc/aegis-runner/firewall.nft
 install -Dm 0644 ./resources/vm.env.example \
 	/etc/aegis-runner/vm.env.example
+sh ./resources/migrate-config.sh /etc/aegis-runner/config.toml \
+	/etc/aegis-runner/config.toml.example
 install -Dm 0644 ./resources/config.toml.example \
 	/etc/aegis-runner/config.toml.example
 install -Dm 0644 ./resources/setup-defaults.toml \

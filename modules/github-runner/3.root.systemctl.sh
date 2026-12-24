@@ -9,3 +9,6 @@ if systemctl is-enabled --quiet aegis-runner.service 2>/dev/null ||
 	systemctl reset-failed aegis-runner.service 2>/dev/null || :
 	systemctl restart aegis-runner.service
 fi
+if [ -e "${AEGIS_RUNNER_BASE_IMAGE:-/var/lib/aegis-runner/images/base.qcow2}" ]; then
+	systemctl start --no-block aegis-runner-image-refresh.service
+fi

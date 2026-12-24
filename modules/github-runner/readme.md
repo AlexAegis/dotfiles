@@ -61,6 +61,8 @@ pont -ex github-runner
   - `vm.env.example` and `/etc/aegis-runner/vm.env` (seeded only when absent so
     later runs preserve local sizing edits).
   - `config.toml.example`: reference supervisor configuration.
+  - `config.toml`, only when it exists: `idle_window_secs = 300` becomes `30`
+    once, when the installed example still has this former default.
   - `setup-defaults.toml`: defaults of `aegis-runner setup`.
 - System accounts, directories, polkit rules and systemd units:
   - `/etc/sysusers.d/aegis-runner.conf` (`aegis-runner-ctl` and
@@ -93,7 +95,11 @@ shows only at the next `sudo pont`.
 `3.root.systemctl.sh` enables and reloads or starts
 `aegis-runner-firewall.service`, enables and starts
 `aegis-runner-image-refresh.timer` and clears failed state before restarting
-`aegis-runner.service` when it is enabled or active.
+`aegis-runner.service` when it is enabled or active. When a base image exists,
+it starts `aegis-runner-image-refresh.service` in the background, so that a
+change of a build script reaches the image. pont does not wait for the build:
+`journalctl -u aegis-runner-image-refresh.service` shows its result. When a VM
+is active at that moment, the daily timer tries again.
 
 `4.root.sh` runs `aegis-runner setup`, as [Setup](#setup) describes. On a
 configured host it prints `aegis-runner setup: complete` without prompts.
@@ -339,8 +345,7 @@ The `image` step of the setup builds the first
 sudo /usr/local/libexec/aegis-runner/build-base-image.sh
 ```
 
-Pass `--force` to rebuild an image younger than 25 days, such as after a change
-of `provision-guest.sh` or `aegis-runner-guest.sh`. The build takes
+Pass `--force` to rebuild an image that is not outdated. The build takes
 approximately 4 to 5 minutes. It prints stages `[1/7]` to `[7/7]` with the
 time, the milestones of the guest provisioning and a line every 30 s while the
 guest is quiet. On a terminal, `curl` and `qemu-img` also show their progress.
@@ -348,8 +353,10 @@ guest is quiet. On a terminal, `curl` and `qemu-img` also show their progress.
 - Acquires an exclusive non-blocking `flock` on
   `/var/lib/aegis-runner/.build.lock` and sweeps any orphaned `.build-stage.*`
   directories and `.base.qcow2.tmp` files from prior interrupted runs.
-- Skips with exit `0` when `base.qcow2` is under 25 days old (without
-  `--force`).
+- Skips with exit `0` when `base.qcow2` is under 25 days old and
+  `build-base-image.sh`, `provision-guest.sh` and `aegis-runner-guest.sh` did
+  not change since the start of its build (without `--force`). `recipe.sha256`
+  beside the image has their checksums.
 - Defers with exit `0` when any `aegis-runner-vm@*.service` slot is active.
 - Requires at least `6 GiB` `MemAvailable` and `20 GiB` free space under
   `/var/lib/aegis-runner`.
@@ -392,9 +399,9 @@ host, in one slot at a medium load and in none on a busy host. A job that waited
 - `queue_deadline_secs`: `3600` to `82800` (default `72000`).
 
 `aegis-runner setup` writes these keys, except an unset `first_vm_cpu_percent`,
-into `config.toml`. A later change of a default does not change that file: set
-`idle_window_secs` to `30` in a file that still has `300`. The service reads the
-file only at its start.
+into `config.toml`. A later change of a default does not change that file, except
+the former default of `idle_window_secs`, as the list of `2.root.sh` describes.
+The service reads the file only at its start.
 
 ## Sizing
 

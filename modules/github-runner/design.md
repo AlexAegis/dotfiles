@@ -58,7 +58,7 @@ Directory ownership (`resources/tmpfiles.conf`):
 | `/run/aegis-runner` | `0755` | `aegis-runner-ctl:aegis-runner-ctl` | Supervisor lock and status snapshot |
 | `/run/aegis-runner/slots` | `2750` | `aegis-runner-ctl:aegis-runner-vm` | Per-slot RAM-backed `seed.iso` files |
 | `/var/lib/aegis-runner` | `0755` | `root:root` | Base directory, build and setup locks, setup draft |
-| `/var/lib/aegis-runner/images` | `0755` | `root:root` | Verified read-only `base.qcow2` (`0644`) |
+| `/var/lib/aegis-runner/images` | `0755` | `root:root` | Verified read-only `base.qcow2` (`0644`), `recipe.sha256` with the checksums of its build scripts |
 | `/var/lib/aegis-runner/slots` | `2750` | `aegis-runner-ctl:aegis-runner-vm` | Per-slot `overlay.qcow2` files |
 
 The `2750` parents let per-slot directories created with `mkdir(..., 0o750)`
@@ -155,7 +155,7 @@ or flushing the table terminates active VMs and blocks new launches.
   `statvfs` free-disk admission guards before launching each VM.
 - `aegis-runner-image-refresh.service`: runs outside `aegis-runner-vm.slice`
   with `MemoryMax=4G`, `MemorySwapMax=0`, `CPUQuota=400%`, `IOWeight=50`,
-  `Nice=19`, `IOSchedulingClass=idle` and `RuntimeMaxSec=30min` so concurrent
+  `Nice=19`, `IOSchedulingClass=idle` and `TimeoutStartSec=30min` so concurrent
   jobs never trigger slice OOM kills.
 
 ## Idle Admission
@@ -333,6 +333,10 @@ the Ubuntu 26.04 cloud image, latest `actions/runner` Linux x64 tarball and
 `rustup-init`, provisions via `resources/provision-guest.sh` under KVM +
 `passt --runas aegis-runner-vm`, verifies `AEGIS_PROVISION_OK` on the serial
 console and compacts with `qemu-img convert -O qcow2 -c` before atomic rename.
+`recipe.sha256` beside the image records the checksums that the scripts of the
+build had at its start, so that a later change of one of them outdates the
+image. An image that is newer than this file, such as one of a builder that does
+not write it, counts as outdated too.
 
 The guest script replaces the uutils coreutils of Ubuntu 26.04 with the GNU
 ones. The `timeout` of uutils sends the `SIGKILL` of `-k` only to the command,

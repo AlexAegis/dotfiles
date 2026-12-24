@@ -113,6 +113,16 @@ test_vm_unit() {
 		"RuntimeMaxSec=22200"
 }
 
+test_image_refresh_unit() {
+	check_lines "$res/aegis-runner-image-refresh.service" "aegis-runner-image-refresh.service" \
+		"Type=oneshot" \
+		"ExecStart=/usr/local/libexec/aegis-runner/build-base-image.sh" \
+		"MemoryMax=4G" \
+		"MemorySwapMax=0" \
+		"CPUQuota=400%" \
+		"TimeoutStartSec=30min"
+}
+
 test_tray_unit() {
 	unit="$mod/XDG_CONFIG_HOME.plasmashell.github-runner/systemd/user/aegis-runner-tray.service"
 	[ -f "$unit" ] || {
@@ -182,6 +192,17 @@ test_aegis_slice_install() {
 		pass "2.root.sh.condition checks the aegis.slice drop-in"
 	else
 		fail "2.root.sh.condition does not check the aegis.slice drop-in"
+	fi
+}
+
+test_config_migration() {
+	migrated_at=$(line_of "$mod/2.root.sh" "sh ./resources/migrate-config.sh /etc/aegis-runner/config.toml \\")
+	example_at=$(line_of "$mod/2.root.sh" "install -Dm 0644 ./resources/config.toml.example \\")
+	if [ -n "$migrated_at" ] && [ -n "$example_at" ] && [ "$migrated_at" -lt "$example_at" ] &&
+		[ "$(sed -n "$((migrated_at + 1))p" "$mod/2.root.sh")" = '	/etc/aegis-runner/config.toml.example' ]; then
+		pass "2.root.sh migrates config.toml before it installs the new example"
+	else
+		fail "2.root.sh does not migrate config.toml before it installs the new example"
 	fi
 }
 
@@ -284,9 +305,11 @@ test_module_scripts_wiring() {
 
 test_supervisor_unit
 test_vm_unit
+test_image_refresh_unit
 test_tray_unit
 test_aegis_slice_cpu_weight
 test_aegis_slice_install
+test_config_migration
 test_aegis_slice_removal
 test_polkit_rule_copy
 test_module_scripts_wiring

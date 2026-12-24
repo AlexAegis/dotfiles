@@ -17,6 +17,7 @@ done
 
 base_image=${AEGIS_RUNNER_BASE_IMAGE:-/var/lib/aegis-runner/images/base.qcow2}
 base_dir=$(dirname "$base_image")
+recipe_sums="$base_dir/recipe.sha256"
 state_dir=${AEGIS_RUNNER_STATE_DIR:-/var/lib/aegis-runner}
 libexec_dir=${AEGIS_RUNNER_LIBEXEC_DIR:-/usr/local/libexec/aegis-runner}
 meminfo=${AEGIS_RUNNER_MEMINFO:-/proc/meminfo}
@@ -27,6 +28,8 @@ ovmf_vars=${AEGIS_RUNNER_OVMF_VARS:-/usr/share/edk2/x64/OVMF_VARS.4m.fd}
 min_mem_kib=${AEGIS_RUNNER_MIN_MEM_KIB:-6291456}
 min_disk_kib=${AEGIS_RUNNER_MIN_DISK_KIB:-20971520}
 max_age_secs=${AEGIS_RUNNER_MAX_AGE_SECS:-2160000}
+recipe=$(sha256sum "$libexec_dir/build-base-image.sh" \
+	"$libexec_dir/provision-guest.sh" "$libexec_dir/aegis-runner-guest.sh")
 
 is_sha256() {
 	case "$1" in
@@ -120,7 +123,9 @@ for stale in "$state_dir"/.build-stage.*; do
 done
 rm -f -- "$base_dir/.base.qcow2.tmp"
 
-if [ "$force" -eq 0 ] && [ -f "$base_image" ]; then
+if [ "$force" -eq 0 ] && [ -f "$base_image" ] &&
+	[ ! "$base_image" -nt "$recipe_sums" ] &&
+	[ "$(cat "$recipe_sums" 2>/dev/null)" = "$recipe" ]; then
 	now=$(date +%s)
 	mtime=$(stat -c %Y "$base_image")
 	age=$((now - mtime))
@@ -356,6 +361,7 @@ else
 fi
 chmod 0644 "$tmp_base"
 mv -f -- "$tmp_base" "$base_image"
+printf '%s\n' "$recipe" >"$recipe_sums"
 total_elapsed=$(($(date +%s) - build_started))
 img_size=$(du -h "$base_image" | awk '{print $1}')
 log_stage "[7/7] installed $base_image ($img_size) in $((total_elapsed / 60))m$((total_elapsed % 60))s"

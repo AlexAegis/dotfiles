@@ -223,6 +223,7 @@ esac
 EOF
 	chmod +x "$ctl_dir/systemctl" || exit 1
 
+	image="$ctl_dir/base.qcow2"
 	calls="$ctl_dir/calls-active"
 	expected_active='enable aegis-runner-firewall.service
 reload-or-restart aegis-runner-firewall.service
@@ -231,7 +232,7 @@ is-enabled --quiet aegis-runner.service
 is-active --quiet aegis-runner.service
 reset-failed aegis-runner.service
 restart aegis-runner.service'
-	if PATH="$ctl_dir:/usr/bin:/bin" CALLS_FILE="$calls" RUNNER_ENABLED=no RUNNER_ACTIVE=yes sh "$root_ctl"; then
+	if PATH="$ctl_dir:/usr/bin:/bin" CALLS_FILE="$calls" AEGIS_RUNNER_BASE_IMAGE="$image" RUNNER_ENABLED=no RUNNER_ACTIVE=yes sh "$root_ctl"; then
 		got=$(cat "$calls")
 		if [ "$got" = "$expected_active" ]; then
 			pass "3.root.systemctl.sh resets failed state before restarting active-while-disabled runner"
@@ -248,11 +249,13 @@ reload-or-restart aegis-runner-firewall.service
 enable --now aegis-runner-image-refresh.timer
 is-enabled --quiet aegis-runner.service
 reset-failed aegis-runner.service
-restart aegis-runner.service'
-	if PATH="$ctl_dir:/usr/bin:/bin" CALLS_FILE="$calls" RUNNER_ENABLED=yes RUNNER_ACTIVE=no RESET_FAIL=yes sh "$root_ctl"; then
+restart aegis-runner.service
+start --no-block aegis-runner-image-refresh.service'
+	: >"$image"
+	if PATH="$ctl_dir:/usr/bin:/bin" CALLS_FILE="$calls" AEGIS_RUNNER_BASE_IMAGE="$image" RUNNER_ENABLED=yes RUNNER_ACTIVE=no RESET_FAIL=yes sh "$root_ctl"; then
 		got=$(cat "$calls")
 		if [ "$got" = "$expected_enabled" ]; then
-			pass "3.root.systemctl.sh restarts enabled inactive runner even when reset-failed exits non-zero"
+			pass "3.root.systemctl.sh restarts enabled inactive runner even when reset-failed exits non-zero, then refreshes an existing image"
 		else
 			fail "3.root.systemctl.sh unexpected calls for enabled inactive runner: $got"
 		fi
@@ -266,7 +269,8 @@ reload-or-restart aegis-runner-firewall.service
 enable --now aegis-runner-image-refresh.timer
 is-enabled --quiet aegis-runner.service
 is-active --quiet aegis-runner.service'
-	if PATH="$ctl_dir:/usr/bin:/bin" CALLS_FILE="$calls" RUNNER_ENABLED=no RUNNER_ACTIVE=no sh "$root_ctl"; then
+	rm -f "$image"
+	if PATH="$ctl_dir:/usr/bin:/bin" CALLS_FILE="$calls" AEGIS_RUNNER_BASE_IMAGE="$image" RUNNER_ENABLED=no RUNNER_ACTIVE=no sh "$root_ctl"; then
 		got=$(cat "$calls")
 		if [ "$got" = "$expected_stopped" ]; then
 			pass "3.root.systemctl.sh leaves disabled inactive runner stopped"
@@ -310,10 +314,44 @@ is-active --quiet aegis-runner.service'
 	fi
 }
 
+test_migrate_config() {
+	config="$tmp/config.toml"
+	linked="$tmp/linked.toml"
+	former_example="$tmp/former.example"
+	printf 'poll_interval_secs = 300\nidle_window_secs = 300\n[auth]\n' >"$config" || exit 1
+	printf 'idle_window_secs = 300\n' >"$former_example" || exit 1
+	chmod 640 "$config" && ln -s config.toml "$linked" || exit 1
+	notice=$(sh "$res/migrate-config.sh" "$linked" "$former_example")
+	if [ "$notice" = "$linked: idle_window_secs changed from 300 to the new default 30" ] &&
+		[ "$(cat "$config")" = "$(printf 'poll_interval_secs = 300\nidle_window_secs = 30\n[auth]')" ] &&
+		[ "$(stat -c %a "$config")" = 640 ] && [ -L "$linked" ]; then
+		pass "migrate-config.sh changes only the former default of idle_window_secs, also behind a link"
+	else
+		fail "migrate-config.sh printed: $notice, wrote: $(cat "$config")"
+	fi
+	printf 'idle_window_secs = 300\n' >"$config" || exit 1
+	if notice=$(sh "$res/migrate-config.sh" "$config" "$res/config.toml.example") &&
+		[ -z "$notice" ] && [ "$(cat "$config")" = 'idle_window_secs = 300' ]; then
+		pass "migrate-config.sh keeps a chosen 300 after the example has the new default"
+	else
+		fail "migrate-config.sh changed a chosen 300 or printed: $notice"
+	fi
+	printf 'idle_window_secs = 3000\n' >"$config" || exit 1
+	if notice=$(sh "$res/migrate-config.sh" "$config" "$former_example") &&
+		[ -z "$notice" ] && [ "$(cat "$config")" = 'idle_window_secs = 3000' ] &&
+		sh "$res/migrate-config.sh" "$tmp/missing.toml" "$tmp/missing.example" &&
+		[ ! -e "$tmp/missing.toml" ]; then
+		pass "migrate-config.sh leaves another value and missing files alone"
+	else
+		fail "migrate-config.sh changed another value, failed on missing files or printed: $notice"
+	fi
+}
+
 test_check_firewall
 test_firewall_rules_and_unit
 test_polkit_rule
 test_systemctl_steps
+test_migrate_config
 
 [ "$failures" -eq 0 ] || {
 	printf '%s test(s) failed\n' "$failures"
