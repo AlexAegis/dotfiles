@@ -6,19 +6,10 @@
 . "$(dirname -- "$0")/full-check-helpers.sh"
 
 repository=$scratch/repository
-ready=$scratch/ready
-release=$scratch/release
-export ready release
-mkfifo "$ready" "$release" || exit 1
+make_fifos
 
 queue() {
 	timeout --foreground "$wait_limit_seconds" "$full_check_command" queue "$@"
-}
-
-start_queue() {
-	env --default-signal=HUP,INT,TERM "$full_check_command" queue "$@" \
-		>"$scratch/started-output" 2>&1 &
-	started_pid=$!
 }
 
 hold_queue() {
@@ -28,10 +19,6 @@ hold_queue() {
 		printf "first out\n" >>"$records/order"'
 	holder_pid=$started_pid
 	read_fifo "$ready" >/dev/null
-}
-
-open_release() {
-	timeout "$wait_limit_seconds" sh -c ': >"$release"' || exit 1
 }
 
 release_queue() {
@@ -44,15 +31,6 @@ started_queue_waits() {
 	waiter_pid=$(pgrep -P "$started_pid" -r S -x flock)
 }
 
-lock_is_free() {
-	flock -n "$lock_file" true
-}
-
-end_started() {
-	started_status=0
-	wait_for_exit "$started_pid" || started_status=$?
-}
-
 test_plain_command() {
 	expect_status 5 'status of the command is returned' queue sh -c 'exit 5'
 	expect_status 127 'missing command: status 127' queue "$scratch/missing"
@@ -63,6 +41,17 @@ test_plain_command() {
 	expect_text 'command runs with the lowest priority' 19 "$(queue nice)"
 	expect_text 'Git variables reach the command' decoy \
 		"$(GIT_EDITOR=decoy queue sh -c 'printf "%s\n" "$GIT_EDITOR"')"
+}
+
+test_command_that_ends_by_a_signal() {
+	expect_status 137 'command ended by KILL: status' queue sh -c 'kill -KILL $$'
+	expect_text 'command ended by KILL: no output' '' "$(cat "$command_output")"
+	expect_status 0 'command that ends its own process group: status' \
+		queue sh -c 'trap "trap \"\" TERM; kill 0; wait" EXIT
+			sleep 1000 &
+			exit 0'
+	expect_status 8 'closed error output: status' \
+		sh -c '"$full_check_command" queue sh -c "exit 8" 2>&-'
 }
 
 test_one_after_the_other() {
@@ -257,6 +246,7 @@ EOT
 }
 
 test_plain_command
+test_command_that_ends_by_a_signal
 test_one_after_the_other
 test_descriptors
 test_nested_call

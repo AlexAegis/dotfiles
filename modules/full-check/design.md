@@ -39,7 +39,9 @@ build step.
 - Session in place of a process group: a test runner or `timeout` moves its
   children to other groups of the same session. `pkill -s` reaches them all.
 - End of the session: `pidwait` blocks until each process exited, with a limit
-  of 10 seconds after `TERM`.
+  of 10 seconds after `TERM`. It knows only the processes that exist at its
+  start, so it runs again while the session has a process. When it cannot wait,
+  `KILL` follows at once.
 - A nested `aegis-full-check` uses half of the limit of the outer one, which it
   reads from `AEGIS_FULL_CHECK_GRACE_SECONDS`. So it finishes its own cleanup
   before the outer one sends `KILL`.
@@ -48,9 +50,10 @@ build step.
   before it does anything else.
 - A lone `INT` can get lost because bash drops it during a command substitution
   whose program ends normally (6 of 400 tries in a loop, `TERM` 0 of 400).
-- `queue` inside a check starts no session. The outer cleanup then reaches its
-  command also after a `KILL` of `queue`. `AEGIS_FULL_CHECK_SESSION` names the
-  session of the check, and `queue` compares it with its own.
+- `queue` inside a check starts no session for its command. The outer cleanup
+  then reaches the command also after a `KILL` of `queue`.
+  `AEGIS_FULL_CHECK_SESSION` names the session of the check, and `queue`
+  compares it with its own.
 - Signals that arrive while a child process or the export folder is created are
   held until the script knows the process ID or the path.
 - A shell without job control starts background commands with `INT` and `QUIT`

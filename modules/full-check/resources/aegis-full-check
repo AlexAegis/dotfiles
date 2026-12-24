@@ -75,19 +75,40 @@ release_signals() {
 	act_on_signal
 }
 
+read_running_names() {
+	running_names=$(ps -ww --sid "$child_session" -o stat=,comm= |
+		sed '/^Z[^l ]* /d; s/^[^ ]* *//; s/ <defunct>$//' | sort -u |
+		paste -sd ' ')
+} 2>/dev/null
+
+wait_for_session() {
+	local end=$((${EPOCHREALTIME/[!0-9]/} + grace_seconds * 1000000))
+	local left limit wait_status
+	while left=$((end - ${EPOCHREALTIME/[!0-9]/})) && ((left > 0)); do
+		printf -v limit '%d.%06d' $((left / 1000000)) $((left % 1000000))
+		wait_status=0
+		timeout --foreground -s KILL "$limit" \
+			pidwait -s "$child_session" >/dev/null || wait_status=$?
+		((wait_status <= 1)) || return
+		read_running_names
+		[[ -n $running_names ]] || return
+	done
+}
+
 end_session() {
-	local signal
+	local signal running_names
 	for signal in TERM KILL; do
+		read_running_names
+		[[ $signal == TERM || -z $running_names ]] ||
+			report "still running after TERM, sending KILL: $running_names"
 		if ! pkill "-$signal" -s "$child_session"; then
 			[[ -n $child_pid ]] || return 0
 			kill -s "$signal" "$child_pid" 2>/dev/null
 		fi
-		timeout --foreground -s KILL "$grace_seconds" \
-			pidwait -s "$child_session" >/dev/null
+		wait_for_session
 	done
-	if pgrep -s "$child_session" -r D,R,S,T >/dev/null; then
-		report "processes left in session $child_session"
-	fi
+	read_running_names
+	[[ -z $running_names ]] || report "still running after KILL: $running_names"
 	[[ -z $child_pid ]] || wait "$child_pid" 2>/dev/null
 }
 
@@ -255,7 +276,7 @@ run_queued() {
 	exit "$command_status"
 }
 
-trap 'trap "" HUP INT TERM; clean_up' EXIT
+trap 'trap "" HUP INT TERM PIPE; clean_up' EXIT
 trap 'on_signal HUP 129' HUP
 trap 'on_signal INT 130' INT
 trap 'on_signal TERM 143' TERM

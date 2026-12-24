@@ -93,19 +93,24 @@ working directory is a new repository without a commit:
 
 The check runs in a session of its own. When it ends, fails or is stopped by
 `HUP`, `INT` or `TERM`, every process left in that session gets `TERM`, after 10
-seconds `KILL`. Then the export is removed. `queue` does the same for its
-command. Inside a check, it passes the signal on to its command, and the check
-ends the rest.
+seconds `KILL`. A line on the error output names the processes that got `KILL`.
+Then the export is removed. `queue` ends the session of its command in the same
+way. Inside a check, it passes the signal on to its command, and the check ends
+the rest.
 
 Limits:
 
 - An `INT` can get lost while the export is prepared: one that reaches only
   `aegis-full-check`, such as from `kill -INT`, or a Ctrl-C at the moment when
-  the folder is created. A second one ends the check. `TERM` does not get lost.
+  the folder is created. A second one ends the check. `TERM` does not get lost
+  there.
+- `queue` inside a check can lose a signal that reaches only `aegis-full-check`
+  while its command starts.
 - In a partial clone, `staged` and `commit` fail when a file of the tree was
   never fetched. The export cannot fetch it.
-- `kill -9` of `aegis-full-check` leaves the check running and the export in
-  the `TMPDIR` of the caller or `/var/tmp` (`aegis-full-check.*`).
+- `kill -9` of `aegis-full-check` leaves the check or the queued command
+  running. The export of a check stays in the `TMPDIR` of the caller or
+  `/var/tmp` (`aegis-full-check.*`).
 - A process that starts a session of its own, such as with `setsid` or as a
   daemon, is not ended. It does not keep the lock. Its `TMPDIR` is removed, and
   files that it writes there later can stay.

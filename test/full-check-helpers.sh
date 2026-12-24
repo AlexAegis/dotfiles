@@ -147,9 +147,54 @@ wait_for() {
 	done
 }
 
+lock_is_free() {
+	flock -n "$lock_file" true
+}
+
+make_fifos() {
+	ready=$scratch/ready
+	release=$scratch/release
+	export ready release
+	mkfifo "$ready" "$release" || exit 1
+}
+
+open_fifo() {
+	timeout "$wait_limit_seconds" sh -c ': >"$1"' sh "$1" || {
+		fail "no reader of $1 within $wait_limit_seconds s"
+		finish_tests
+	}
+}
+
+open_release() {
+	open_fifo "$release"
+}
+
 wait_for_exit() {
 	wait_for "end of process $1" is_gone "$1"
 	wait "$1"
+}
+
+end_started() {
+	started_status=0
+	wait_for_exit "$started_pid" || started_status=$?
+}
+
+start_queue() {
+	env --default-signal=HUP,INT,TERM "$full_check_command" queue "$@" \
+		>"$scratch/started-output" 2>&1 &
+	started_pid=$!
+}
+
+write_shim() {
+	real_program=$(command -v "$1") || exit 1
+	shims=$scratch/shims
+	rm -rf -- "${shims:?}" && mkdir "$shims" || exit 1
+	{
+		printf '#!/bin/sh\n'
+		cat
+		printf 'exec %s "$@"\n' "$real_program"
+	} >"$shims/$1" || exit 1
+	chmod +x "$shims/$1" || exit 1
 }
 
 in_dir() {

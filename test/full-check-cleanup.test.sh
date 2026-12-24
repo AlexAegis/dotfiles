@@ -6,12 +6,9 @@
 . "$(dirname -- "$0")/full-check-helpers.sh"
 
 repository=$scratch/repository
-ready=$scratch/ready
-release=$scratch/release
-export ready release
+make_fifos
 AEGIS_FULL_CHECK_TEST_GRACE_SECONDS=2
 export AEGIS_FULL_CHECK_TEST_GRACE_SECONDS
-mkfifo "$ready" "$release" || exit 1
 make_repository "$repository"
 
 stage_check() {
@@ -28,18 +25,9 @@ start_staged() {
 	started_pid=$!
 }
 
-end_started() {
-	started_status=0
-	wait_for_exit "$started_pid" || started_status=$?
-}
-
 stop_with() {
 	kill -s "$1" "$started_pid" || exit 1
 	end_started
-}
-
-open_release() {
-	timeout "$wait_limit_seconds" sh -c ': >"$release"' || exit 1
 }
 
 nothing_left() {
@@ -81,6 +69,7 @@ EOT
 		expect_text "$signal: status" "${signal_case#* }" "$started_status"
 		expect "$signal: no export and no process left" nothing_left
 		expect "$signal: check did not continue" lacks_record survived
+		expect "$signal: no KILL is reported" output_lacks KILL
 	done
 }
 
@@ -112,8 +101,8 @@ EOT
 
 test_signal_during_the_cleanup() {
 	stage_check <<'EOT'
-sh -c 'trap "printf \"cleaning\n\" >\"\$ready\"; cat \"\$release\" >/dev/null
-		mkdir -p \"\$TMPDIR/late\"; exit" TERM
+sh -c 'trap "kill -KILL \$! 2>/dev/null; printf \"cleaning\n\" >\"\$ready\"
+		cat \"\$release\" >/dev/null; mkdir -p \"\$TMPDIR/late\"; exit" TERM
 	printf "started\n" >"$ready"
 	while :; do sleep 1000 & wait; done' &
 printf '%s\n' "$!" >"$records/server"
@@ -147,6 +136,22 @@ EOT
 	read_fifo "$ready" >/dev/null
 	stop_with TERM
 	expect 'process that ignores TERM is ended' nothing_left
+	expect 'process that got KILL is named' \
+		output_has 'still running after TERM, sending KILL: sh'
+
+	stage_check <<'EOT'
+trap '' TERM
+printf '%s\n' "$$" >"$records/check"
+printf 'ready\n' >"$ready"
+exec sleep 1000
+EOT
+	start_staged
+	read_fifo "$ready" >/dev/null
+	stop_with TERM
+	expect_text 'check that ignores TERM: status' 143 "$started_status"
+	expect_text 'check that ignores TERM: only the report as output' \
+		'aegis-full-check: still running after TERM, sending KILL: sleep' \
+		"$(cat "$command_output")"
 
 	stage_check <<'EOT'
 printf '%s\n' "$$" >"$records/check"
@@ -161,6 +166,30 @@ EOT
 	end_started
 	expect_text 'killed check: status' 137 "$started_status"
 	expect 'process in another group of the session is ended' nothing_left
+}
+
+test_closed_error_output() {
+	stage_check <<'EOT'
+sh -c 'trap "" TERM
+	printf "%s\n" "$$" >"$records/server"
+	printf "ready\n" >"$ready"
+	exec sleep 1000' 2>/dev/null &
+printf '%s\n' "$$" >"$records/check"
+wait
+EOT
+	error_output=$scratch/error-output
+	mkfifo "$error_output" || exit 1
+	(
+		cd "$repository" &&
+			exec env --default-signal=TERM,PIPE "$full_check_command" staged
+	) 2>"$error_output" &
+	started_pid=$!
+	exec 8<"$error_output"
+	read_fifo "$ready" >/dev/null
+	exec 8<&-
+	stop_with TERM
+	expect_text 'closed error output: status' 143 "$started_status"
+	expect 'closed error output: no export and no process left' nothing_left
 }
 
 test_deepest_nested_check() {
@@ -332,6 +361,7 @@ test_signals
 test_closed_terminal
 test_signal_during_the_cleanup
 test_processes_that_resist
+test_closed_error_output
 test_deepest_nested_check
 test_interrupt_while_the_folder_is_made
 test_check_ends_itself
