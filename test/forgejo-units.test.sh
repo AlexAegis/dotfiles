@@ -220,8 +220,8 @@ test_step_files() {
 		fail 'pacman step and condition target forgejo, libnotify and jq'
 	fi
 	expect_lines "$forgejo_module/.dependencies" \
-		'module dependencies list curl, xdg and python' \
-		curl xdg python
+		'module dependencies list curl, xdg, python and full-check' \
+		curl xdg python full-check
 }
 
 test_source_rules() {

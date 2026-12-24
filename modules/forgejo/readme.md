@@ -5,18 +5,21 @@ packaged unit and user. This module generates `/etc/forgejo/app.ini` and secret
 files so Forgejo binds only to `127.0.0.1`, disables open registration and
 requires sign-in to view. [Traefik](../traefik/readme.md) opens it at
 `https://code.alexaegis.hu`. The module manages instance setup, personal tokens,
-web passwords, user client configuration, package exports, mirrors of GitHub
-repositories, nightly backups, archive verification, restore and daily desktop
-health alerts.
+web passwords, user client configuration, npm releases, package exports, mirrors
+of GitHub repositories, nightly backups, archive verification, restore and daily
+desktop health alerts.
 
-See [design.md](design.md) for architecture and implementation notes.
+- [guide.md](guide.md): publish and use private packages.
+- [design.md](design.md): architecture and implementation notes.
 
 ## Requirements
 
 - Arch Linux with `systemd`.
 - Arch packages installed by `0.root.pacman.sh`: `forgejo`, `libnotify` and
   `jq`.
-- Module dependencies: `curl`, `xdg`, `python` and `traefik`.
+- Module dependencies: `curl`, `xdg`, `python`, `traefik` and `full-check`.
+- Only for `aegis-forgejo-client release`: `git`, `bun`, `npm` and a `gh` that is
+  logged in.
 
 ## Install
 
@@ -49,9 +52,9 @@ Installed files:
 | Path                                                       | Content                                                                                   |
 | ---------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
 | `/usr/local/bin/aegis-forgejo`                             | Root CLI entrypoint                                                                       |
-| `/usr/local/bin/aegis-forgejo-client`                      | Non-root user client CLI (`apply`, `login`, `remove`, `check`)                            |
+| `/usr/local/bin/aegis-forgejo-client`                      | Non-root user client CLI (`apply`, `login`, `remove`, `check`, `release`)                 |
 | `/usr/local/bin/aegis-forgejo-health`                      | Non-root health check CLI                                                                 |
-| `/usr/local/libexec/aegis-forgejo/`                        | Task scripts, shared helpers, `export.py` and `crate-publish.py`                          |
+| `/usr/local/libexec/aegis-forgejo/`                        | Task scripts, shared helpers, `export.py`, `crate-publish.py` and `release-files.py`      |
 | `/usr/local/share/aegis-forgejo/`                          | `app.ini.in`, `instance.env.example`, `units`, installed `manifest` and `manifest.sha256` |
 | `/etc/tmpfiles.d/aegis-forgejo.conf`                       | State directory and lock file definition                                                  |
 | `/etc/pacman.d/hooks/90-aegis-forgejo-restart.hook`        | Post-upgrade restart hook                                                                 |
@@ -146,6 +149,7 @@ All `aegis-forgejo` commands require root. `aegis-forgejo-client` and
 | `aegis-forgejo-client login`                | Reads a token on stdin and configures `cargo login` and `0600` npm `_authToken`               | Required keys or `60-aegis-forgejo.conf` are missing/outdated, token is invalid or login fails     |
 | `aegis-forgejo-client remove`               | Deletes `60-aegis-forgejo.conf` and managed npm scope lines, keeping user tokens              | `NPM_CONFIG_USERCONFIG` guard trips or `npmrc` is a symlink                                        |
 | `aegis-forgejo-client check`                | Checks `environment.d`, `npm`, `pnpm`, `bun` and `cargo` registry resolution                  | Environment file or any installed package manager resolves to the wrong URL                        |
+| `aegis-forgejo-client release`              | Publishes the npm packages of the current repository (see [Releases](#releases))              | A step refuses or fails                                                                            |
 | `aegis-forgejo-health [--notify]`           | Checks `forgejo.service`, the route and 36-hour stamp freshness (`--notify` alerts desktop)   | Service is inactive, the route fails, unit list is missing or a stamp is missing, invalid or old   |
 
 Exit status 2 reports a usage error. When `instance.env` is invalid, `status`
@@ -278,6 +282,58 @@ time:
 ```sh
 sudo aegis-forgejo password
 ```
+
+## Releases
+
+`aegis-forgejo-client release` publishes the version on the default branch of
+`origin` when the registry does not have it. It works in any folder of the
+repository. [guide.md](guide.md) describes the setup of a repository.
+
+Steps:
+
+1. Wait up to 30 minutes for another release of the same clone. Fetch the
+   default branch and the tags. Local commits, tags, edits and Git hooks have no
+   effect.
+2. Read the npm packages whose `publishConfig.registry` is this registry. When
+   their version is published and tagged, print the tagged commit with the
+   number of later commits and exit 0. These commits are in no release.
+3. Find the release commit: the last commit that changed the version. Later
+   commits are not released.
+4. Check the repository and the version, as the table below describes.
+5. Run `aegis-full-check commit <release commit>`.
+6. Export the release commit into a new folder, run `bun install` and
+   `bun pm pack` there.
+7. Upload with `npm publish`. Distribution tag: `latest`, for a prerelease
+   `next`. A version that the registry already has with the same bytes counts as
+   uploaded.
+8. Push the annotated tag `v<version>` on the release commit.
+
+| Refused                                                        | Repair                                                                                                                 |
+| -------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| Packages with different versions, no package for this registry | Set one version and `publishConfig.registry`                                                                           |
+| Shallow clone                                                  | `git fetch --unshallow`                                                                                                |
+| Name outside `NPM_SCOPE`                                       | Rename the package                                                                                                     |
+| Repository on GitHub that is not private or cannot be read     | Public packages belong in a public registry                                                                            |
+| `origin` with another or a second push address                 | Set one push address, that of the same GitHub repository                                                               |
+| `.github/workflows` in the release commit                      | Remove the workflows, because the pushed tag can start them                                                            |
+| Tag `v<version>` on another commit                             | Release the next version                                                                                               |
+| Tag `v<version>` without each package in the registry          | Release the next version. The old one was deleted or tagged by hand, or the registry was restored from an older backup |
+| Version below the one that `bun run release` selects           | Run `bun run release` again on the default branch                                                                      |
+| Failed full check                                              | Fix the cause, then release the next version                                                                           |
+| Dependency with `link:`, `file:` or another local path         | Depend on a published version                                                                                          |
+| Other bytes for this version in the registry                   | Release the next version                                                                                               |
+
+- A failure prints its step and the command that repeats the release. After an
+  error of the network, of GitHub or of the registry, the same command
+  continues.
+- `--after-merge` is for the hook `post-merge`: it exits 0 without output in a
+  linked worktree and without the file of the publish token.
+- Token: only from `$XDG_CONFIG_HOME/aegis-forgejo/publish-token`, one line,
+  mode `0600`. It is never read from `npmrc`.
+- Time limits: 5 minutes for each network call, 1 hour for the check, the
+  version tool and each packing step.
+- cargo packages are not released. A repository that has them for this registry
+  too gets the tag without them.
 
 ## GitHub Mirrors
 
@@ -536,7 +592,10 @@ Preserved and printed on removal: `/var/lib/forgejo`, `/etc/forgejo`,
 `/etc/aegis-forgejo/instance.env`, `/etc/aegis-forgejo/instance.local.env` (if
 present), `/etc/credstore.encrypted/aegis-forgejo-api`,
 `/etc/credstore.encrypted/aegis-forgejo-github`, backup archives, user npm and
-cargo tokens and the `forgejo`, `libnotify` and `jq` packages.
+cargo tokens and the `forgejo`, `libnotify` and `jq` packages. The files
+`publish-token` and `read-token` in `$XDG_CONFIG_HOME/aegis-forgejo` stay too:
+steps 1 and 3 name each one that exists. To end their access, delete the tokens
+in Forgejo under Settings, Applications, then the files.
 `/run/aegis-forgejo.lock` remains on tmpfs until reboot.
 
 ## Tests
@@ -561,6 +620,13 @@ stands in for GitHub. The test creates mirrors in the second one, repeats the
 sync, deletes a branch at the source, kills the server during a migration and
 recreates the incomplete mirror.
 
+`test/forgejo-release-binary.test.sh` releases a package to a real instance with
+an account whose team can only write packages. It installs the release with a
+read token and checks what the account cannot do: publish in another
+organization, change accounts, teams or the organization, read repositories. The
+other `test/forgejo-release*.test.sh` files use a small registry in Python and
+the real `git`, `bun` and `npm`.
+
 `test/forgejo-traefik.test.sh` opens a real instance through a real Traefik at
 the `https` address: npm and cargo publish and install, and a Git push whose
 upload takes more than 60 seconds. The same push has to fail with the default
@@ -568,4 +634,4 @@ time limit of Traefik.
 
 Without `forgejo` on `PATH` these tests print `skipped` and pass locally. With
 `CI` set they fail instead. The Traefik test also needs `traefik`, `npm` and
-`cargo`.
+`cargo`. The release tests need `bun` and `npm`.

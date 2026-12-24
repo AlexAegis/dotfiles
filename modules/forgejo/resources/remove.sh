@@ -65,3 +65,9 @@ printf '  %s\n' "$aegis_forgejo_api_cred_file" \
 	"$aegis_forgejo_github_cred_file" \
 	'backup archives' 'forgejo, libnotify and jq packages' \
 	'user npm and cargo tokens'
+
+caller_home=${HOME:-}
+if [ -n "${SUDO_USER:-}" ]; then
+	caller_home=$(getent passwd "$SUDO_USER" | cut -d: -f6)
+fi
+aegis_forgejo_print_kept_token_files "${XDG_CONFIG_HOME:-$caller_home/.config}"

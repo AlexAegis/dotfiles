@@ -111,6 +111,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: *install-traefik
+      - name: Install latest Bun release
+        if: ${{ steps.changes.outputs.run == 'true' }}
+        uses: oven-sh/setup-bun@v2
       - name: Test Forgejo
         if: ${{ steps.changes.outputs.run == 'true' }}
         run: make test-forgejo

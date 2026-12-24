@@ -5,7 +5,8 @@
 . "$(dirname -- "$0")/forgejo-helpers.sh"
 
 remove_module() {
-	run_in_host sh "$forgejo_resources/remove.sh"
+	run_in_host env -u SUDO_USER -u XDG_CONFIG_HOME "HOME=$host/home" \
+		sh "$forgejo_resources/remove.sh"
 }
 
 make_installed_host() {
@@ -35,8 +36,8 @@ kept_data_intact() {
 
 test_removal() {
 	make_installed_host removal
-	expect 'all 48 managed files exist before removal' test \
-		"$(installed_file_count)" -eq 48
+	expect 'all 51 managed files exist before removal' test \
+		"$(installed_file_count)" -eq 51
 	expect_status 0 'remove.sh succeeds' remove_module
 	expect 'remove.sh stops and disables forgejo.service' logged \
 		'systemctl disable --now forgejo.service'
@@ -90,8 +91,40 @@ test_removal() {
 	else
 		fail 'remove.sh lists preserved paths, credentials, archives, packages and tokens'
 	fi
+	expect 'remove.sh names no token file that does not exist' \
+		output_lacks 'publish-token'
 	expect_status 0 'repeat remove.sh succeeds when already removed' \
 		remove_module
+}
+
+test_kept_token_files() {
+	make_installed_host token-files
+	mkdir -p "$host/home/.config/aegis-forgejo" "$host/xdg/aegis-forgejo" \
+		"$host/sudo-home/.config/aegis-forgejo" || exit 1
+	printf '%s\n' "$stub_secret" \
+		>"$host/home/.config/aegis-forgejo/publish-token"
+	printf '%s\n' "$stub_secret" >"$host/xdg/aegis-forgejo/read-token"
+	printf '%s\n' "$stub_secret" \
+		>"$host/sudo-home/.config/aegis-forgejo/publish-token"
+	write_stub "$host_bin/getent" <<'EOF'
+[ "$1 $2" = 'passwd caller' ] || exit 2
+printf 'caller:x:1000:1000::%s/sudo-home:/bin/sh\n' "$stub_host"
+EOF
+	expect_status 0 'remove.sh succeeds with a token file' remove_module
+	expect 'remove.sh names the token file in the home folder' output_has \
+		"  publish token in $host/home/.config/aegis-forgejo/publish-token (delete the token in Forgejo under Settings, Applications, then this file)"
+	expect 'remove.sh prints no token' output_lacks "$stub_secret"
+	expect_status 0 'remove.sh succeeds with XDG_CONFIG_HOME' \
+		run_in_host env "HOME=$host/home" "XDG_CONFIG_HOME=$host/xdg" \
+		SUDO_USER=caller sh "$forgejo_resources/remove.sh"
+	expect 'remove.sh names the token file in XDG_CONFIG_HOME' output_has \
+		"  read token in $host/xdg/aegis-forgejo/read-token "
+	expect_status 0 'remove.sh succeeds under sudo' \
+		run_in_host env -u XDG_CONFIG_HOME "HOME=$host/home" \
+		SUDO_USER=caller sh "$forgejo_resources/remove.sh"
+	expect 'remove.sh names the token file of the user who called sudo' \
+		output_has \
+		"  publish token in $host/sudo-home/.config/aegis-forgejo/publish-token "
 }
 
 test_removal_while_backup_unit_triggers_resume() {
@@ -171,6 +204,7 @@ test_removal_with_invalid_instance_env() {
 }
 
 test_removal
+test_kept_token_files
 test_removal_while_backup_unit_triggers_resume
 test_failed_unit_disable_preserves_files
 test_missing_unit_is_skipped

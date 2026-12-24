@@ -4,8 +4,8 @@
 
 Run one local Forgejo instance using the Arch `forgejo` package, systemd unit,
 service user and data directory as packaged. This module manages instance
-configuration, setup, tokens, passwords, user client configuration, package
-exports, GitHub mirrors, backups, restores and health checks.
+configuration, setup, tokens, passwords, user client configuration, npm
+releases, package exports, GitHub mirrors, backups, restores and health checks.
 
 Out of scope: SSH and Forgejo Actions. The `traefik` module provides HTTPS and
 the access from other devices.
@@ -17,7 +17,7 @@ the access from other devices.
   inline guards. Condition scripts for steps 0 and 1 skip already-complete work.
 - CLI dispatchers: `resources/aegis-forgejo` (root commands, argument parsing
   and non-blocking locking), `resources/aegis-forgejo-client` (non-root user
-  registry configuration, login, removal and checks) and
+  registry configuration, login, removal, checks and releases) and
   `resources/aegis-forgejo-health` (non-root service and stamp check with
   optional `notify-send`).
 - Task scripts: `configure.sh`, `instance-file.sh`, `secrets.sh`,
@@ -27,20 +27,25 @@ the access from other devices.
   `instance-file.sh`, `secrets.sh`, `render-app-ini.sh`, `hosts-line.sh` and
   `route.sh` accept `--check` for read-only verification.
 - Python tools: `resources/export.py` (exports npm and cargo package files with
-  SHA-256 verification and `manifest.json`) and `resources/crate-publish.py`
-  (uploads `.crate` archives through the cargo web API).
+  SHA-256 verification and `manifest.json`), `resources/crate-publish.py`
+  (uploads `.crate` archives through the cargo web API) and
+  `resources/release-files.py` (reads the packages of a release from commits,
+  archives and the registry).
 - Shared helpers: `library.sh` (sources the rest), `paths.sh` (paths and
-  timeouts), `messages.sh` (error formatting), `pending-file.sh` (atomic temp
-  file and rename), `instance.sh` (`instance.env` and `instance.local.env`
-  parser and validator), `instance-url.sh` (validator, host and scheme of
-  `INSTANCE_URL`), `lock.sh` (non-blocking, waiting and passed-FD `flock`),
-  `stamp.sh` (36-hour stamp freshness), `api.sh` (Forgejo CLI runner,
-  `systemd-creds` reader and writer, authenticated `curl` calls and three-state
-  checks), `github-lib.sh` (GitHub API calls and GitHub credential checks),
-  `password-lib.sh` (hidden TTY input, password prompting and admin API password
-  updates), `client-lib.sh` (user `npmrc`, `environment.d` and `bunfig.toml`
-  helpers) and `client-auth.sh` (user npm and cargo credential detection, the
-  move of the npm token to a new address and publish token minting).
+  timeouts), `messages.sh` (error formatting and the list of kept token files),
+  `pending-file.sh` (atomic temp file and rename), `instance.sh` (`instance.env`
+  and `instance.local.env` parser and validator), `instance-url.sh` (validator,
+  host and scheme of `INSTANCE_URL`), `lock.sh` (non-blocking, waiting and
+  passed-FD `flock`), `stamp.sh` (36-hour stamp freshness), `api.sh` (Forgejo
+  CLI runner, `systemd-creds` reader and writer, authenticated `curl` calls and
+  three-state checks), `github-lib.sh` (GitHub API calls and GitHub credential
+  checks), `password-lib.sh` (hidden TTY input, password prompting and admin API
+  password updates), `client-lib.sh` (user `npmrc`, `environment.d` and
+  `bunfig.toml` helpers), `client-auth.sh` (user npm and cargo credential
+  detection, the move of the npm token to a new address and publish token
+  minting), `release.sh` (steps of a release) and `release-runner.sh` (runs one
+  step with its time limit, output and signals, reports failures and removes the
+  temporary folder).
 - Data lists and units: `manifest` (installed files, read exclusively by
   `manifest.sh`), `units` (managed system units and stamp names, read by
   `service.sh`, `status.sh`, `remove.sh` and `aegis-forgejo-health`), system
@@ -271,6 +276,112 @@ earlier token names.
   before it writes the new URL, so a failed run repeats the move. A token that
   the new address already has stays. Cargo stores its token under the registry
   name, so it needs no move.
+
+## Releases
+
+`release.sh` runs the steps that the readme lists.
+
+Input:
+
+- Commits and tags come from `git ls-remote origin`. Only those IDs are used
+  afterwards, because the remote-tracking branch and the local tags can be old
+  or changed. The fetch does not write `FETCH_HEAD`, which another fetch could
+  overwrite.
+- The version tool and the export run in private repositories. They borrow the
+  objects of the clone and have only the tags of `origin`. The clone gets no
+  tag, no other branch and no files.
+- `origin` has to name one GitHub repository, for the fetch and for the push.
+  GitHub is asked whether this repository is private, so another push address
+  would send the tag to a repository that nobody checked.
+- No Git hook runs, neither from `core.hooksPath` nor from a `hook.<name>`
+  setting. A hook file of the checkout can be uncommitted, and it would run with
+  the access of the release. A `pre-push` hook that fails would leave a
+  published version without its tag. The full check of the release commit
+  replaces these hooks. `aegis-full-check` clears the Git variables that turn
+  them off, so a check can test its own hooks.
+- A shallow clone is refused: its oldest commit looks like the first commit of
+  the repository, so a later commit could be released without a comparison of
+  its version. For the same reason, a failed Git call ends the release and never
+  counts as an older version.
+
+Version:
+
+- The release commit is found by the common version of the packages, not by its
+  message or by the last change of a manifest. A package that is added with the
+  current version therefore waits for the next release.
+- `bun run release` runs again on the parent of the release commit, in place of
+  a second implementation of its rules. A release commit that was rebased over a
+  breaking change keeps its old version without a conflict. This run finds it.
+- A higher version than the selected one passes. It comes from a release whose
+  tag arrived after the tool ran, or from an explicit choice.
+- The tool selects no prerelease by itself, so only the three numbers of a
+  prerelease are compared: `1.4.0-beta.2` passes when the tool selects `1.4.0`.
+- Without a parent, or when the parent has none of the manifests, there is no
+  earlier version to compare with.
+- The tag is pushed only after the upload. A tag without its packages in the
+  registry therefore means that the version was deleted there, that the registry
+  is an older backup or that the tag was made by hand. The version is refused,
+  so a pull never brings back a deleted version.
+
+Package:
+
+- The folder of the package is created after the full check, so a test cannot
+  write into it.
+- It is no Git repository. `bun install --ignore-scripts` runs there, because
+  install scripts such as `git config core.hooksPath` fail outside a repository.
+  `bun pm pack` still runs `prepack` and `prepare` of the package.
+- The release sets umask 022, because the archive contains the file modes. The
+  same commit then gives the same bytes, so a repeated run recognizes its own
+  upload. Another version of `bun` can give other bytes.
+- `git read-tree -u` writes the files in place of `git archive`, which leaves
+  out paths with the attribute `export-ignore`.
+- In a partial clone, the missing files of the release commit and of its parent
+  are fetched first, with one connection for each commit. The private
+  repositories and the full check cannot fetch them. This fetch names no local
+  commits (`fetch.negotiationAlgorithm=noop`), like the lazy fetch of Git: a
+  server with reachability bitmaps takes the files of a named commit as present
+  and leaves them out.
+
+Upload:
+
+- `npm publish` starts with an empty environment, a folder of its own and a user
+  configuration that contains only the token. The scope and its registry are
+  command options. A line `@scope:registry` in another `npmrc`, in
+  `publishConfig` or in the environment would otherwise decide where the package
+  goes, also against `--registry`.
+- All packages are compared with the registry before the first upload. After
+  each upload, the registry has to return the same hash before the tag is
+  pushed.
+- The registry is asked before the full check too, so an unreachable registry or
+  a rejected token fails early.
+- Requests to the instance use no proxy. Its name is added to `NO_PROXY` for the
+  installs.
+
+Token:
+
+- The file is separate from `npmrc`, so a token for installs never publishes. A
+  user without the file releases nothing after a pull.
+- The release puts the token into no argument, no environment variable and no
+  file of its own, because other programs of the user can read its temporary
+  folder. npm reads the token from a pipe (`/dev/fd/3` as its user
+  configuration), which opens after the last package script ended. A wrapper
+  script that reads the configuration before `npm` does leaves it empty, so the
+  upload fails.
+- npm writes no debug log. A registry that answers with the token still puts it
+  into the captured output, which is in the temporary folder until the release
+  removes that folder.
+- Limit: a test or a build script of the released commit runs as the same user
+  and can read the token file.
+
+Processes:
+
+- Each long step runs in a session of its own without a terminal and with an
+  empty standard input, and the password windows of Git and SSH are off, so no
+  program can ask a question. A signal ends the group of the running step. Then
+  the temporary folder is removed.
+- The lock is a file in the common Git folder, so linked worktrees share it. The
+  steps do not inherit its descriptor. A server that a test leaves behind cannot
+  keep it.
 
 ## Restart Decision
 
@@ -573,6 +684,11 @@ backups, restores or offline updates where the next boot loads the new binary.
   timeout (effective only alongside `AEGIS_FORGEJO_TEST_ROOT`).
 - `AEGIS_FORGEJO_TEST_LOCK_WAIT_SECONDS`: overrides the backup, resume, mirror
   sync and client lock wait timeouts (effective only with
+  `AEGIS_FORGEJO_TEST_ROOT`).
+- `AEGIS_FORGEJO_TEST_RELEASE_LOCK_WAIT_SECONDS`,
+  `AEGIS_FORGEJO_TEST_RELEASE_NETWORK_SECONDS` and
+  `AEGIS_FORGEJO_TEST_RELEASE_WORK_SECONDS`: override the wait for another
+  release and the time limits of its steps (effective only alongside
   `AEGIS_FORGEJO_TEST_ROOT`).
 - `AEGIS_FORGEJO_TEST_STAMP_MAX_AGE_SECONDS`: overrides the stamp freshness
   threshold (effective only alongside `AEGIS_FORGEJO_TEST_ROOT`).

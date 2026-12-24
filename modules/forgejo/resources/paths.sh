@@ -20,6 +20,9 @@ aegis_forgejo_migrate_service=github
 aegis_forgejo_migrate_timeout_seconds=3600
 aegis_forgejo_mirror_wait_seconds=300
 aegis_forgejo_github_wait_seconds=300
+aegis_forgejo_release_lock_wait_seconds=1800
+aegis_forgejo_release_network_seconds=300
+aegis_forgejo_release_work_seconds=3600
 
 if [ "$aegis_forgejo_effective_uid" != 0 ] &&
 	[ -n "${AEGIS_FORGEJO_TEST_ROOT:-}" ]; then
@@ -40,6 +43,9 @@ if [ "$aegis_forgejo_effective_uid" != 0 ] &&
 	aegis_forgejo_migrate_service=${AEGIS_FORGEJO_TEST_MIGRATE_SERVICE:-github}
 	aegis_forgejo_mirror_wait_seconds=${AEGIS_FORGEJO_TEST_MIRROR_WAIT_SECONDS:-300}
 	aegis_forgejo_github_wait_seconds=${AEGIS_FORGEJO_TEST_GITHUB_WAIT_SECONDS:-300}
+	aegis_forgejo_release_lock_wait_seconds=${AEGIS_FORGEJO_TEST_RELEASE_LOCK_WAIT_SECONDS:-1800}
+	aegis_forgejo_release_network_seconds=${AEGIS_FORGEJO_TEST_RELEASE_NETWORK_SECONDS:-300}
+	aegis_forgejo_release_work_seconds=${AEGIS_FORGEJO_TEST_RELEASE_WORK_SECONDS:-3600}
 fi
 
 aegis_forgejo_admin_owner=$aegis_forgejo_admin_user:$aegis_forgejo_admin_group
