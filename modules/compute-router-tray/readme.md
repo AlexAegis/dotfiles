@@ -11,8 +11,10 @@ submodule and installs it to `$XDG_DATA_HOME/compute-router-tray`. It does not
 install the router. The module applies only to a systemd machine with Plasma,
 the user `agent` and a checkout of the submodule that contains the tray.
 
-pont does not detect a change of the submodule. After each update of it, run
-`pont -fx compute-router-tray`. Before you remove the submodule, run
+Each installation of the module `compute-router`, such as by `pontupgrade` after
+a change of the submodule, also installs the tray again. On a machine without
+that module, run `pont -fx compute-router-tray` after a change of the submodule:
+pont does not detect it. Before you remove the submodule, run
 `pont -rr compute-router-tray`. Without the submodule, pont skips the removal
 steps.
 
