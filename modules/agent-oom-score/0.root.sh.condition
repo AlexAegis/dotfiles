@@ -1,0 +1,5 @@
+# shellcheck shell=sh
+# pont runs 0.root.sh on status 0 and skips it on status 1
+uid=$(id -u agent) || exit 2
+! cmp -s ./resources/agent-oom-score.conf \
+	"/etc/systemd/system/user@$uid.service.d/50-agent-oom-score.conf"
