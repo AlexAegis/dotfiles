@@ -1,0 +1,9 @@
+[Unit]
+Description=Room on the RAM drive of the user agent, each minute
+
+[Timer]
+OnCalendar=minutely
+AccuracySec=1s
+
+[Install]
+WantedBy=timers.target

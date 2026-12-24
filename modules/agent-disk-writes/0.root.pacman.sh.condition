@@ -1,0 +1,3 @@
+# shellcheck shell=sh
+[ ! -x /usr/lib/systemd/system-generators/zram-generator ] ||
+	[ ! -x /usr/bin/mkfs.xfs ] || [ ! -x /usr/bin/perl ]

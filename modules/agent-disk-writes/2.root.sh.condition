@@ -1,0 +1,7 @@
+# shellcheck shell=sh
+# pont runs 2.root.sh on status 0 and skips it on status 1
+mounted=$(findmnt -r -n -t btrfs -o FSROOT,UUID --mountpoint /home/agent)
+profiles=/sys/fs/btrfs/${mounted#* }/allocation/metadata
+[ "${mounted%% *}" = / ] &&
+	[ ! -e "/var/lib/agent-disk-writes/converted-${mounted#* }" ] &&
+	{ [ -d "$profiles/dup" ] || [ -d "$profiles/single" ]; }

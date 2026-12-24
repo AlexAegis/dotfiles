@@ -1,0 +1,3 @@
+# The owner's own setup, on an Arch machine with systemd and the agent user
+[ "$pacman" ] && [ "$systemd" ] && [ -w "$DOTFILES_HOME" ] &&
+	getent passwd agent >/dev/null

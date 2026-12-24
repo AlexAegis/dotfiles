@@ -1,0 +1,14 @@
+[Unit]
+Description=Room on the RAM drive of the user agent
+
+[Service]
+Type=oneshot
+User=agent
+ExecStart=/usr/local/libexec/agent-disk-writes/keep-room.sh
+ExecStopPost=/bin/sh -c '[ "$SERVICE_RESULT" = success ] || rm -f /home/agent/.local/state/agent-work/ram/has-room'
+TimeoutStartSec=50
+SyslogLevel=warning
+LogLevelMax=notice
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=-/home/agent/.local/state/agent-work/ram

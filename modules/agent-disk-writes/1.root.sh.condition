@@ -1,0 +1,19 @@
+# shellcheck shell=sh
+# pont runs 1.root.sh on status 0 and skips it on status 1
+units=/etc/systemd/system
+mount_unit=$(systemd-escape --path --suffix=mount \
+	/home/agent/.local/state/agent-work/ram) || exit 2
+! {
+	cmp -s ./resources/zram-generator.conf \
+		/etc/systemd/zram-generator.conf.d/50-agent-disk-writes.conf &&
+		cmp -s ./resources/mount.conf \
+			"$units/$mount_unit.d/50-agent-disk-writes.conf" &&
+		cmp -s ./resources/agent-disk-writes.service \
+			"$units/agent-disk-writes.service" &&
+		cmp -s ./resources/agent-disk-writes.timer \
+			"$units/agent-disk-writes.timer" &&
+		cmp -s ./resources/keep-room.sh \
+			/usr/local/libexec/agent-disk-writes/keep-room.sh &&
+		systemctl is-enabled --quiet agent-disk-writes.timer &&
+		systemctl is-active --quiet agent-disk-writes.timer
+}
