@@ -2,8 +2,10 @@
 """Upload .crate files to a cargo registry through its web API."""
 
 import argparse
+import ipaddress
 import json
 import pathlib
+import socket
 import struct
 import sys
 import tarfile
@@ -18,7 +20,6 @@ DEPENDENCY_TABLES = (
     ("dev-dependencies", "dev"),
     ("build-dependencies", "build"),
 )
-LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
 
 
 class NoRedirectHandler(urllib.request.HTTPRedirectHandler):
@@ -35,10 +36,18 @@ def normalize_index_url(raw_url):
     return cleaned
 
 
+def is_this_machine(hostname):
+    try:
+        found = socket.getaddrinfo(hostname, None)
+    except OSError:
+        return False
+    return all(ipaddress.ip_address(entry[4][0]).is_loopback for entry in found)
+
+
 def build_opener(url):
     parsed = urllib.parse.urlparse(url)
     handlers = [NoRedirectHandler()]
-    if parsed.hostname in LOOPBACK_HOSTS:
+    if is_this_machine(parsed.hostname):
         handlers.append(urllib.request.ProxyHandler({}))
     return urllib.request.build_opener(*handlers)
 

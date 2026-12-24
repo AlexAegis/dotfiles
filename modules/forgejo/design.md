@@ -532,8 +532,9 @@ writes files and `manifest.json` atomically.
 auth-required registries), unpacks each `.crate` archive's `Cargo.toml`, maps
 dependencies referencing the old registry index to the target registry (`null`)
 and sends Cargo's binary `PUT /api/v1/crates/new` payload. Both tools refuse
-HTTP redirects, bypass system proxies for loopback hosts and accept only `http`
-and `https` URLs.
+HTTP redirects, bypass system proxies for this machine and accept only `http`
+and `https` URLs. `crate-publish.py` looks up the host for this, because the
+name of the instance leads to a loopback address.
 
 ## Installed Files
 

@@ -201,6 +201,14 @@ EOF
 		"$(jq -r '.meta.deps[] | select(.name == "other") | .registry' "$upload_json")" = \
 		'https://other.example/index/'
 
+	closed_proxy=http://127.0.0.1:1
+	expect_status 0 'crate-publish.py sends no token through a proxy for this machine' \
+		env "http_proxy=$closed_proxy" "HTTP_PROXY=$closed_proxy" \
+		no_proxy= NO_PROXY= python3 -I "$forgejo_resources/crate-publish.py" \
+		--token-file "$host/auth-file" "http://127.1:$mock_port/index" \
+		'http://old.test:3300/api/packages/old/cargo/' \
+		"$host/greeter-0.2.0.crate"
+
 	expect_status 0 'crate-publish.py reads authorization from stdin' \
 		python3 -I "$forgejo_resources/crate-publish.py" \
 		"http://127.0.0.1:$mock_port/index" \
