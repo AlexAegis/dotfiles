@@ -1,6 +1,7 @@
 # AI development setup
 :ai
 forgejo
+full-check
 github-runner
 tailscale
 traefik
