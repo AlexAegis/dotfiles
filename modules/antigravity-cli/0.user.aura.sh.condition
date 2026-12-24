@@ -1,0 +1,2 @@
+# shellcheck shell=sh
+[ ! -x /usr/bin/agy ]
