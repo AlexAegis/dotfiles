@@ -35,7 +35,8 @@ jobs:
         if: ${{ !cancelled() }}
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends inotify-tools zsh
+          sudo apt-get install -y --no-install-recommends \
+            inotify-tools util-linux-extra zsh
       - name: Install latest Traefik release
         if: ${{ !cancelled() }}
         env:

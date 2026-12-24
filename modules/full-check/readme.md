@@ -86,6 +86,8 @@ working directory is a new repository without a commit:
   and runs without the lock. The queue limits the load and decides no result.
 - A queued command has `AEGIS_FULL_CHECK_QUEUED=1`. A `queue` call inside it
   does not wait.
+- The lock lasts until the command ends, also when `KILL` ends
+  `aegis-full-check` before it.
 - The command does not get the descriptor of the lock, so a process that it
   leaves behind does not keep the queue closed.
 
@@ -124,7 +126,7 @@ pont -ex full-check
 - `0.root.sh` installs `/usr/local/bin/aegis-full-check` and
   `/etc/tmpfiles.d/aegis-full-check.conf`, then creates the lock file. Skipped
   by its condition when all three are up to date.
-- Requirements: systemd, `git`, `bash`, `util-linux`, `procps-ng` 4 and
-  `coreutils`.
+- Requirements: systemd, `git`, `bash`, `util-linux` 2.39 with `waitpid`,
+  `procps-ng` 4 and `coreutils`.
 
 `pont -rr full-check` removes the three files.

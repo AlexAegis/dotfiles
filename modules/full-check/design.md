@@ -13,8 +13,8 @@ bash, not POSIX `sh`:
   process ID than the one that the command waits for, and its failure would be
   lost. `setsid --wait` covers the same case a second time.
 
-`flock`, `setsid`, `pkill` and `pidwait` do the rest, so the module needs no
-build step.
+`flock`, `setsid`, `waitpid`, `pkill` and `pidwait` do the rest, so the module
+needs no build step.
 
 ## Export
 
@@ -65,6 +65,19 @@ build step.
 - `flock` needs only read access, so the file belongs to root and each user can
   open it. A user cannot replace or remove it.
 - A user can keep the lock on purpose. The limit of the wait bounds the effect.
+- A `waitpid` in a session of its own also has the descriptor of the lock and
+  waits for the process of the queued command. The lock therefore lasts as long
+  as the command, also after a `KILL` of `aegis-full-check`, and not as long as
+  a process that the command leaves behind.
+- The command starts after the session of this `waitpid` exists: it waits for
+  the end of a pipe, which only that session closes. So no signal to the command
+  or to the group of the caller ends the `waitpid` alone.
+- When this `waitpid` cannot run, the command runs without it. The lock then
+  ends with `aegis-full-check`, also after a `KILL`.
+- This `waitpid` is no child of the command, so a command that waits for all its
+  children does not wait for it.
+- After the command ended, `aegis-full-check` unlocks the file itself, so the
+  next command does not depend on the end of the `waitpid`.
 
 ## Test Overrides
 

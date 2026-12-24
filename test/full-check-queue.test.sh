@@ -39,6 +39,9 @@ test_plain_command() {
 	expect_status 0 'closed standard input: command runs' \
 		sh -c '"$full_check_command" queue true <&-'
 	expect_text 'command runs with the lowest priority' 19 "$(queue nice)"
+	expect_text 'command starts without a child process' none \
+		"$(queue sh -c 'read -r children <"/proc/$$/task/$$/children"
+			printf "%s\n" "${children:-none}"')"
 	expect_text 'Git variables reach the command' decoy \
 		"$(GIT_EDITOR=decoy queue sh -c 'printf "%s\n" "$GIT_EDITOR"')"
 }

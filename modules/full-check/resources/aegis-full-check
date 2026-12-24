@@ -110,6 +110,7 @@ end_session() {
 	read_running_names
 	[[ -z $running_names ]] || report "still running after KILL: $running_names"
 	[[ -z $child_pid ]] || wait "$child_pid" 2>/dev/null
+	child_pid=
 }
 
 remove_export() {
@@ -127,12 +128,21 @@ clean_up() {
 	fi
 	[[ -z $child_session ]] || end_session
 	[[ -z $export_dir ]] || remove_export
+	[[ -z $lock_fd || -n $child_pid ]] || flock -u "$lock_fd"
+}
+
+keep_lock_during() {
+	: "$(
+		setsid sh -c 'exec >/dev/null; exec waitpid "$1"' sh "$1" \
+			</dev/null 2>/dev/null &
+	)"
+	exec {lock_fd}<&-
 }
 
 start_command() {
 	hold_signals
 	(
-		[[ -z $lock_fd ]] || exec {lock_fd}<&-
+		[[ -z $lock_fd ]] || keep_lock_during "$BASHPID"
 		if [[ $1 == setsid ]]; then
 			export AEGIS_FULL_CHECK_SESSION=$BASHPID
 			export AEGIS_FULL_CHECK_GRACE_SECONDS=$grace_seconds
