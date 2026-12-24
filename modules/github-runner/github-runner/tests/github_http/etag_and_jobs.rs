@@ -35,7 +35,7 @@ fn etag_304_fallbacks_and_retry_after_work_over_http() {
                     }
                 }
             }
-            ("GET", "/repos/example-org/example-repo/actions/runs?status=queued&per_page=30") => {
+            ("GET", "/repos/example-org/example-repo/actions/runs?status=queued&per_page=100") => {
                 MockReply {
                     status: 200,
                     headers: vec![],
@@ -44,7 +44,7 @@ fn etag_304_fallbacks_and_retry_after_work_over_http() {
             }
             (
                 "GET",
-                "/repos/example-org/example-repo/actions/runs?status=in_progress&per_page=30",
+                "/repos/example-org/example-repo/actions/runs?status=in_progress&per_page=100",
             ) => MockReply {
                 status: 429,
                 headers: vec![("Retry-After".to_owned(), "42".to_owned())],

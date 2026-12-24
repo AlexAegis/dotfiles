@@ -315,8 +315,9 @@ Limits:
   does not answer, no icon shows. While the notification or system bus
   connect waits, the icon shows `Unknown` with `connecting`.
 - L7: a job shows in the menu after the poller sees it, up to
-  `poll_interval_secs` after its start. Until then its entry opens the Actions
-  page.
+  `poll_interval_secs` after its start. With more than 30 active runs in its
+  repository, this can take some polls more. Until then its entry opens the
+  Actions page.
 - L8: the supervisor writes the status file at the end of each step. A step
   of more than 300 s, such as during a network outage, shows `Unknown`. A sent
   drain shows as `Draining` at the end of the current step.

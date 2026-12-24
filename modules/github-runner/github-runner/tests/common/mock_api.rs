@@ -7,13 +7,13 @@ use std::{
     time::Duration,
 };
 
-use anyhow::{Result, bail};
+use anyhow::{Result, anyhow, bail};
 use github_runner::{
     config::RepoKey,
     github::{
         http::RateLimitedError,
         model::{GitHubRunner, JitConfigResponse, WorkflowJob, WorkflowRun},
-        rest::{DeleteRunnerResult, GitHubApi, PollResult},
+        rest::{DeleteRunnerResult, GitHubApi, IncompleteRunsError, PollResult},
         visibility::{RepoVisibility, RepositoryNotPrivateError},
     },
 };
@@ -30,6 +30,7 @@ pub struct MockApiState {
     pub preflight_fail: bool,
     pub public_repos: BTreeSet<RepoKey>,
     pub runs: Vec<WorkflowRun>,
+    pub later_pages_of_runs_fail: bool,
     pub jobs: Vec<WorkflowJob>,
     pub jobs_by_run: BTreeMap<u64, Result<Vec<WorkflowJob>, String>>,
     pub runners: Vec<GitHubRunner>,
@@ -66,6 +67,7 @@ impl Default for MockApiState {
             preflight_fail: false,
             public_repos: BTreeSet::new(),
             runs: Vec::new(),
+            later_pages_of_runs_fail: false,
             jobs: Vec::new(),
             jobs_by_run: BTreeMap::new(),
             runners: Vec::new(),
@@ -137,7 +139,12 @@ impl GitHubApi for MockApi {
             if let Some(msg) = &guard.poll_error {
                 bail!("{msg}");
             }
-            return Ok(PollResult::Runs(guard.runs.clone()));
+            let runs = guard.runs.clone();
+            if guard.later_pages_of_runs_fail {
+                let cause = anyhow!("HTTP 503");
+                return Err(IncompleteRunsError { runs, cause }.into());
+            }
+            return Ok(PollResult::Runs(runs));
         }
         guard.polled_repos.push(repo.clone());
         if let Some(flag) = &guard.trigger_sigterm_on_first_poll {

@@ -9,10 +9,11 @@ use crate::{
     config::RepoKey,
     github::{
         http::RateLimitedError,
+        known_jobs::KnownJobs,
         model::{WorkflowRun, aggregate_jobs},
         queued_demand::QueuedDemand,
         rate_limit::RepoRateLimits,
-        rest::{GitHubApi, PollResult},
+        rest::{GitHubApi, IncompleteRunsError, PollResult},
     },
     slot::state::SlotState,
 };
@@ -22,17 +23,25 @@ struct RepoPollTracker {
     next_fallback: Instant,
     recent_active_run_ids: BTreeSet<u64>,
     fallback_active_run_ids: BTreeSet<u64>,
+    partial_fallback_run_ids: BTreeSet<u64>,
+    known_jobs: KnownJobs,
+    known_queued: QueuedDemand,
     queued: QueuedDemand,
     queued_stale: bool,
     jobs_without_created_at: BTreeSet<u64>,
 }
 
 impl RepoPollTracker {
-    fn active_run_ids(&self) -> Vec<u64> {
-        self.recent_active_run_ids
-            .union(&self.fallback_active_run_ids)
-            .copied()
-            .collect()
+    fn active_run_ids(&self) -> BTreeSet<u64> {
+        [
+            &self.recent_active_run_ids,
+            &self.fallback_active_run_ids,
+            &self.partial_fallback_run_ids,
+        ]
+        .into_iter()
+        .flatten()
+        .copied()
+        .collect()
     }
 }
 
@@ -58,7 +67,7 @@ pub struct RepoPoller {
 
 enum FallbackOutcome {
     Complete(BTreeSet<u64>),
-    Partial,
+    Partial(BTreeSet<u64>),
     RateLimited { retry_after: Duration },
     Aborted,
 }
@@ -87,6 +96,9 @@ impl RepoPoller {
                     next_fallback: now + offset,
                     recent_active_run_ids: BTreeSet::new(),
                     fallback_active_run_ids: BTreeSet::new(),
+                    partial_fallback_run_ids: BTreeSet::new(),
+                    known_jobs: KnownJobs::default(),
+                    known_queued: QueuedDemand::default(),
                     queued: QueuedDemand::default(),
                     queued_stale: false,
                     jobs_without_created_at: BTreeSet::new(),
@@ -139,11 +151,23 @@ impl RepoPoller {
         }
     }
 
+    /// The queued jobs that the last poll read, for VM starts. A poll that stops early or has a
+    /// newly failed read keeps the jobs of the poll before it.
     #[must_use]
     pub fn queued_demand(&self) -> BTreeMap<RepoKey, QueuedDemand> {
         self.trackers
             .iter()
             .map(|(repo, tracker)| (repo.clone(), tracker.queued.clone()))
+            .collect()
+    }
+
+    /// The queued jobs of the active runs, each run as last read. A poll that stops early or has a
+    /// newly failed read keeps the jobs of the poll before it.
+    #[must_use]
+    pub fn known_demand(&self) -> BTreeMap<RepoKey, QueuedDemand> {
+        self.trackers
+            .iter()
+            .map(|(repo, tracker)| (repo.clone(), tracker.known_queued.clone()))
             .collect()
     }
 
@@ -246,12 +270,16 @@ fn poll_single_repo(
                 saw_update = true;
                 if let Some(tracker) = trackers.get_mut(repo) {
                     tracker.fallback_active_run_ids = fallback_ids;
+                    tracker.partial_fallback_run_ids.clear();
                     tracker.next_fallback = done + config.fallback_interval;
                 }
             }
-            FallbackOutcome::Partial => {
+            FallbackOutcome::Partial(found_ids) => {
                 let done = ctx.clock.now();
                 if let Some(tracker) = trackers.get_mut(repo) {
+                    if !found_ids.is_empty() {
+                        tracker.partial_fallback_run_ids = found_ids;
+                    }
                     tracker.next_fallback = done + config.fallback_interval;
                 }
             }
@@ -265,66 +293,63 @@ fn poll_single_repo(
         }
     }
 
-    let Some(run_ids) = trackers.get(repo).and_then(|tracker| {
-        let ids = tracker.active_run_ids();
-        if !saw_update && ids.is_empty() {
-            None
-        } else {
-            Some(ids)
-        }
-    }) else {
+    let Some(tracker) = trackers.get_mut(repo) else {
         return;
     };
-    refresh_job_demand(config, trackers, repo, &run_ids, ctx);
+    let active = tracker.active_run_ids();
+    if !saw_update && active.is_empty() {
+        return;
+    }
+    refresh_job_demand(config, tracker, repo, &active, ctx);
 }
 
 fn refresh_job_demand(
     config: &PollConfig,
-    trackers: &mut BTreeMap<RepoKey, RepoPollTracker>,
+    tracker: &mut RepoPollTracker,
     repo: &RepoKey,
-    run_ids: &[u64],
+    active: &BTreeSet<u64>,
     ctx: &mut PollContext<'_>,
 ) {
-    let mut all_jobs = Vec::new();
-    let mut saw_error = false;
-    for &run_id in run_ids {
+    for run_id in tracker.known_jobs.start_poll(active) {
         if ctx.abort.load(Ordering::Acquire) {
             return;
         }
         match ctx.api.list_run_jobs(repo, run_id, ctx.abort) {
-            Ok(jobs) => all_jobs.extend(jobs),
+            Ok(jobs) => tracker
+                .known_jobs
+                .record(run_id, jobs, &config.runner_labels),
             Err(err) => {
                 if let Some(rl) = err.downcast_ref::<RateLimitedError>() {
                     let done = ctx.clock.now();
                     ctx.rate_limits.record(repo, done, rl.retry_after);
-                    mark_queued_stale(trackers, repo);
+                    tracker.queued_stale = true;
                     return;
                 }
-                saw_error = true;
+                tracker.known_jobs.record_failure(run_id);
                 if !ctx.abort.load(Ordering::Acquire) {
                     eprintln!("aegis-runner: list_run_jobs failed for {repo} run {run_id}: {err}");
                 }
             }
         }
     }
-    if !saw_error {
-        let snapshot = aggregate_jobs(&all_jobs, &config.runner_labels);
-        for (runner_name, job) in &snapshot.non_queued_jobs {
+    if !tracker.known_jobs.has_new_failure() {
+        let known = aggregate_jobs(tracker.known_jobs.jobs(), &config.runner_labels);
+        for (runner_name, job) in &known.non_queued_jobs {
             for slot in ctx.slots.iter_mut() {
                 slot.observe_job(runner_name, job);
             }
         }
-        if let Some(tracker) = trackers.get_mut(repo) {
-            for job_id in snapshot
-                .jobs_without_created_at
-                .difference(&tracker.jobs_without_created_at)
-            {
-                eprintln!("aegis-runner: job {job_id} of {repo} has no valid created_at");
-            }
-            tracker.queued = snapshot.queued;
-            tracker.queued_stale = false;
-            tracker.jobs_without_created_at = snapshot.jobs_without_created_at;
+        for job_id in known
+            .jobs_without_created_at
+            .difference(&tracker.jobs_without_created_at)
+        {
+            eprintln!("aegis-runner: job {job_id} of {repo} has no valid created_at");
         }
+        let just_read = tracker.known_jobs.jobs_read_in_this_poll();
+        tracker.queued = aggregate_jobs(just_read, &config.runner_labels).queued;
+        tracker.queued_stale = false;
+        tracker.known_queued = known.queued;
+        tracker.jobs_without_created_at = known.jobs_without_created_at;
     }
 }
 
@@ -356,13 +381,16 @@ fn poll_fallback_runs(
                 if !abort.load(Ordering::Acquire) {
                     eprintln!("aegis-runner: fallback poll ({status}) failed for {repo}: {err}");
                 }
+                if let Ok(incomplete) = err.downcast::<IncompleteRunsError>() {
+                    collect_active_runs(incomplete.runs, &mut discovered);
+                }
             }
         }
     }
     if both_succeeded {
         FallbackOutcome::Complete(discovered)
     } else {
-        FallbackOutcome::Partial
+        FallbackOutcome::Partial(discovered)
     }
 }
 

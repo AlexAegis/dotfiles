@@ -1,6 +1,7 @@
-use std::{collections::BTreeMap, sync::atomic::AtomicBool, time::Duration};
+use std::{collections::BTreeMap, fmt, sync::atomic::AtomicBool, time::Duration};
 
 use anyhow::{Context, Result, bail};
+use serde::de::DeserializeOwned;
 
 use crate::{
     clock::Clock,
@@ -27,6 +28,21 @@ pub enum PollResult {
     Runs(Vec<WorkflowRun>),
     RateLimited { retry_after: Duration },
 }
+
+/// A list of runs with a failed page. The runs are those of the pages before it.
+#[derive(Debug)]
+pub struct IncompleteRunsError {
+    pub runs: Vec<WorkflowRun>,
+    pub cause: anyhow::Error,
+}
+
+impl fmt::Display for IncompleteRunsError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{:#} after {} runs", self.cause, self.runs.len())
+    }
+}
+
+impl std::error::Error for IncompleteRunsError {}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DeleteRunnerResult {
@@ -103,6 +119,67 @@ impl<'a> GitHubRestClient<'a> {
         parse_repo_visibility(&res.body)
             .with_context(|| format!("failed to parse the visibility of {repo}"))
     }
+
+    fn list_runs_with_status(
+        &mut self,
+        repo: &RepoKey,
+        status: &str,
+        abort: &AtomicBool,
+    ) -> Result<PollResult> {
+        let url = format!(
+            "{}/repos/{repo}/actions/runs?status={status}&per_page=100",
+            self.http.api_base()
+        );
+        let mut runs = Vec::new();
+        let read = self.read_pages(
+            &format!("poll_runs for {repo}"),
+            url,
+            |page: WorkflowRunsResponse| runs.extend(page.workflow_runs),
+            abort,
+        );
+        let Err(cause) = read else {
+            return Ok(PollResult::Runs(runs));
+        };
+        match cause.downcast_ref::<RateLimitedError>() {
+            Some(limit) => Ok(PollResult::RateLimited {
+                retry_after: limit.retry_after,
+            }),
+            None => Err(IncompleteRunsError { runs, cause }.into()),
+        }
+    }
+
+    fn read_pages<Page: DeserializeOwned>(
+        &mut self,
+        request_name: &str,
+        first_url: String,
+        mut take_page: impl FnMut(Page),
+        abort: &AtomicBool,
+    ) -> Result<()> {
+        let mut next_url = Some(first_url);
+        let mut page = 0;
+        while let Some(url) = next_url.take() {
+            check_not_aborted(abort)?;
+            page += 1;
+            if page > MAX_PAGES {
+                bail!("{request_name} exceeded the pagination limit");
+            }
+            let res = self
+                .http
+                .request(HttpMethod::Get, &url, None, None, abort)?;
+            if let Some(err) = rate_limited_error(&res) {
+                return Err(err);
+            }
+            if res.status != 200 {
+                bail!("{request_name} returned HTTP {}", res.status);
+            }
+            take_page(
+                serde_json::from_str(&res.body)
+                    .with_context(|| format!("failed to parse the reply to {request_name}"))?,
+            );
+            next_url = self.http.verified_next_link(res.link.as_deref())?;
+        }
+        Ok(())
+    }
 }
 
 fn retry_after(res: &RawResponse) -> Duration {
@@ -151,22 +228,14 @@ impl GitHubApi for GitHubRestClient<'_> {
         status_filter: Option<&str>,
         abort: &AtomicBool,
     ) -> Result<PollResult> {
-        let base = self.http.api_base().to_owned();
-        let (url, use_etag) = match status_filter {
-            Some(status) => (
-                format!("{base}/repos/{repo}/actions/runs?status={status}&per_page=30"),
-                false,
-            ),
-            None => (
-                format!("{base}/repos/{repo}/actions/runs?per_page=30"),
-                true,
-            ),
-        };
-        let cached_etag = if use_etag {
-            self.run_etags.get(&url).cloned()
-        } else {
-            None
-        };
+        if let Some(status) = status_filter {
+            return self.list_runs_with_status(repo, status, abort);
+        }
+        let url = format!(
+            "{}/repos/{repo}/actions/runs?per_page=30",
+            self.http.api_base()
+        );
+        let cached_etag = self.run_etags.get(&url).cloned();
         let res = self
             .http
             .request(HttpMethod::Get, &url, cached_etag.as_deref(), None, abort)?;
@@ -183,15 +252,13 @@ impl GitHubApi for GitHubRestClient<'_> {
         }
         let parsed: WorkflowRunsResponse = serde_json::from_str(&res.body)
             .with_context(|| format!("failed to parse workflow runs for {repo}"))?;
-        if use_etag {
-            if let Some(tag) = res.etag {
-                if self.run_etags.len() >= MAX_CACHE_ENTRIES && !self.run_etags.contains_key(&url) {
-                    self.run_etags.clear();
-                }
-                self.run_etags.insert(url, tag);
-            } else {
-                self.run_etags.remove(&url);
+        if let Some(tag) = res.etag {
+            if self.run_etags.len() >= MAX_CACHE_ENTRIES && !self.run_etags.contains_key(&url) {
+                self.run_etags.clear();
             }
+            self.run_etags.insert(url, tag);
+        } else {
+            self.run_etags.remove(&url);
         }
         Ok(PollResult::Runs(parsed.workflow_runs))
     }
@@ -263,33 +330,18 @@ impl GitHubApi for GitHubRestClient<'_> {
     }
 
     fn list_runners(&mut self, repo: &RepoKey, abort: &AtomicBool) -> Result<Vec<GitHubRunner>> {
-        let mut next_url = Some(format!(
+        let url = format!(
             "{}/repos/{repo}/actions/runners?per_page=100",
             self.http.api_base()
-        ));
-        let mut all_runners = Vec::new();
-        let mut page = 0;
-        while let Some(url) = next_url.take() {
-            check_not_aborted(abort)?;
-            page += 1;
-            if page > MAX_PAGES {
-                bail!("exceeded runner pagination limit for {repo}");
-            }
-            let res = self
-                .http
-                .request(HttpMethod::Get, &url, None, None, abort)?;
-            if let Some(err) = rate_limited_error(&res) {
-                return Err(err);
-            }
-            if res.status != 200 {
-                bail!("list_runners for {repo} returned HTTP {}", res.status);
-            }
-            let parsed: RunnersResponse = serde_json::from_str(&res.body)
-                .with_context(|| format!("failed to parse runners for {repo}"))?;
-            all_runners.extend(parsed.runners);
-            next_url = self.http.verified_next_link(res.link.as_deref())?;
-        }
-        Ok(all_runners)
+        );
+        let mut runners = Vec::new();
+        self.read_pages(
+            &format!("list_runners for {repo}"),
+            url,
+            |page: RunnersResponse| runners.extend(page.runners),
+            abort,
+        )?;
+        Ok(runners)
     }
 
     fn generate_jitconfig(

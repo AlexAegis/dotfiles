@@ -231,6 +231,28 @@ checks of [Resource Caps](#resource-caps) apply to every start.
     `?status=in_progress` fallbacks, same-origin `Link: rel="next"` pagination,
     bounded 5 s connect / 10 s global HTTP timeouts, per-request `SIGTERM` abort
     checks and shared per-repo `Retry-After` backoff.
+  - Jobs of a long queue (`github/known_jobs.rs`): a read of the jobs of one run
+    takes at least one request, so a poll reads the jobs of at most 30 runs in a
+    repository.
+    - 10 places go to the runs whose last read showed the oldest queued jobs for
+      this runner, because the deadline applies to these jobs first. Without
+      these places, a free slot could wait until a run with a queued job gets
+      its turn. With more than 10 VM slots, a free slot can still wait. The
+      other runs take turns, new ones first.
+    - VM starts count only the queued jobs that the poll read, not the
+      remembered ones, because a remembered job can be taken or cancelled by
+      now.
+    - The waiting jobs in `status.json` are those of every active run as last
+      read. After a start with a long queue, their number is complete only after
+      some polls.
+    - When the read of a run fails, the poll keeps the counts of the poll before
+      it. While further reads of this run fail, the polls count the other runs.
+      The run then has no place among the 10.
+    - When a later page of a list fails, the runs of the pages before it join
+      those of the last complete lists. When both lists fail at their first
+      page, the known runs stay.
+    - GitHub returns at most 1,000 runs for a status. The supervisor does not
+      see more.
   - Round-robin scheduler (`scheduler.rs`) with bounded `lag_grace`
     anti-duplicate demand accounting and admission checks (`host_resources.rs`).
   - Idle admission (`idle/`, `github/queued_demand.rs`), as

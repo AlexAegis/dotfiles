@@ -21,7 +21,7 @@ impl Supervisor<'_> {
         self.idle_gate
             .filter_queued(&mut queued_counts, &demand, host_idle, now_unix);
         self.queue_wait = self.idle_gate.queue_wait(
-            &demand,
+            &self.poller.known_demand(),
             &self.scheduler.in_flight(&self.slots, now),
             host_idle,
             now_unix,

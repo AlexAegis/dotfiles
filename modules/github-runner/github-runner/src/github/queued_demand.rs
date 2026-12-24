@@ -22,6 +22,13 @@ impl QueuedDemand {
         self.created_unix_secs.is_empty()
     }
 
+    /// The creation time of the oldest job. An unknown time counts as the newest.
+    #[must_use]
+    pub fn oldest(&self) -> Option<u64> {
+        let created = self.created_unix_secs.first()?;
+        Some(created.unwrap_or(u64::MAX))
+    }
+
     pub fn remove_oldest(&mut self) {
         if !self.created_unix_secs.is_empty() {
             self.created_unix_secs.remove(0);

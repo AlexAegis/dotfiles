@@ -133,7 +133,10 @@ pub fn labels_match(job_labels: &[String], runner_labels: &[String]) -> bool {
 }
 
 #[must_use]
-pub fn aggregate_jobs(jobs: &[WorkflowJob], runner_labels: &[String]) -> RepoJobSnapshot {
+pub fn aggregate_jobs<'a>(
+    jobs: impl IntoIterator<Item = &'a WorkflowJob>,
+    runner_labels: &[String],
+) -> RepoJobSnapshot {
     let mut seen_ids = BTreeSet::new();
     let mut snapshot = RepoJobSnapshot::default();
     let mut queued_created_at = Vec::new();
