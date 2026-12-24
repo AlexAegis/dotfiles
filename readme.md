@@ -35,3 +35,9 @@ git clone --recurse-submodules -j8 \
   https://www.github.com/AlexAegis/dotfiles ~/Library/Preferences/dotfiles
 ~/Library/Preferences/dotfiles/modules/pont/pont.sh pont
 ```
+
+## Git hooks
+
+`.githooks/pre-commit` warns about a commit with only submodule pointer updates.
+Git runs it only where `core.hooksPath` names the folder `.githooks` of a
+checkout.

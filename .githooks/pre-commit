@@ -1,0 +1,10 @@
+#!/bin/sh
+
+if git diff --cached --raw --ignore-submodules=none |
+	awk '$1 != ":160000" || $2 != "160000" { other = 1 } END { exit (NR == 0 || other) }'; then
+	printf '%s\n' \
+		'Warning: only submodule pointer updates staged' \
+		'Do not open a pull request for them alone: pontupgrade installs the newest submodules without one.' \
+		'Add them to the next pull request with other dotfiles changes.' >&2
+fi
+exit 0
