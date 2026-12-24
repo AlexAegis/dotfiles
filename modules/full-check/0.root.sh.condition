@@ -1,0 +1,12 @@
+# shellcheck shell=sh
+needs_install() {
+	! cmp -s "$1" "$2" 2>/dev/null ||
+		[ "$(stat -c '%U:%G %a' "$2" 2>/dev/null)" != "root:root $3" ]
+}
+
+needs_install ./resources/aegis-full-check \
+	/usr/local/bin/aegis-full-check 755 ||
+	needs_install ./resources/tmpfiles.conf \
+		/etc/tmpfiles.d/aegis-full-check.conf 644 ||
+	[ "$(stat -c '%U:%G %a' /run/aegis-full-check/lock 2>/dev/null)" != \
+		'root:root 644' ]

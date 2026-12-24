@@ -1,0 +1,279 @@
+#!/bin/bash -p
+set -euo pipefail
+
+lock_file=/run/aegis-full-check/lock
+queue_wait_seconds=600
+grace_seconds=10
+if ((EUID != 0)); then
+	lock_file=${AEGIS_FULL_CHECK_TEST_LOCK:-$lock_file}
+	queue_wait_seconds=${AEGIS_FULL_CHECK_TEST_WAIT_SECONDS:-$queue_wait_seconds}
+	grace_seconds=${AEGIS_FULL_CHECK_TEST_GRACE_SECONDS:-$grace_seconds}
+fi
+if [[ ${AEGIS_FULL_CHECK_GRACE_SECONDS:-} =~ ^[1-9][0-9]?$ ]]; then
+	grace_seconds=$(((AEGIS_FULL_CHECK_GRACE_SECONDS + 1) / 2))
+fi
+
+check_file=.githooks/full-check
+export_parent=
+export_dir=
+child_pid=
+child_session=
+waiter_pid=
+lock_fd=
+signals_held=
+received_signal=
+signal_status=
+
+report() {
+	printf 'aegis-full-check: %s\n' "$1" >&2 || true
+}
+
+fail() {
+	report "$1"
+	exit 1
+}
+
+print_usage() {
+	cat <<'EOF'
+Usage: aegis-full-check staged
+       aegis-full-check commit <commit>
+       aegis-full-check queue <command> [<argument>...]
+
+staged: run .githooks/full-check on an export of the staged tree
+commit: the same for a commit or tag
+queue:  run a long command at low priority, one at a time on this machine
+EOF
+}
+
+refuse_call() {
+	print_usage >&2
+	exit 2
+}
+
+act_on_signal() {
+	[[ -n $received_signal ]] || return 0
+	if [[ -n $child_pid && -z $child_session ]]; then
+		kill -s "$received_signal" "$child_pid" 2>/dev/null || true
+		return 0
+	fi
+	trap '' HUP INT TERM
+	exit "$signal_status"
+}
+
+on_signal() {
+	received_signal=$1
+	signal_status=$2
+	[[ -n $signals_held ]] || act_on_signal
+}
+
+hold_signals() {
+	signals_held=1
+}
+
+release_signals() {
+	signals_held=
+	act_on_signal
+}
+
+end_session() {
+	local signal
+	for signal in TERM KILL; do
+		if ! pkill "-$signal" -s "$child_session"; then
+			[[ -n $child_pid ]] || return 0
+			kill -s "$signal" "$child_pid" 2>/dev/null
+		fi
+		timeout --foreground -s KILL "$grace_seconds" \
+			pidwait -s "$child_session" >/dev/null
+	done
+	if pgrep -s "$child_session" -r D,R,S,T >/dev/null; then
+		report "processes left in session $child_session"
+	fi
+	[[ -z $child_pid ]] || wait "$child_pid" 2>/dev/null
+}
+
+remove_export() {
+	cd / || return
+	rm -rf -- "${export_dir:?}" 2>/dev/null && return
+	find "$export_dir" -type d ! -perm -u=rwx -exec chmod u+rwx {} \; 2>/dev/null
+	rm -rf -- "${export_dir:?}" || report "export left: $export_dir"
+}
+
+clean_up() {
+	set +e
+	if [[ -n $waiter_pid ]]; then
+		kill -KILL "$waiter_pid" 2>/dev/null
+		wait "$waiter_pid" 2>/dev/null
+	fi
+	[[ -z $child_session ]] || end_session
+	[[ -z $export_dir ]] || remove_export
+}
+
+start_command() {
+	hold_signals
+	(
+		[[ -z $lock_fd ]] || exec {lock_fd}<&-
+		if [[ $1 == setsid ]]; then
+			export AEGIS_FULL_CHECK_SESSION=$BASHPID
+			export AEGIS_FULL_CHECK_GRACE_SECONDS=$grace_seconds
+		fi
+		exec env --default-signal=INT,QUIT,PIPE "$@"
+	) <&0 &
+	child_pid=$!
+	[[ $1 != setsid ]] || child_session=$child_pid
+	release_signals
+}
+
+wait_for_command() {
+	command_status=0
+	while true; do
+		received_signal=
+		command_status=0
+		wait "$child_pid" 2>/dev/null || command_status=$?
+		[[ -n $received_signal ]] || break
+	done
+	child_pid=
+}
+
+read_source() {
+	{
+		object_dir=$(git rev-parse --path-format=absolute --git-path objects) &&
+			object_format=$(git rev-parse --show-object-format) &&
+			borrowed_dirs=$(git count-objects -v 2>/dev/null |
+				sed -n 's/^alternate: //p')
+	} || fail 'cannot read the repository'
+}
+
+read_staged() {
+	read_source
+	tree=$(git write-tree) || fail 'cannot write the staged tree'
+	base_tree=
+	if [[ -z ${!GITHEAD_@} ]] &&
+		! git rev-parse --verify --quiet MERGE_HEAD >/dev/null; then
+		base_tree=$(git rev-parse --verify --quiet 'HEAD^{tree}') || base_tree=
+	fi
+}
+
+read_commit() {
+	read_source
+	base_tree=
+	commit=$(git rev-parse --verify --quiet --end-of-options "$1^{commit}") ||
+		fail "no such commit: $1"
+	tree=$(git rev-parse --verify "$commit^{tree}") ||
+		fail "cannot read commit $commit"
+}
+
+clear_git_variables() {
+	unset "${!GIT_@}" "${!GITHEAD_@}" CDPATH FULL_CHECK_CHANGED
+}
+
+make_export() {
+	export_parent=$(cd -P -- "${TMPDIR:-/tmp}" && pwd -P) ||
+		fail "no folder for temporary files: ${TMPDIR:-/tmp}"
+	[[ -z ${TMPDIR:-} ]] || export TMPDIR=$export_parent
+	hold_signals
+	export_dir=$(
+		trap '' HUP INT TERM
+		mktemp -d "$export_parent/aegis-full-check.XXXXXXXX"
+	) || fail "cannot make a folder in $export_parent"
+	release_signals
+
+	{
+		git init --quiet --template= "--object-format=$object_format" \
+			"$export_dir/tree" &&
+			cd "$export_dir/tree" &&
+			printf '%s\n' "$object_dir" ${borrowed_dirs:+"$borrowed_dirs"} \
+				>.git/objects/info/alternates &&
+			git read-tree "$tree" &&
+			git checkout-index --all --index
+	} || fail 'cannot export the tree'
+}
+
+write_changed_paths() {
+	[[ -n $base_tree ]] || return 0
+	git diff-tree -r -z --name-only --no-renames --ignore-submodules=none \
+		"$base_tree" "$tree" | tr '\0' '\n' >"$export_dir/changed" ||
+		fail 'cannot compare the tree with HEAD'
+	[[ ! -s $export_dir/changed ]] ||
+		export FULL_CHECK_CHANGED=$export_dir/changed
+}
+
+run_check() {
+	clear_git_variables
+	make_export
+	write_changed_paths
+	[[ -f $check_file && -x $check_file ]] ||
+		fail "no executable $check_file in the exported tree"
+	exec </dev/null
+	start_command setsid --wait "./$check_file"
+	wait_for_command
+	((command_status == 0)) ||
+		report "$check_file failed: status $command_status"
+	exit "$command_status"
+}
+
+wait_for_lock() {
+	local wait_status=0
+	flock -n "$lock_fd" && return
+	report "waiting for the queue, at most $queue_wait_seconds s"
+	hold_signals
+	flock -w "$queue_wait_seconds" "$lock_fd" &
+	waiter_pid=$!
+	release_signals
+	wait "$waiter_pid" || wait_status=$?
+	waiter_pid=
+	return "$wait_status"
+}
+
+take_lock() {
+	[[ ${AEGIS_FULL_CHECK_QUEUED:-} != 1 ]] || return 0
+	if ! { command exec {lock_fd}<"$lock_file"; } 2>/dev/null; then
+		lock_fd=
+		report "cannot open $lock_file, running without the queue"
+	elif ! wait_for_lock; then
+		exec {lock_fd}<&-
+		lock_fd=
+		report 'no lock, running without the queue'
+	fi
+}
+
+is_inside_session() {
+	local own_session
+	[[ -n ${AEGIS_FULL_CHECK_SESSION:-} ]] || return 1
+	own_session=$(ps -o sid= -p "$$") || return 1
+	[[ ${own_session//[[:space:]]/} == "$AEGIS_FULL_CHECK_SESSION" ]]
+}
+
+run_queued() {
+	local starter=(setsid --wait)
+	! is_inside_session || starter=()
+	take_lock
+	export AEGIS_FULL_CHECK_QUEUED=1
+	start_command "${starter[@]}" nice -n 19 -- "$@"
+	wait_for_command
+	exit "$command_status"
+}
+
+trap 'trap "" HUP INT TERM; clean_up' EXIT
+trap 'on_signal HUP 129' HUP
+trap 'on_signal INT 130' INT
+trap 'on_signal TERM 143' TERM
+
+case ${1:-} in
+	staged)
+		(($# == 1)) || refuse_call
+		read_staged
+		run_check
+		;;
+	commit)
+		[[ $# == 2 && -n $2 ]] || refuse_call
+		read_commit "$2"
+		run_check
+		;;
+	queue)
+		(($# > 1)) || refuse_call
+		shift
+		run_queued "$@"
+		;;
+	-h | --help) print_usage ;;
+	*) refuse_call ;;
+esac
