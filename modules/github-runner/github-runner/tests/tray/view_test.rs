@@ -88,7 +88,7 @@ fn should_summarize_the_state_in_the_header_and_the_tooltip() {
                 snapshot.idle.waiting_jobs = 3;
                 snapshot.idle.host_busy_percent = Some(63);
             }),
-            "holding, 3 jobs wait for an idle host (busy 63%)",
+            "holding, 3 jobs wait for a VM (busy 63%)",
         ),
         (
             Scene {
@@ -293,28 +293,28 @@ fn should_show_host_state_and_busy_percent_while_holding() {
     for state in states {
         let (with_percent, without_percent) = match state {
             HostState::Measuring => (
-                "holding, 1 job waits for an idle host (measuring, busy 15%)",
-                "holding, 1 job waits for an idle host (measuring)",
+                "holding, 1 job waits for a VM (measuring, busy 15%)",
+                "holding, 1 job waits for a VM (measuring)",
             ),
             HostState::Unreadable => (
-                "holding, 1 job waits for an idle host (unreadable, busy 15%)",
-                "holding, 1 job waits for an idle host (unreadable)",
+                "holding, 1 job waits for a VM (unreadable, busy 15%)",
+                "holding, 1 job waits for a VM (unreadable)",
             ),
             HostState::Busy => (
-                "holding, 1 job waits for an idle host (busy 15%)",
-                "holding, 1 job waits for an idle host (busy)",
+                "holding, 1 job waits for a VM (busy 15%)",
+                "holding, 1 job waits for a VM (busy)",
             ),
             HostState::FirstVmOnly => (
-                "holding, 1 job waits for an idle host (first VM only, busy 15%)",
-                "holding, 1 job waits for an idle host (first VM only)",
+                "holding, 1 job waits for a VM (first VM only, busy 15%)",
+                "holding, 1 job waits for a VM (first VM only)",
             ),
             HostState::CpuPeak => (
-                "holding, 1 job waits for an idle host (CPU peak, busy 15%)",
-                "holding, 1 job waits for an idle host (CPU peak)",
+                "holding, 1 job waits for a VM (CPU peak, busy 15%)",
+                "holding, 1 job waits for a VM (CPU peak)",
             ),
             HostState::Idle => (
-                "holding, 1 job waits for an idle host (idle, busy 15%)",
-                "holding, 1 job waits for an idle host (idle)",
+                "holding, 1 job waits for a VM (idle, busy 15%)",
+                "holding, 1 job waits for a VM (idle)",
             ),
         };
         for (busy_percent, expected) in [(Some(15), with_percent), (None, without_percent)] {
@@ -332,32 +332,27 @@ fn should_show_host_state_and_busy_percent_while_holding() {
     }
 
     let extra_rows = [
-        (
-            "",
-            Some(63),
-            3,
-            "holding, 3 jobs wait for an idle host (busy 63%)",
-        ),
-        ("", None, 1, "holding, 1 job waits for an idle host"),
-        ("   ", None, 1, "holding, 1 job waits for an idle host"),
+        ("", Some(63), 3, "holding, 3 jobs wait for a VM (busy 63%)"),
+        ("", None, 1, "holding, 1 job waits for a VM"),
+        ("   ", None, 1, "holding, 1 job waits for a VM"),
         (
             "___",
             Some(15),
             1,
-            "holding, 1 job waits for an idle host (busy 15%)",
+            "holding, 1 job waits for a VM (busy 15%)",
         ),
-        ("___", None, 1, "holding, 1 job waits for an idle host"),
+        ("___", None, 1, "holding, 1 job waits for a VM"),
         (
             "_busy_",
             Some(15),
             1,
-            "holding, 1 job waits for an idle host (busy 15%)",
+            "holding, 1 job waits for a VM (busy 15%)",
         ),
         (
             "thermal_limit",
             Some(20),
             2,
-            "holding, 2 jobs wait for an idle host (thermal limit, busy 20%)",
+            "holding, 2 jobs wait for a VM (thermal limit, busy 20%)",
         ),
     ];
     for (host_state, busy_percent, waiting_jobs, expected) in extra_rows {

@@ -243,7 +243,7 @@ fn look_text(observation: &RunnerObservation, look: &RunnerLook) -> (&'static st
             (
                 "holding",
                 Some(format!(
-                    "{} for an idle host{context}",
+                    "{} for a VM{context}",
                     counted(waiting, "job waits", "jobs wait")
                 )),
             )

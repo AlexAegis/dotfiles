@@ -267,7 +267,7 @@ The icon is the GitHub mark (Octicons, MIT,
 | --- | --- | --- |
 | Stopped | grey, faded | unit not loaded, or `inactive` |
 | Idle | grey | supervisor active, no slot busy |
-| Holding | grey, clock badge | jobs wait for an idle host |
+| Holding | grey, clock badge | no slot busy, jobs wait for a VM |
 | Busy | light blue | the unit or the supervisor starts; a slot starts, waits for its job, cleans or stops |
 | Working | blue, turning arc | a job runs |
 | Draining | blue, turning arc, pause badge | supervisor drains or stops |
@@ -382,8 +382,8 @@ its own `MemoryMax=4G`, `MemorySwapMax=0`, `CPUQuota=400%` and `Nice=19` caps.
 
 The supervisor starts queued jobs by the CPU use outside the VMs over a window,
 as [design.md](design.md#idle-admission) describes: in every slot on an idle
-host, in one slot at a medium load and in none on a busy host. A job that waited
-`queue_deadline_secs` starts anyway. Set the thresholds in
+host and in one slot at a higher load. A job that waited `queue_deadline_secs`
+may start in every slot at any load. Set the thresholds in
 `/etc/aegis-runner/config.toml`:
 
 - `idle_cpu_percent`: limit of the average for more than one VM, `1` to `100`
@@ -391,17 +391,18 @@ host, in one slot at a medium load and in none on a busy host. A job that waited
 - `idle_cpu_peak_percent`: limit of each 5 s interval for more than one VM,
   `idle_cpu_percent` to `100` (default `50`).
 - `first_vm_cpu_percent`: limit of the average for the first VM,
-  `idle_cpu_percent` to `100` (default: the larger of `50` and
-  `idle_cpu_percent`).
-- `idle_window_secs`: `10` to `3600` (default `30`). A longer window shows a
-  rising load later: with `300`, the first VM can still start approximately 2
-  minutes after the host became busy.
+  `idle_cpu_percent` to `100` (default: none, the first VM starts at any load).
+- `idle_window_secs`: `10` to `3600` (default `30`). A longer window holds a
+  second VM longer after a peak: with `300`, for 5 minutes after the last
+  interval above `idle_cpu_peak_percent`. With `first_vm_cpu_percent` set, it
+  also shows a rising load later. With `300` and a limit of `50`, the first VM
+  can still start for up to 2.5 minutes after an idle host reaches full load.
 - `queue_deadline_secs`: `3600` to `82800` (default `72000`).
 
 `aegis-runner setup` writes these keys, except an unset `first_vm_cpu_percent`,
-into `config.toml`. A later change of a default does not change that file, except
-the former default of `idle_window_secs`, as the list of `2.root.sh` describes.
-The service reads the file only at its start.
+into `config.toml`. A later change of a default does not change that file,
+except the former default of `idle_window_secs`, as the list of `2.root.sh`
+describes. The service reads the file only at its start.
 
 ## Sizing
 

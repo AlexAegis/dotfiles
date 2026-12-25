@@ -20,7 +20,6 @@ const MIN_POLL_INTERVAL_SECS: u64 = 5;
 const MAX_POLL_INTERVAL_SECS: u64 = 3600;
 const MIN_QUEUED_FALLBACK_SECS: u64 = 15;
 const MAX_QUEUED_FALLBACK_SECS: u64 = 86_400;
-const DEFAULT_FIRST_VM_CPU_PERCENT: u32 = 50;
 const MIN_IDLE_WINDOW_SECS: u64 = 10;
 const MAX_IDLE_WINDOW_SECS: u64 = 3600;
 const MIN_QUEUE_DEADLINE_SECS: u64 = 3600;
@@ -180,13 +179,6 @@ impl Config {
         }
     }
 
-    /// The average CPU use below which the first VM may start.
-    #[must_use]
-    pub fn first_vm_limit_percent(&self) -> u32 {
-        self.first_vm_cpu_percent
-            .unwrap_or_else(|| self.idle_cpu_percent.max(DEFAULT_FIRST_VM_CPU_PERCENT))
-    }
-
     pub fn to_toml_pretty(&self) -> Result<String> {
         self.validate()?;
         toml::to_string_pretty(self).context("failed to serialize config TOML")
@@ -235,7 +227,10 @@ impl Config {
         if !(self.idle_cpu_percent..=100).contains(&self.idle_cpu_peak_percent) {
             bail!("idle_cpu_peak_percent must be between idle_cpu_percent and 100");
         }
-        if !(self.idle_cpu_percent..=100).contains(&self.first_vm_limit_percent()) {
+        if self
+            .first_vm_cpu_percent
+            .is_some_and(|percent| !(self.idle_cpu_percent..=100).contains(&percent))
+        {
             bail!("first_vm_cpu_percent must be between idle_cpu_percent and 100");
         }
         if !(MIN_IDLE_WINDOW_SECS..=MAX_IDLE_WINDOW_SECS).contains(&self.idle_window_secs) {

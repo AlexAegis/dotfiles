@@ -70,7 +70,7 @@ Polkit authorization (`resources/50-aegis-runner.rules`) allows
 `aegis-runner-ctl` only:
 
 - `org.freedesktop.login1.inhibit-block-sleep` for blocking idle suspend while
-  a slot is active or a queued job waits for an idle host.
+  a slot is active or a queued job waits for a VM.
 - `org.freedesktop.systemd1.manage-units` for units matching
   `^aegis-runner-vm@[0-9]+\.service$` and verbs `start`, `stop`, `restart`,
   `kill` and `reset-failed`.
@@ -188,9 +188,11 @@ admission checks of [Resource Caps](#resource-caps) apply to every start.
   | `measuring` | no interval yet | 0 |
   | `unreadable` | failed read | 0 |
 
-- First VM: one VM may start at a medium load, so the queue moves while the
-  desktop is in use. Without a value in `config.toml`, `first_vm_cpu_percent` is
-  the larger of `50` and `idle_cpu_percent`.
+- First VM: one VM may start at any load, so the queue moves while other
+  programs use every CPU. The CPU weight and the CPU quota of
+  [Resource Caps](#resource-caps) limit what the VM takes from them.
+  `first_vm_cpu_percent` in `config.toml` sets a limit. Without it, the state
+  `busy` does not occur.
 - Running VMs: a slot counts from its start until its VM has stopped. A rise of
   the load stops no VM.
 - Deadline: a job whose `created_at` on GitHub is `queue_deadline_secs` (default
@@ -202,9 +204,9 @@ admission checks of [Resource Caps](#resource-caps) apply to every start.
   oldest first. `N` is the larger of two counts: its overdue jobs and the slots
   that the scheduler counts against its queue. A rate limit hides the queued
   jobs of a repository from scheduling, but they still count as waiting until
-  the next refresh of the job list.
-- Sleep: the supervisor blocks idle suspend while a job waits for an idle host,
-  in `Active` mode only.
+  the next refresh of the job list. While the host is `idle`, the count is `0`.
+- Sleep: the supervisor blocks idle suspend while the host is not `idle` and a
+  job counts as waiting, in `Active` mode only.
 - Status: `status.json` and `aegis-runner status` show the host state, the CPU
   use outside the VMs, the number of waiting jobs and the age of the oldest
   waiting job. `status.json` also names the job of each running slot (job ID,

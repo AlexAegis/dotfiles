@@ -369,7 +369,7 @@ impl<'a> Supervisor<'a> {
         let why = if self.slots.iter().any(SlotState::requires_sleep_inhibit) {
             "GitHub Actions VM slot active"
         } else if self.queue_wait.is_some() {
-            "GitHub Actions jobs wait for an idle host"
+            "GitHub Actions jobs wait for a VM"
         } else {
             self.deps.units.release_sleep_inhibit();
             return;

@@ -15,7 +15,8 @@ const MAX_SUSPEND: Duration = Duration::from_secs(1);
 pub struct IdleThresholds {
     pub cpu_percent: u32,
     pub peak_percent: u32,
-    pub first_vm_percent: u32,
+    /// The CPU use below which the first VM may start, `None` for no limit.
+    pub first_vm_percent: Option<u32>,
     pub window: Duration,
 }
 
@@ -24,7 +25,7 @@ impl From<&Config> for IdleThresholds {
         Self {
             cpu_percent: config.idle_cpu_percent,
             peak_percent: config.idle_cpu_peak_percent,
-            first_vm_percent: config.first_vm_limit_percent(),
+            first_vm_percent: config.first_vm_cpu_percent,
             window: Duration::from_secs(config.idle_window_secs),
         }
     }
@@ -113,7 +114,11 @@ impl IdleWindow {
         let busy_percent = (total.busy_usec * 100)
             .checked_div(total.capacity_usec)
             .map(|percent| u32::try_from(percent).unwrap_or(u32::MAX));
-        let state = if !total.below(self.thresholds.first_vm_percent) {
+        let state = if self
+            .thresholds
+            .first_vm_percent
+            .is_some_and(|percent| !total.below(percent))
+        {
             HostState::Busy
         } else if !total.below(self.thresholds.cpu_percent) {
             HostState::FirstVmOnly

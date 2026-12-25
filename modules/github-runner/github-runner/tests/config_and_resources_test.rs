@@ -157,10 +157,11 @@ fn config_defaults_and_bounds_the_idle_settings() {
         (
             example_cfg.idle_cpu_percent,
             example_cfg.idle_cpu_peak_percent,
+            example_cfg.first_vm_cpu_percent,
             example_cfg.idle_window_secs,
             example_cfg.queue_deadline_secs
         ),
-        (40, 50, 30, 72_000)
+        (40, 50, None, 30, 72_000)
     );
     let with = |lines: &str| valid_config_toml().replace("[auth]", &format!("{lines}\n[auth]"));
     let bounds = "idle_cpu_percent = 1\nidle_cpu_peak_percent = 1\nidle_window_secs = 10\nqueue_deadline_secs = 3600";
@@ -186,23 +187,18 @@ fn config_defaults_and_bounds_the_idle_settings() {
 }
 
 #[test]
-fn config_defaults_bounds_and_writes_the_limit_of_the_first_vm() {
+fn config_bounds_and_writes_the_limit_of_the_first_vm() {
     let with = |lines: &str| {
         Config::from_toml(&valid_config_toml().replace("[auth]", &format!("{lines}\n[auth]")))
     };
-    for (idle_cpu_percent, limit) in [(40, 50), (50, 50), (70, 70), (100, 100)] {
-        let cfg = with(&format!(
-            "idle_cpu_percent = {idle_cpu_percent}\nidle_cpu_peak_percent = 100"
-        ))
-        .unwrap();
-        assert_eq!(cfg.first_vm_limit_percent(), limit, "{idle_cpu_percent}");
-        assert!(!cfg.to_toml_pretty().unwrap().contains("first_vm"));
-    }
+    let without_limit = with("").unwrap();
+    assert_eq!(without_limit.first_vm_cpu_percent, None);
+    assert!(!without_limit.to_toml_pretty().unwrap().contains("first_vm"));
     for (value, valid) in [(39, false), (40, true), (100, true), (101, false)] {
         let cfg = with(&format!("first_vm_cpu_percent = {value}"));
         assert_eq!(cfg.is_ok(), valid, "{value}");
         if let Ok(cfg) = cfg {
-            assert_eq!(cfg.first_vm_limit_percent(), value);
+            assert_eq!(cfg.first_vm_cpu_percent, Some(value));
             let written = Config::from_toml(&cfg.to_toml_pretty().unwrap()).unwrap();
             assert_eq!(written, cfg);
         }

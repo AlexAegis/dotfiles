@@ -26,11 +26,11 @@ fn sample(step: u32, host_usec: u64) -> CpuSample {
 
 /// The reading after one interval for each given CPU use, over a window of four
 /// intervals.
-fn reading(percents: &[u64]) -> IdleReading {
+fn reading(percents: &[u64], first_vm_percent: Option<u32>) -> IdleReading {
     let thresholds = IdleThresholds {
         cpu_percent: 40,
         peak_percent: 60,
-        first_vm_percent: 50,
+        first_vm_percent,
         window: SAMPLE_CADENCE * 4,
     };
     let interval_usec = u64::try_from(SAMPLE_CADENCE.as_micros()).unwrap() * u64::from(CPUS);
@@ -56,7 +56,21 @@ fn should_map_each_load_to_its_state_and_its_number_of_vms() {
         ([0, 0, 0, 60], HostState::Idle, 3),
         ([39, 39, 39, 39], HostState::Idle, 3),
     ] {
-        let reading = reading(&percents);
+        let reading = reading(&percents, Some(50));
+        assert_eq!(reading.state, state, "{percents:?}");
+        assert_eq!(reading.vm_limit(3), vms, "{percents:?}");
+    }
+}
+
+#[test]
+fn should_allow_the_first_vm_at_any_load_without_a_limit() {
+    for (percents, state, vms) in [
+        ([100, 100, 100, 100], HostState::FirstVmOnly, 1),
+        ([40, 40, 40, 40], HostState::FirstVmOnly, 1),
+        ([0, 0, 0, 61], HostState::CpuPeak, 1),
+        ([39, 39, 39, 39], HostState::Idle, 3),
+    ] {
+        let reading = reading(&percents, None);
         assert_eq!(reading.state, state, "{percents:?}");
         assert_eq!(reading.vm_limit(3), vms, "{percents:?}");
     }
@@ -70,16 +84,14 @@ fn should_take_each_threshold_from_its_setting() {
     let mut config = Config::with_defaults("box".to_owned(), None, auth, Vec::new());
     config.idle_cpu_peak_percent = 33;
     config.idle_window_secs = 44;
-    for (cpu_percent, first_vm_cpu_percent, first_vm_percent) in
-        [(11, Some(22), 22), (11, None, 50), (70, None, 70)]
-    {
+    for (cpu_percent, first_vm_cpu_percent) in [(11, Some(22)), (11, None)] {
         config.idle_cpu_percent = cpu_percent;
         config.first_vm_cpu_percent = first_vm_cpu_percent;
         assert_eq!(
             IdleThresholds::from(&config),
             IdleThresholds {
                 cpu_percent,
-                first_vm_percent,
+                first_vm_percent: first_vm_cpu_percent,
                 peak_percent: 33,
                 window: Duration::from_secs(44),
             }
