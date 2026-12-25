@@ -40,9 +40,9 @@ make_forgejo_host() {
 	ln -sf "$forgejo_binary" "$host_root/usr/bin/forgejo" || exit 1
 	mkdir -p "$host_root/var/lib/forgejo" "$host_root/var/log/forgejo" \
 		"$host/backup" || exit 1
-	http_port=$(pick_free_port "$2") || exit 1
+	http_port=$(pick_free_port) || exit 1
 	write_instance_env "INSTANCE_URL=http://localhost:$http_port" "HTTP_PORT=$http_port" \
-		"ADMIN_NAME=$3" ADMIN_EMAIL=admin@example.invalid \
+		"ADMIN_NAME=$2" ADMIN_EMAIL=admin@example.invalid \
 		PACKAGE_OWNER=packages MIRROR_OWNER=mirrors "BACKUP_DIR=$host/backup"
 	aegis_forgejo configure >/dev/null || exit 1
 }
@@ -127,7 +127,7 @@ start_forgejo_or_exit() {
 }
 
 start_source_instance() {
-	make_forgejo_host github 0 octo
+	make_forgejo_host github octo
 	source_port=$http_port
 	start_forgejo_or_exit
 	source_pid=$server_pid
@@ -209,7 +209,7 @@ mirror_sync() {
 }
 
 start_mirror_instance() {
-	make_forgejo_host forge 1 forge_admin
+	make_forgejo_host forge forge_admin
 	mirror_port=$http_port
 	write_github_adapter
 	start_forgejo_or_exit

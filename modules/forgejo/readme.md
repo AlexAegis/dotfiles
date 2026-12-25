@@ -723,6 +723,11 @@ into a scratch root with stubbed `systemctl`, `systemd-tmpfiles`,
 `systemd-creds`, `curl`, `notify-send`, `aegis-route`, `forgejo`, `npm`, `pnpm`,
 `bun` and `cargo`. They must run as a non-root user.
 
+Tests with a real server reserve its port until they end (`pick_free_port`): a
+bound socket with `SO_REUSEADDR` that never listens. The system then gives this
+port of `127.0.0.1` to no program that asks for any free port. The server binds
+it by number.
+
 `test/forgejo-binary.test.sh` runs a real `forgejo` binary against the rendered
 `app.ini`. It runs interactive `setup` over a PTY (setting the initial admin
 password), re-runs interactive `setup` over a PTY (confirming no prompt),

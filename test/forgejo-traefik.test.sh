@@ -35,7 +35,7 @@ install_traefik() {
 	test_domain=$(cat "$traefik_module/resources/domain") || exit 1
 	host_routes=$host_root/etc/traefik/routes
 	AEGIS_TRAEFIK_TEST_ROOT=$host_root
-	https_port=$(pick_free_port 0) || exit 1
+	https_port=$(pick_free_port) || exit 1
 	AEGIS_TRAEFIK_TEST_PORT=$https_port
 	export AEGIS_TRAEFIK_TEST_ROOT AEGIS_TRAEFIK_TEST_PORT
 	run_in_dir "$traefik_module" run_in_host sh ./1.root.sh || exit 1
@@ -56,10 +56,10 @@ start_tunnel() {
 start_servers() {
 	start_traefik
 	helper_pids="$helper_pids $traefik_pid"
-	tunnel_port=$(pick_free_port 2) || exit 1
+	tunnel_port=$(pick_free_port) || exit 1
 	start_tunnel "$tunnel_port" "$https_port"
 
-	default_port=$(pick_free_port 4) || exit 1
+	default_port=$(pick_free_port) || exit 1
 	sed -e 's|readTimeout: 0|idleTimeout: 180s|' \
 		-e "s|127\.0\.0\.1:$https_port|127.0.0.1:$default_port|" \
 		-e 's|/acme\.json|/acme-default.json|' \
@@ -69,7 +69,7 @@ start_servers() {
 			grep -c '^>')" -eq 3
 	start_traefik default-timeout "$default_port"
 	helper_pids="$helper_pids $traefik_pid"
-	default_tunnel_port=$(pick_free_port 6) || exit 1
+	default_tunnel_port=$(pick_free_port) || exit 1
 	start_tunnel "$default_tunnel_port" "$default_port"
 
 	if start_real_forgejo; then
@@ -253,7 +253,7 @@ ln -sf "$forgejo_binary" "$host_root/usr/bin/forgejo" || exit 1
 mkdir -p "$host_root/var/lib/forgejo" "$host_root/var/log/forgejo" \
 	"$host/backup" || exit 1
 install_traefik
-http_port=$(pick_free_port 8) || exit 1
+http_port=$(pick_free_port) || exit 1
 instance_url=https://code.$test_domain
 write_instance_env "INSTANCE_URL=$instance_url" "HTTP_PORT=$http_port" \
 	ADMIN_NAME=forge_admin ADMIN_EMAIL=admin@example.invalid \

@@ -57,7 +57,7 @@ make_instance() {
 	ln -sf "$forgejo_binary" "$host_root/usr/bin/forgejo" || exit 1
 	mkdir -p "$host_root/var/lib/forgejo" "$host_root/var/log/forgejo" \
 		"$host/backup" || exit 1
-	http_port=$(pick_free_port 0) || exit 1
+	http_port=$(pick_free_port) || exit 1
 	write_instance_env "INSTANCE_URL=http://localhost:$http_port" \
 		"HTTP_PORT=$http_port" ADMIN_NAME=forge_admin \
 		ADMIN_EMAIL=admin@example.invalid PACKAGE_OWNER=packages \

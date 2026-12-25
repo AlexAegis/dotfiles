@@ -53,11 +53,16 @@ start_real_forgejo() {
 }
 
 pick_free_port() {
-	if command -v python3 >/dev/null 2>&1; then
-		python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1]); s.close()'
-		return 0
-	fi
-	printf '%s\n' "$((20000 + ($$ * 2 + $1) % 20000))"
+	python3 -I -c 'import os, select, socket, sys
+test_shell = os.pidfd_open(int(sys.argv[1]))
+reservation = socket.socket()
+reservation.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+reservation.bind(("127.0.0.1", 0))
+print(reservation.getsockname()[1], flush=True)
+if os.fork() == 0:
+    os.setsid()
+    os.close(1)
+    select.select([test_shell], [], [])' "$$"
 }
 
 use_api_token_as_github_token() {

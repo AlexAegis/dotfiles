@@ -217,12 +217,9 @@ test_end_to_end_live_forgejo() {
 	ln -sf "$forgejo_binary" "$host_root/usr/bin/forgejo" || exit 1
 	mkdir -p "$host_root/var/lib/forgejo" "$host_root/var/log/forgejo" \
 		"$host/backup" || exit 1
-	http_port=$(pick_free_port 0) || exit 1
+	http_port=$(pick_free_port) || exit 1
 	first_port=$http_port
-	other_port=$(pick_free_port 1) || exit 1
-	while [ "$other_port" -eq "$first_port" ]; do
-		other_port=$(pick_free_port 1) || exit 1
-	done
+	other_port=$(pick_free_port) || exit 1
 	write_instance_env "INSTANCE_URL=http://localhost:$http_port" "HTTP_PORT=$http_port" \
 		ADMIN_NAME=forge_admin ADMIN_EMAIL=admin@example.invalid \
 		PACKAGE_OWNER=packages MIRROR_OWNER=mirrors \
