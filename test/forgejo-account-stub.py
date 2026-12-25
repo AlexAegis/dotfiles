@@ -48,8 +48,9 @@ class Api(http.server.BaseHTTPRequestHandler):
             self.answer(401, {"message": "unauthorized"})
         else:
             limit = urllib.parse.parse_qs(url.query).get("limit")
-            self.answer(*self.route(state, call, body, limit))
+            code, content = self.route(state, call, body, limit)
             state_file.write_text(json.dumps(state))
+            self.answer(code, content)
 
     do_GET = do_POST = do_PUT = handle_call
 
