@@ -718,10 +718,13 @@ access, delete the account in Forgejo with "Purge user", then the folders.
 ## Tests
 
 `make test` runs all shell tests, including `test/forgejo-*.test.sh`.
-`make test-forgejo` runs only the Forgejo suite. Unit tests install the module
-into a scratch root with stubbed `systemctl`, `systemd-tmpfiles`,
-`systemd-creds`, `curl`, `notify-send`, `aegis-route`, `forgejo`, `npm`, `pnpm`,
-`bun` and `cargo`. They must run as a non-root user.
+`make test-forgejo` runs only the Forgejo suite, one file after the other.
+`make -j"$(nproc)" --output-sync=target test-forgejo` runs a file on each CPU at
+the same time. CI does the same and stops a file after 10 minutes.
+
+Unit tests install the module into a scratch root with stubbed `systemctl`,
+`systemd-tmpfiles`, `systemd-creds`, `curl`, `notify-send`, `aegis-route`,
+`forgejo`, `npm`, `pnpm`, `bun` and `cargo`. They must run as a non-root user.
 
 Tests with a real server reserve its port until they end (`pick_free_port`): a
 bound socket with `SO_REUSEADDR` that never listens. The system then gives this

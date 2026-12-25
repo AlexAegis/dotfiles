@@ -69,6 +69,17 @@ test_makefile_targets() {
 		fail 'make test runs all Forgejo and non-Forgejo tests'
 	fi
 
+	log=$scratch/limited.log
+	: >"$log"
+	if make -C "$suite" --no-print-directory "test_limit=env TEST_LOG=$log" test \
+		>"$scratch/limited.out" 2>"$scratch/limited.err" &&
+		[ "$(LC_ALL=C sort "$log" | tr '\n' ' ')" = \
+			'forgejo forgejo-a other-a other-b ' ]; then
+		pass 'make starts each test file with test_limit'
+	else
+		fail 'make starts each test file with test_limit'
+	fi
+
 	log=$scratch/forgejo.log
 	: >"$log"
 	if TEST_LOG="$log" make -C "$suite" --no-print-directory test-forgejo \
@@ -176,7 +187,7 @@ test_workflow_structure() {
 			if (line ~ /^        run:[[:space:]]*make format-check[[:space:]]*$/) lint_fmt = 1
 			if (line ~ /^        run:[[:space:]]*make test-non-forgejo[[:space:]]*$/) lint_test = 1
 			if (line ~ /^        run:[[:space:]]*make test([[:space:]]|$)/) lint_full_test = 1
-			if (index(line, "make test-forgejo") > 0 ||
+			if (index(line, " test-forgejo") > 0 ||
 				index(line, "/usr/local/bin/forgejo") > 0 ||
 				index(line, "codeberg.org/forgejo") > 0) lint_forgejo = 1
 		}
@@ -200,7 +211,7 @@ test_workflow_structure() {
 				if (in_env && line ~ /^          EVENT_NAME:[[:space:]]*\$\{\{ github\.event_name \}\}[[:space:]]*$/) event_env_step = step
 				if (index(line, "sha256sum --check") > 0) install_step = step
 				if (line ~ /^        run:[[:space:]]*\*install-traefik[[:space:]]*$/) traefik_step = step
-				if (line ~ /^        run:[[:space:]]*make test-forgejo[[:space:]]*$/) test_step = step
+				if (line ~ /^        run:[[:space:]]*make -j"\$\(nproc\)" --output-sync=target test_limit="timeout -k 1m 10m" test-forgejo[[:space:]]*$/) test_step = step
 			}
 		}
 		END {

@@ -10,6 +10,10 @@ all_tests := $(basename $(wildcard test/*.test.sh))
 forgejo_tests := $(filter test/forgejo%,$(all_tests))
 non_forgejo_tests := $(filter-out test/forgejo%,$(all_tests))
 
+# Time limit for each test file in CI, such as `timeout 10m`. Ctrl+C does not
+# reach a test with a limit. Empty: no limit
+test_limit :=
+
 .PHONY: lint format format-check test test-forgejo test-non-forgejo $(all_tests) rust-crates lint-rust format-check-rust test-rust clean
 
 # Prints the shell files, one on each line: the tracked files with a shell
@@ -59,7 +63,7 @@ test-non-forgejo: $(non_forgejo_tests)
 	@echo "Success, all non-Forgejo tests passed."
 
 $(all_tests): %.test: %.test.sh
-	@$(SHELL) $<
+	@$(test_limit) $(SHELL) $<
 
 # Prints the root folder of each tracked Cargo project under modules/, one on
 # each line. Nested manifests inside another tracked Cargo folder (such as
