@@ -70,6 +70,17 @@ run_captured() {
 	wait_for_release_step
 }
 
+program_of() {
+	while :; do
+		case $1 in
+			env | -i | *=*) shift ;;
+			-C) shift 2 ;;
+			*) break ;;
+		esac
+	done
+	printf '%s\n' "$1"
+}
+
 run_quiet() {
 	run_captured "$@" && return 0
 	step_seconds=$1
@@ -80,9 +91,12 @@ run_quiet() {
 	else
 		sed 's/^/    /' "$release_dir/output" "$release_dir/errors" >&2
 	fi
+	failed_program=$(program_of "$@")
 	case $step_status in
-		124 | 137) release_fail "no result after ${step_seconds}s: $1" ;;
-		*) release_fail "status $step_status: $1" ;;
+		124 | 137)
+			release_fail "no result after ${step_seconds}s: $failed_program"
+			;;
+		*) release_fail "status $step_status: $failed_program" ;;
 	esac
 }
 

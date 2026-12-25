@@ -240,6 +240,7 @@ test_tool_that_fails() {
 	write_version_tool "$host/author/tool/scripts/next-version.sh"
 	push_release
 	expect_refused 'a version tool that fails' tool-output
+	expect 'a version tool that fails: program' output_has 'status 3: bun'
 }
 
 test_failed_check() {
