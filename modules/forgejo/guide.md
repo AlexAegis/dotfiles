@@ -149,7 +149,7 @@ The first pull after this setup:
 
 | Token   | Scope           | Place                                                                |
 | ------- | --------------- | -------------------------------------------------------------------- |
-| read    | `read:package`  | `npmrc` of the user and the credentials of cargo                     |
+| read    | `read:package`  | `npmrc` of the user, `credentials.toml` or a variable of cargo       |
 | publish | `write:package` | `/var/lib/aegis-forgejo/release-publish/token`, only for the release |
 
 The module makes the [release account](readme.md#release-account) in Forgejo and
@@ -157,6 +157,9 @@ both tokens for `RELEASE_USER`. Nobody has to create or paste one.
 
 - Installs of this user:
   `aegis-forgejo-client login </var/lib/aegis-forgejo/release-read/token` puts
-  the read token in its place.
+  the read token in the `npmrc` and in `credentials.toml` of cargo.
+- cargo prefers the variable `CARGO_REGISTRIES_AEGIS_TOKEN`, whose value is
+  `Bearer <token>`. It fails when `credentials.toml` exists and it cannot open
+  the file, also with this variable.
 - Installs of the user who applies the module: its last step stores a token.
 - Leaked token: [readme.md](readme.md#release-account) has the steps.
