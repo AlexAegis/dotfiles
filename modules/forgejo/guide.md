@@ -57,11 +57,14 @@ npm, pnpm and bun:
    @alexaegis-private:registry=https://code.alexaegis.hu/api/packages/packages/npm/
    ```
 
-2. Install: `bun add @alexaegis-private/<name>`.
-3. Update: `bun update --latest @alexaegis-private/<name>`. Without `--latest`,
-   bun stays in the range of the manifest. A breaking release below 1.0.0, such
-   as 0.3.0 after 0.2.1, is outside this range, and bun exits 0 without the
-   update.
+2. Install: `bun add @alexaegis-private/<name>`, in a workspace in the folder of
+   the package that uses the dependency.
+3. Update: `bun update -r --latest @alexaegis-private/<name>` in the root of the
+   project. With `-r`, bun updates each package of a workspace. Without
+   `--latest`, bun stays in the range of the manifest. A breaking release below
+   1.0.0, such as 0.3.0 after 0.2.1, is outside this range, and bun exits 0
+   without the update. A `catalog:` entry does not change: raise its range in
+   the root manifest, then run `bun install`.
 
 cargo:
 
