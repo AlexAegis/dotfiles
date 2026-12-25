@@ -85,7 +85,7 @@ test_removal() {
 		output_has "  $host_root/etc/credstore.encrypted/aegis-forgejo-api" &&
 		output_has "  $host_root/etc/credstore.encrypted/aegis-forgejo-github" &&
 		output_has '  backup archives' &&
-		output_has '  forgejo, libnotify and jq packages' &&
+		output_has '  forgejo, libnotify, jq, cocogitto and release-plz packages' &&
 		output_has '  user npm and cargo tokens'; then
 		pass 'remove.sh lists preserved paths, credentials, archives, packages and tokens'
 	else

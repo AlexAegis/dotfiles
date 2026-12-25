@@ -3,3 +3,4 @@ xdg
 python
 traefik
 full-check
+rust ? [ "$pacman" ]

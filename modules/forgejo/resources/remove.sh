@@ -63,7 +63,8 @@ if [ -e "$aegis_forgejo_instance_local_file" ] ||
 fi
 printf '  %s\n' "$aegis_forgejo_api_cred_file" \
 	"$aegis_forgejo_github_cred_file" \
-	'backup archives' 'forgejo, libnotify and jq packages' \
+	'backup archives' \
+	'forgejo, libnotify, jq, cocogitto and release-plz packages' \
 	'user npm and cargo tokens'
 
 caller_home=${HOME:-}

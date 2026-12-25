@@ -27,7 +27,7 @@ command_lines() {
 }
 
 packages_of() {
-	sed -n 's/^.*pacman -[A-Za-z]* \(--[a-z]* \)*\([a-z0-9 ]*[a-z0-9]\).*$/\2/p' "$1"
+	sed -n 's/^.*pacman -[A-Za-z]* \(--[a-z]* \)*\([a-z0-9 -]*[a-z0-9]\).*$/\2/p' "$1"
 }
 
 test_restart_hook() {
@@ -210,18 +210,19 @@ test_step_files() {
 		"$(command_lines "$forgejo_module/r2.root.sh")" = \
 		'sh ./resources/remove.sh'
 	step_packages=$(packages_of "$forgejo_module/0.root.pacman.sh")
-	if [ "$step_packages" = 'forgejo libnotify jq' ] &&
+	if [ "$step_packages" = 'forgejo libnotify jq cocogitto release-plz' ] &&
 		[ "$(packages_of "$forgejo_module/0.root.pacman.sh.condition")" = \
 			"$step_packages" ] &&
 		grep -qxF "pacman -S --needed --noconfirm $step_packages" \
 			"$forgejo_module/0.root.pacman.sh"; then
-		pass 'pacman step and condition target forgejo, libnotify and jq'
+		pass 'pacman step and condition target the same packages'
 	else
-		fail 'pacman step and condition target forgejo, libnotify and jq'
+		fail 'pacman step and condition target the same packages'
 	fi
+	# shellcheck disable=SC2016
 	expect_lines "$forgejo_module/.dependencies" \
-		'module dependencies list curl, xdg, python and full-check' \
-		curl xdg python full-check
+		'module dependencies list curl, xdg, python, full-check and rust' \
+		curl xdg python full-check 'rust ? [ "$pacman" ]'
 }
 
 test_source_rules() {

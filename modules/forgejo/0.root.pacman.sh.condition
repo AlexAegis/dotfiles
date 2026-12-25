@@ -1,2 +1,2 @@
 # shellcheck shell=sh
-! pacman -Q forgejo libnotify jq >/dev/null 2>&1
+! pacman -Q forgejo libnotify jq cocogitto release-plz >/dev/null 2>&1

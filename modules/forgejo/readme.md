@@ -16,8 +16,11 @@ desktop health alerts.
 
 - Arch Linux with `systemd`.
 - Arch packages installed by `0.root.pacman.sh`: `forgejo`, `libnotify` and
-  `jq`.
-- Module dependencies: `curl`, `xdg`, `python`, `traefik` and `full-check`.
+  `jq`. Also `cocogitto` and `release-plz`, which select the next version of a
+  repository and check its commits.
+- Module dependencies: `curl`, `xdg`, `python`, `traefik`, `full-check` and
+  `rust`. `release-plz` needs `cargo`, and pacman would install the package
+  `rust` for it, which conflicts with `rustup` of the module `rust`.
 - Only for `aegis-forgejo-client release`: `git`, `bun`, `npm` and a `gh` that is
   logged in.
 
@@ -29,9 +32,9 @@ pont -ex forgejo
 
 Steps:
 
-1. `0.root.pacman.sh`: installs `forgejo`, `libnotify` and `jq` with
+1. `0.root.pacman.sh`: installs the Arch packages above with
    `pacman -S --needed` without upgrading the system. Skipped by its condition
-   when all three packages are already installed.
+   when all of them are already installed.
 2. `1.root.sh`: installs all files listed in `resources/manifest`. Skipped by
    its condition when every installed file matches.
 3. `2.root.sh`: runs `aegis-forgejo configure`.
@@ -592,10 +595,10 @@ Preserved and printed on removal: `/var/lib/forgejo`, `/etc/forgejo`,
 `/etc/aegis-forgejo/instance.env`, `/etc/aegis-forgejo/instance.local.env` (if
 present), `/etc/credstore.encrypted/aegis-forgejo-api`,
 `/etc/credstore.encrypted/aegis-forgejo-github`, backup archives, user npm and
-cargo tokens and the `forgejo`, `libnotify` and `jq` packages. The files
-`publish-token` and `read-token` in `$XDG_CONFIG_HOME/aegis-forgejo` stay too:
-steps 1 and 3 name each one that exists. To end their access, delete the tokens
-in Forgejo under Settings, Applications, then the files.
+cargo tokens and the packages that step 1 of [Install](#install) installs. The
+files `publish-token` and `read-token` in `$XDG_CONFIG_HOME/aegis-forgejo` stay
+too: steps 1 and 3 name each one that exists. To end their access, delete the
+tokens in Forgejo under Settings, Applications, then the files.
 `/run/aegis-forgejo.lock` remains on tmpfs until reboot.
 
 ## Tests
