@@ -1,8 +1,7 @@
 # shellcheck shell=sh
 # shellcheck source-path=SCRIPTDIR
 
-: "${aegis_forgejo_library_dir:?}" "${env_file:?}"
-: "${aegis_forgejo_release_publish_dir:?}"
+: "${aegis_forgejo_library_dir:?}" "${aegis_forgejo_release_publish_dir:?}"
 : "${aegis_forgejo_instance_file:?}" "${aegis_forgejo_instance_local_file:?}"
 : "${aegis_forgejo_release_lock_wait_seconds:?}"
 : "${aegis_forgejo_release_network_seconds:?}"
@@ -15,6 +14,10 @@ publish_token_file=$aegis_forgejo_release_publish_dir/token
 
 # shellcheck source=release-runner.sh
 . "$aegis_forgejo_library_dir/release-runner.sh"
+# shellcheck source=release-version.sh
+. "$aegis_forgejo_library_dir/release-version.sh"
+# shellcheck source=release-crates.sh
+. "$aegis_forgejo_library_dir/release-crates.sh"
 
 is_release_user() {
 	release_user=$(aegis_forgejo_instance_value RELEASE_USER)
@@ -34,6 +37,9 @@ check_release_settings() {
 	}; then
 		release_fail 'environment file is outdated: run aegis-forgejo-client apply'
 	fi
+}
+
+reach_instance_without_proxy() {
 	instance_host=$(aegis_forgejo_instance_host)
 	[ "${NO_PROXY:-}" = '*' ] || NO_PROXY=${NO_PROXY:+$NO_PROXY,}$instance_host
 	[ "${no_proxy:-}" = '*' ] || no_proxy=${no_proxy:+$no_proxy,}$instance_host
@@ -77,8 +83,7 @@ fetch_from_origin() {
 
 read_origin() {
 	release_step='fetch from origin'
-	[ "$(git rev-parse --is-shallow-repository)" = false ] || release_fail \
-		'the clone lacks a part of its history. Run git fetch --unshallow'
+	refuse_shallow_clone
 	run_quiet "$aegis_forgejo_release_network_seconds" \
 		git ls-remote --symref origin HEAD 'refs/tags/*'
 	mv -- "$release_dir/output" "$release_dir/origin-refs"
@@ -98,11 +103,26 @@ read_origin() {
 	fetch_from_origin fetch <"$release_dir/fetched-refs"
 }
 
-read_release() {
-	release_step='read the packages'
-	run_release_files release "$default_commit" "$npm_url" "$npm_scope"
-	IFS=$(printf '\t') read -r version release_commit <"$release_dir/output"
+take_packages() {
+	IFS=$(printf '\t') read -r package_kind version release_commit \
+		current_folder release_folder <"$release_dir/output"
 	sed 1d "$release_dir/output" >"$release_dir/packages"
+	case $package_kind in
+		npm) registry_url=$npm_url ;;
+		cargo) registry_url=$cargo_index_url ;;
+	esac
+}
+
+read_packages() {
+	release_step='read the packages'
+	run_release_files release "$1" "$npm_url" "$cargo_registry" "$npm_scope"
+	[ -s "$release_dir/output" ] || release_fail \
+		"no npm package for $npm_url and no crate for the registry '$cargo_registry' in commit $1"
+	take_packages
+}
+
+read_release() {
+	read_packages "$default_commit"
 	tag=v$version
 	tagged_commit=$(awk -F '\t' -v ref="refs/tags/$tag" '
 		$2 == ref { found = $1 }
@@ -111,12 +131,19 @@ read_release() {
 	' "$release_dir/origin-refs")
 }
 
+read_registry_state() {
+	run_release_files registry-state --token-file "$publish_token_file" \
+		"--hash=$2" "$package_kind" "$registry_url" "$1" "$version"
+	registry_state=$(cat "$release_dir/output")
+	[ "$registry_state" != different ] || release_fail \
+		"the registry has other bytes for $1 $version. Release the next version"
+}
+
 is_released() {
 	release_step='read the registry'
 	while IFS=$(printf '\t') read -r package _ <&7; do
-		run_release_files registry-state --token-file "$publish_token_file" \
-			"$npm_url" "$package" "$version"
-		grep -qx published "$release_dir/output" || return 1
+		read_registry_state "$package" ''
+		[ "$registry_state" = published ] || return 1
 	done 7<"$release_dir/packages"
 	[ -n "$tagged_commit" ]
 }
@@ -151,10 +178,9 @@ github_repository() {
 
 check_repository() {
 	release_step='check the repository'
-	for release_command in aegis-full-check bun gh npm; do
-		command -v "$release_command" >/dev/null 2>&1 ||
-			release_fail "missing command: $release_command"
-	done
+	require_commands aegis-full-check gh
+	require_version_tool
+	[ "$package_kind" != npm ] || require_commands npm
 	origin_url=$(git remote get-url origin) || release_fail 'no origin'
 	push_urls=$(git remote get-url --push --all origin) ||
 		release_fail 'no origin'
@@ -172,58 +198,6 @@ check_repository() {
 		"the release commit has .github/workflows, which $tag could start"
 }
 
-fetch_missing_files() {
-	git ls-tree -r --full-tree "$1" |
-		awk '$2 == "blob" { print $3 }' |
-		GIT_NO_LAZY_FETCH=1 git cat-file --batch-check |
-		awk '$2 == "missing" { print $1 }' >"$release_dir/missing"
-	[ -s "$release_dir/missing" ] || return 0
-	fetch_from_origin -c fetch.negotiationAlgorithm=noop fetch \
-		--filter=blob:none <"$release_dir/missing"
-}
-
-make_private_repository() {
-	git init --quiet --template= \
-		"--object-format=$(git rev-parse --show-object-format)" "$1"
-	git rev-parse --path-format=absolute --git-path objects \
-		>"$1/.git/objects/info/alternates"
-	awk -F '\t' '
-		NR == FNR { tags[$1] = 1; next }
-		$2 in tags { print "create " $2 " " $1 }
-	' "$release_dir/tags" "$release_dir/origin-refs" |
-		git -C "$1" update-ref --stdin ||
-		release_fail 'cannot copy the tags'
-}
-
-check_selected_version() {
-	release_step='compare with the version tool'
-	commit_with_parents=$(git rev-list --parents --max-count=1 \
-		"$release_commit") || release_fail "cannot read commit $release_commit"
-	parent_commits=${commit_with_parents#"$release_commit"}
-	[ -n "$parent_commits" ] || return 0
-	parent_commits=${parent_commits# }
-	parent_commit=${parent_commits%% *}
-	tool_dir=$release_dir/tool
-	fetch_missing_files "$parent_commit"
-	make_private_repository "$tool_dir"
-	run_quiet "$aegis_forgejo_release_work_seconds" \
-		git -C "$tool_dir" checkout --quiet -B "${default_ref#refs/heads/}" \
-		"$parent_commit"
-	set --
-	while IFS=$(printf '\t') read -r _ manifest; do
-		set -- "$@" "$manifest"
-	done <"$release_dir/packages"
-	run_release_files highest-version "$tool_dir" "$@"
-	[ -s "$release_dir/output" ] || return 0
-	run_quiet "$aegis_forgejo_release_work_seconds" env -C "$tool_dir" \
-		bun install --frozen-lockfile --ignore-scripts
-	run_quiet "$aegis_forgejo_release_work_seconds" env -C "$tool_dir" \
-		bun run release
-	run_release_files highest-version "$tool_dir" "$@"
-	run_release_files refuse-lower "$version" "$(cat "$release_dir/output")"
-	rm -rf -- "${tool_dir:?}"
-}
-
 run_full_check() {
 	release_step='full check'
 	fetch_missing_files "$release_commit"
@@ -232,8 +206,13 @@ run_full_check() {
 		release_fail "aegis-full-check commit $release_commit: status $step_status"
 }
 
-pack_packages() {
-	release_step='pack'
+record_archive() {
+	run_release_files packed-hash "$package_kind" "$1" "$package" "$version"
+	printf '%s\t%s\t%s\n' "$package" "$(cat "$release_dir/output")" "$1" \
+		>>"$release_dir/archives"
+}
+
+pack_npm_packages() {
 	pack_dir=$release_dir/pack
 	mkdir -- "$pack_dir" "$pack_dir/tree" ||
 		release_fail "cannot make $pack_dir"
@@ -244,7 +223,6 @@ pack_packages() {
 	run_quiet "$aegis_forgejo_release_work_seconds" \
 		env -C "$pack_dir/tree" "GIT_CEILING_DIRECTORIES=$release_dir" \
 		bun install --frozen-lockfile --ignore-scripts
-	: >"$release_dir/archives"
 	while IFS=$(printf '\t') read -r package manifest <&7; do
 		archive_dir=$pack_dir/archives/$package
 		mkdir -p -- "$archive_dir"
@@ -252,47 +230,52 @@ pack_packages() {
 			env -C "$pack_dir/tree/$(dirname -- "$manifest")" \
 			"GIT_CEILING_DIRECTORIES=$release_dir" \
 			bun pm pack --destination "$archive_dir"
-		archive=$(find "$archive_dir" -type f -name '*.tgz')
-		run_release_files integrity "$archive" "$package" "$version"
-		printf '%s\t%s\t%s\n' "$package" "$(cat "$release_dir/output")" \
-			"$archive" >>"$release_dir/archives"
+		record_archive "$(find "$archive_dir" -type f -name '*.tgz')"
 	done 7<"$release_dir/packages"
 }
 
-read_registry_state() {
-	run_release_files registry-state --token-file "$publish_token_file" \
-		"--integrity=$2" "$npm_url" "$1" "$version"
-	registry_state=$(cat "$release_dir/output")
-	[ "$registry_state" != different ] || release_fail \
-		"the registry has other bytes for $1 $version. Release the next version"
+pack_packages() {
+	release_step='pack'
+	: >"$release_dir/archives"
+	case $package_kind in
+		npm) pack_npm_packages ;;
+		cargo) pack_crates ;;
+	esac
+}
+
+publish_npm_package() {
+	upload_dir=$release_dir/upload
+	mkdir -p -- "$upload_dir"
+	printf '{}\n' >"$upload_dir/package.json"
+	auth_key=$(npm_auth_key "$instance_url")
+	run_quiet "$aegis_forgejo_release_network_seconds" \
+		env -i -C "$upload_dir" "PATH=$PATH" "HOME=$upload_dir" \
+		"TMPDIR=$upload_dir" npm_config_userconfig=/dev/fd/3 \
+		"npm_config_globalconfig=$upload_dir/global-npmrc" \
+		"npm_config_cache=$upload_dir/cache" npm_config_fetch_retries=0 \
+		npm_config_update_notifier=false npm_config_logs_max=0 \
+		npm publish "$1" --ignore-scripts "--tag=$dist_tag" \
+		"--$npm_scope:registry=$npm_url" "--registry=$npm_url" 3<<EOF
+$auth_key=$publish_token
+EOF
 }
 
 upload_packages() {
 	release_step='upload'
 	: >"$release_dir/absent"
-	while IFS=$(printf '\t') read -r package integrity archive <&7; do
-		read_registry_state "$package" "$integrity"
+	while IFS=$(printf '\t') read -r package package_hash archive <&7; do
+		read_registry_state "$package" "$package_hash"
 		[ "$registry_state" = published ] ||
-			printf '%s\t%s\t%s\n' "$package" "$integrity" "$archive" \
+			printf '%s\t%s\t%s\n' "$package" "$package_hash" "$archive" \
 				>>"$release_dir/absent"
 	done 7<"$release_dir/archives"
 
-	upload_dir=$release_dir/upload
-	mkdir -- "$upload_dir"
-	printf '{}\n' >"$upload_dir/package.json"
-	auth_key=$(npm_auth_key "$instance_url")
-	while IFS=$(printf '\t') read -r package integrity archive <&7; do
-		run_quiet "$aegis_forgejo_release_network_seconds" \
-			env -i -C "$upload_dir" "PATH=$PATH" "HOME=$upload_dir" \
-			"TMPDIR=$upload_dir" npm_config_userconfig=/dev/fd/3 \
-			"npm_config_globalconfig=$upload_dir/global-npmrc" \
-			"npm_config_cache=$upload_dir/cache" npm_config_fetch_retries=0 \
-			npm_config_update_notifier=false npm_config_logs_max=0 \
-			npm publish "$archive" --ignore-scripts "--tag=$dist_tag" \
-			"--$npm_scope:registry=$npm_url" "--registry=$npm_url" 3<<EOF
-$auth_key=$publish_token
-EOF
-		read_registry_state "$package" "$integrity"
+	while IFS=$(printf '\t') read -r package package_hash archive <&7; do
+		case $package_kind in
+			npm) publish_npm_package "$archive" ;;
+			cargo) publish_crate "$archive" ;;
+		esac
+		read_registry_state "$package" "$package_hash"
 		[ "$registry_state" = published ] ||
 			release_fail "the registry does not have $package $version"
 	done 7<"$release_dir/absent"
@@ -300,18 +283,20 @@ EOF
 
 push_tag() {
 	release_step='push the tag'
+	tag_dir=$release_dir/tag
+	make_private_repository "$tag_dir"
 	for tag_setting in user.name user.email user.signingKey gpg.format \
 		gpg.program gpg.ssh.program tag.gpgSign; do
 		if tag_setting_value=$(git config --get "$tag_setting"); then
-			git -C "$release_dir/git" config "$tag_setting" "$tag_setting_value"
+			git -C "$tag_dir" config "$tag_setting" "$tag_setting_value"
 		fi
 	done
 	run_quiet "$aegis_forgejo_release_network_seconds" \
-		git -C "$release_dir/git" tag -a -m "Release $version" "$tag" \
+		git -C "$tag_dir" tag -a -m "Release $version" "$tag" \
 		"$release_commit"
-	tag_object=$(git -C "$release_dir/git" rev-parse "refs/tags/$tag")
+	tag_object=$(git -C "$tag_dir" rev-parse "refs/tags/$tag")
 	run_quiet "$aegis_forgejo_release_network_seconds" \
-		env "GIT_ALTERNATE_OBJECT_DIRECTORIES=$release_dir/git/.git/objects" \
+		env "GIT_ALTERNATE_OBJECT_DIRECTORIES=$tag_dir/.git/objects" \
 		git push --quiet --no-follow-tags origin "$tag_object:refs/tags/$tag"
 }
 
@@ -331,11 +316,21 @@ EOF
 	export "GIT_CONFIG_COUNT=$setting_count"
 }
 
-cmd_release() {
+start_release_command() {
 	exec </dev/null
 	for git_variable in $(git rev-parse --local-env-vars); do
 		unset "$git_variable"
 	done
+	load_client_settings || exit 1
+	trap finish_release EXIT
+	trap stop_release HUP INT TERM
+	umask 022
+	export GIT_TERMINAL_PROMPT=0 GIT_ASKPASS=false SSH_ASKPASS_REQUIRE=never \
+		GIT_NO_REPLACE_OBJECTS=1
+	disable_hooks
+}
+
+cmd_release() {
 	[ "${1:-}" != --after-merge ] || [ -e "$aegis_forgejo_instance_file" ] ||
 		return 0
 	aegis_forgejo_load_instance_keys RELEASE_USER || exit 1
@@ -345,41 +340,38 @@ cmd_release() {
 			"$aegis_forgejo_instance_local_file: RELEASE_USER is not set"
 		client_fail "only $release_user releases packages on this machine"
 	fi
-	load_client_settings || exit 1
+	start_release_command
 	if [ "${1:-}" = --after-merge ]; then
 		[ "$(git rev-parse --path-format=absolute --git-dir)" = \
 			"$(git rev-parse --path-format=absolute --git-common-dir)" ] ||
 			return 0
 	fi
-	trap finish_release EXIT
-	trap stop_release HUP INT TERM
-	umask 022
-	export GIT_TERMINAL_PROMPT=0 GIT_ASKPASS=false SSH_ASKPASS_REQUIRE=never \
-		GIT_NO_REPLACE_OBJECTS=1
-	disable_hooks
 	git_common_dir=$(git rev-parse --path-format=absolute --git-common-dir) ||
 		release_fail 'not in a Git repository'
 	check_release_settings
+	reach_instance_without_proxy
 	read_publish_token
 	take_release_lock
-	release_dir=$(mktemp -d) || release_fail 'cannot make a temporary folder'
+	make_release_folder
 	read_origin
 	read_release
 	if is_released; then
 		print_released
 		return 0
 	fi
+	refuse_prerelease_of_crates
 	refuse_used_tag
 	check_repository
 	check_selected_version
 	run_full_check
 	pack_packages
-	case $version in
-		*-*) dist_tag=next ;;
-		*) dist_tag=latest ;;
+	case $package_kind:$version in
+		cargo:*) dist_tag= ;;
+		npm:*-*) dist_tag=next ;;
+		npm:*) dist_tag=latest ;;
 	esac
 	upload_packages
 	push_tag
-	printf 'Released %s: %s (%s)\n' "$version" "$(released_packages)" \
-		"$dist_tag"
+	printf 'Released %s: %s%s\n' "$version" "$(released_packages)" \
+		"${dist_tag:+ ($dist_tag)}"
 }

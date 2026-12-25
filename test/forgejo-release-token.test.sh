@@ -6,22 +6,6 @@
 # shellcheck source=forgejo-release-helpers.sh
 . "$(dirname -- "$0")/forgejo-release-helpers.sh"
 
-record_calls_of() {
-	recorded_program=$(command -v "$1") || exit 1
-	cat >"$host_bin/$1" <<EOF || exit 1
-#!/bin/sh
-{
-	printf '%s' "$1"
-	printf ' %s' "\$@"
-	printf '\n'
-} >>"$host/arguments"
-env >>"$host/environments"
-grep -rlF -f "$token_file" "$host/tmp" >>"$host/files-with-token"
-exec "$recorded_program" "\$@"
-EOF
-	chmod +x "$host_bin/$1" || exit 1
-}
-
 look_for_token() {
 	cat <<EOF
 env >"$host/$1-environment"
@@ -59,12 +43,7 @@ test_token_stays_private() {
 		"$host/arguments"
 	expect 'the version tool is recorded' grep -qx 'bun run release' \
 		"$host/arguments"
-	expect 'the token is in no argument' \
-		file_lacks "$publish_token" "$host/arguments"
-	expect 'the token is in no environment' \
-		file_lacks "$publish_token" "$host/environments"
-	expect 'no program finds a temporary file with the token' test \
-		! -s "$host/files-with-token"
+	expect_no_recorded_token
 	for script in check build; do
 		expect "the $script has an environment" test \
 			-s "$host/$script-environment"
@@ -73,10 +52,6 @@ test_token_stays_private() {
 		expect "the $script finds no temporary file with the token" test \
 			! -s "$host/$script-found"
 	done
-}
-
-file_lacks() {
-	[ -s "$2" ] && ! grep -qF -- "$1" "$2"
 }
 
 test_answer_with_the_token() {

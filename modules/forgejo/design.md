@@ -18,7 +18,7 @@ the access from other devices.
   inline guards. Condition scripts for steps 0 and 1 skip already-complete work.
 - CLI dispatchers: `resources/aegis-forgejo` (root commands, argument parsing
   and non-blocking locking), `resources/aegis-forgejo-client` (non-root user
-  registry configuration, login, removal, checks and releases) and
+  registry configuration, login, removal, checks, versions and releases) and
   `resources/aegis-forgejo-health` (non-root service and stamp check with
   optional `notify-send`).
 - Task scripts: `configure.sh`, `instance-file.sh`, `secrets.sh`,
@@ -31,7 +31,8 @@ the access from other devices.
   SHA-256 verification and `manifest.json`), `resources/crate-publish.py`
   (uploads `.crate` archives through the cargo web API) and
   `resources/release-files.py` (reads the packages of a release from commits,
-  archives and the registry).
+  archives and the registry). It uses `release_npm.py` and `release_crates.py`
+  for the kind of the packages and `release_common.py` for requests.
 - Shared helpers: `library.sh` (sources the rest), `paths.sh` (paths and
   timeouts), `messages.sh` (error formatting), `pending-file.sh` (atomic temp
   file and rename), `instance.sh` (`instance.env` and `instance.local.env`
@@ -45,9 +46,11 @@ the access from other devices.
   `bunfig.toml` helpers), `client-auth.sh` (user npm and cargo credential
   detection, the move of the npm token to a new address and publish token
   minting), `release-account-lib.sh` (states, creation and check of the release
-  account), `release.sh` (steps of a release) and `release-runner.sh` (runs one
-  step with its time limit, output and signals, reports failures and removes the
-  temporary folder).
+  account), `release.sh` (steps of a release and the npm part),
+  `release-version.sh` (private repositories and the check of the version),
+  `release-crates.sh` (version, packing and upload of crates) and
+  `release-runner.sh` (runs one step with its time limit, output and signals,
+  reports failures and removes the temporary folder).
 - Data lists and units: `manifest` (installed files, read exclusively by
   `manifest.sh`), `units` (managed system units and stamp names, read by
   `service.sh`, `status.sh`, `remove.sh` and `aegis-forgejo-health`), system
@@ -310,9 +313,12 @@ Input:
   afterwards, because the remote-tracking branch and the local tags can be old
   or changed. The fetch does not write `FETCH_HEAD`, which another fetch could
   overwrite.
-- The version tool and the export run in private repositories. They borrow the
+- The version tool and the packing run in private repositories. They borrow the
   objects of the clone and have only the tags of `origin`. The clone gets no
   tag, no other branch and no files.
+- `next-version` works the same way, because `release-plz` moves `HEAD` when it
+  runs in a linked worktree. Its result comes back as a patch, which leaves a
+  changed or an untracked file alone.
 - `origin` has to name one GitHub repository, for the fetch and for the push.
   GitHub is asked whether this repository is private, so another push address
   would send the tag to a repository that nobody checked.
@@ -332,15 +338,47 @@ Version:
 - The release commit is found by the common version of the packages, not by its
   message or by the last change of a manifest. A package that is added with the
   current version therefore waits for the next release.
-- `bun run release` runs again on the parent of the release commit, in place of
-  a second implementation of its rules. A release commit that was rebased over a
-  breaking change keeps its old version without a conflict. This run finds it.
+- The version tool, `bun run release` or `release-plz update`, runs again on the
+  parent of the release commit, in place of a second implementation of its
+  rules. A release commit that was rebased over a breaking change keeps its old
+  version without a conflict. This run finds it.
 - A higher version than the selected one passes. It comes from a release whose
   tag arrived after the tool ran, or from an explicit choice.
-- The tool selects no prerelease by itself, so only the three numbers of a
-  prerelease are compared: `1.4.0-beta.2` passes when the tool selects `1.4.0`.
-- Without a parent, or when the parent has none of the manifests, there is no
-  earlier version to compare with.
+- The tool of npm packages selects no prerelease by itself, so only the three
+  numbers of a prerelease are compared: `1.4.0-beta.2` passes when the tool
+  selects `1.4.0`.
+- Crates have no prereleases. After one, `release-plz` only raises its last
+  number, so a breaking change before the final version would be lost.
+- Without a parent, or when no `package.json` of the parent has a version, there
+  is no earlier version to compare with.
+- Crates are compared with a checkout of the last release tag
+  (`--registry-manifest-path`), so `release-plz` needs no login. The last
+  version commit is no base for the comparison: when its release was refused,
+  its changes have to count again for the next version.
+  - The checkout gets the version of `HEAD` when that version has no tag.
+    `release-plz` otherwise changes nothing, because `HEAD` is above the last
+    release.
+  - The history of the tool has only the commits since the last release. With an
+    untagged version, `release-plz` otherwise counts the breaking changes before
+    it too. `.git/shallow` ends the history there.
+  - A merge after the last release can have a parent from before it, such as the
+    default branch when the release commit is on a merged branch. The history of
+    a crate can then lead through this parent to released commits. The tool
+    therefore gets a replacement of the merge without it
+    (`git replace --graft`). No change is lost: a commit after the last release
+    that only this parent leads to is itself a merge of released commits. Its
+    own change counts as one of the later merge.
+  - A commit that is not based on the last release, such as one from a branch
+    that started before it, would bring older commits back. Without its parent,
+    `release-plz` would take each file as changed by it, so the crates are not
+    compared. The next release tag with this commit in its history ends this
+    state.
+  - A crate in another folder than at the last release is not compared, because
+    `release-plz` reads only the history of the current folder.
+  - The repository of the tool has no tags. With one tag for all crates,
+    `release-plz` otherwise fails for a new crate.
+  - In a partial clone, the files of all commits since the last release are
+    fetched, because `release-plz` skips a commit that it cannot read.
 - The tag is pushed only after the upload. A tag without its packages in the
   registry therefore means that the version was deleted there, that the registry
   is an older backup or that the tag was made by hand. The version is refused,
@@ -350,20 +388,60 @@ Package:
 
 - The folder of the package is created after the full check, so a test cannot
   write into it.
-- It is no Git repository. `bun install --ignore-scripts` runs there, because
-  install scripts such as `git config core.hooksPath` fail outside a repository.
-  `bun pm pack` still runs `prepack` and `prepare` of the package.
+- npm packages: it is no Git repository. `bun install --ignore-scripts` runs
+  there, because install scripts such as `git config core.hooksPath` fail
+  outside a repository. `bun pm pack` still runs `prepack` and `prepare` of the
+  package.
+- Crates: it is a Git repository, because cargo leaves out hidden files without
+  one. The packed crate names the release commit in `.cargo_vcs_info.json`.
+- One call of `cargo package` packs all crates and builds each against its
+  packed siblings, which the registry does not have yet. `cargo publish` is no
+  alternative: it packs again and needs the publish token as the login of cargo.
+- cargo removes the path or the Git address of a dependency when it packs. The
+  rest names crates.io, unless the dependency names another registry. A foreign
+  crate with the same name and interface builds without an error.
+- The crates that consumers get therefore have to be crates of the release or
+  published ones:
+  - A dependency with the path of a released crate has to name the registry of
+    the release. `cargo metadata --no-deps` has the dependencies as the
+    manifests declare them.
+  - Each other crate has to come from a registry. `cargo tree` has the source of
+    each crate, also below a dependency. A path or a Git address there comes
+    from a manifest, from `[patch]` or from `[replace]`.
+  - `cargo tree` does not show two kinds of patches, so the root manifest is
+    read for them: one that takes a crate of the tree from another registry, and
+    one that puts a crate of the release in the place of one from elsewhere. The
+    manifest does not say who uses a patch, so one that only the tests need can
+    be refused too.
+  - Limit: such a change in a configuration file of cargo, with `[patch]` or
+    `[source]`, is not found.
+- The declared source of a dependency is not compared with the crate that cargo
+  selected for it. The outputs of cargo have no direct link between both, and a
+  manifest can use two crates of one name.
+- `cargo tree` leaves out what only the tests or unreleased members need, such
+  as a feature of a shared crate. The complete `cargo metadata` includes it.
+  With `resolver = "1"`, `cargo tree` counts the features of the tests too.
+- `cargo tree` gets each name with its first letter in brackets, such as
+  `[b]ase`. Such a pattern selects only members of the workspace. A plain name,
+  also with a version, is ambiguous when a crate below them has it too.
+- `cargo tree` downloads the crates of all targets, also those that the build
+  does not need.
+- `cargo package --locked` accepts a missing `Cargo.lock` and selects the newest
+  dependencies. A repeated release could then pack other bytes, so the commit
+  needs the file.
+- cargo gets a target folder of its own. Limit: each run leaves a new folder
+  with the unpacked siblings in `$CARGO_HOME/registry/src`.
 - The release sets umask 022, because the archive contains the file modes. The
   same commit then gives the same bytes, so a repeated run recognizes its own
-  upload. Another version of `bun` can give other bytes.
-- `git read-tree -u` writes the files in place of `git archive`, which leaves
-  out paths with the attribute `export-ignore`.
-- In a partial clone, the missing files of the release commit and of its parent
-  are fetched first, with one connection for each commit. The private
-  repositories and the full check cannot fetch them. This fetch names no local
-  commits (`fetch.negotiationAlgorithm=noop`), like the lazy fetch of Git: a
-  server with reachability bitmaps takes the files of a named commit as present
-  and leaves them out.
+  upload. Another version of `bun` or `cargo` can give other bytes.
+- `git read-tree -u` or `git checkout` writes the files in place of
+  `git archive`, which leaves out paths with the attribute `export-ignore`.
+- In a partial clone, the missing files of the release commit, of its parent and
+  of the last release are fetched first, with one connection for each commit.
+  The private repositories and the full check cannot fetch them. This fetch
+  names no local commits (`fetch.negotiationAlgorithm=noop`), like the lazy
+  fetch of Git: a server with reachability bitmaps takes the files of a named
+  commit as present and leaves them out.
 
 Upload:
 
@@ -377,8 +455,9 @@ Upload:
   pushed.
 - The registry is asked before the full check too, so an unreachable registry or
   a rejected token fails early.
-- Requests to the instance use no proxy. Its name is added to `NO_PROXY` for the
-  installs.
+- Requests of a release to the instance use no proxy. Its name is added to
+  `NO_PROXY` for the installs. `next-version` keeps the proxy settings of its
+  caller, who can need the proxy to reach the instance.
 
 Token:
 
@@ -390,7 +469,7 @@ Token:
   folder. npm reads the token from a pipe (`/dev/fd/3` as its user
   configuration), which opens after the last package script ended. A wrapper
   script that reads the configuration before `npm` does leaves it empty, so the
-  upload fails.
+  upload fails. `crate-publish.py` reads it from its standard input.
 - npm writes no debug log. A registry that answers with the token still puts it
   into the captured output, which is in the temporary folder until the release
   removes that folder.
@@ -407,6 +486,8 @@ Processes:
   or the wait for the lock: a forked shell loses a TERM that arrives before it
   resets the traps of its parent. The release then waited for the end of the
   step.
+- The temporary folder is in `TMPDIR` or, without one, in `/var/tmp`. `/tmp` is
+  often in memory, which the build folder of cargo could fill.
 - The lock is a file in the common Git folder, so linked worktrees share it. The
   steps do not inherit its descriptor. A server that a test leaves behind cannot
   keep it.

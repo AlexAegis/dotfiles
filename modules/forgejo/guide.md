@@ -1,8 +1,7 @@
 # Private Packages
 
-How to publish npm packages to the local registry and how to use them. Cargo
-crates can be used from the registry and published with `cargo publish`. The
-release command does not cover them.
+How to publish npm packages and cargo crates to the local registry and how to
+use them.
 
 The addresses below are the defaults of the module. The
 [settings](readme.md#instance-configuration) `NPM_SCOPE`, `PACKAGE_OWNER` and
@@ -13,6 +12,8 @@ The addresses below are the defaults of the module. The
 - The registry is a private organization in Forgejo. Every read needs a token.
 - npm scope `@alexaegis-private`: npm maps a scope to one registry, so public
   packages use another scope.
+- cargo registry `aegis`: each dependency on a private crate names it. Without
+  the name, cargo takes the crate from crates.io.
 - A release is a commit on the default branch that raises the version. After the
   pull of this commit, the hook `post-merge` publishes the version and sets the
   tag `v<version>`.
@@ -26,8 +27,13 @@ The addresses below are the defaults of the module. The
 
 1. Update the work branch to the latest default branch and fetch the tags:
    `git fetch --tags`.
-2. Run `bun run release`. The version tool selects the next version from the
-   commits since the last tag.
+2. Raise the version. The tool selects the next version from the commit messages
+   since the last tag, for crates also from the code. Mark each breaking change
+   in its message, such as `feat!:`. The tool does not find all of them in the
+   code.
+   - npm packages: `bun run release`
+   - crates: `aegis-forgejo-client next-version`. It also packs the crates, so a
+     crate that cannot be published fails here.
 3. Commit the result as the last commit of the branch:
    `chore(release): <version>`. After a rebase or a new commit behind it, remove
    this commit and start again at step 2.
@@ -38,6 +44,18 @@ The addresses below are the defaults of the module. The
 6. Run `aegis-forgejo-client release` in the repository. It exits 0 when the
    version is published and tagged, and otherwise releases it. This step finds a
    failed hook, because Git ignores the exit status of `post-merge`.
+
+For crates, name the next version yourself in these cases, with
+`aegis-forgejo-client next-version <version>`:
+
+- no release tag yet, such as after a refused first release
+- a crate in another folder than at the last release
+- a commit that is neither in the last release nor based on it, such as from a
+  merged branch that started earlier
+- no other change than a new, a renamed or a removed crate
+
+A version of crates has three numbers. There are no prereleases of crates, such
+as `0.2.0-beta.1`.
 
 After a failure:
 
@@ -82,6 +100,15 @@ cargo:
    ```
 
 2. Add the crate: `cargo add <name> --registry aegis`.
+3. Update: raise the version of the crate in each manifest that sets it. Then
+   run `cargo update --workspace` in the root of the project, which updates
+   `Cargo.lock`. `cargo update <name>` alone stays in the range of the manifest.
+   A breaking release, such as 0.3.0 after 0.2.1, is outside this range, and
+   cargo exits 0 without the update. Use it only for a crate that no manifest of
+   the project names.
+
+When a project uses several packages of one repository, update all of them
+together.
 
 A public project must not depend on a private package. Nobody else can install
 the project, and its manifest makes the name of the package public.
@@ -89,7 +116,10 @@ the project, and its manifest makes the name of the package public.
 ## Set Up A Repository
 
 The repository has to be private on GitHub and must not have a
-`.github/workflows` folder.
+`.github/workflows` folder. It has npm packages or crates for this registry, not
+both.
+
+### npm Packages
 
 1. Manifest of each package:
 
@@ -126,24 +156,88 @@ The repository has to be private on GitHub and must not have a
    }
    ```
 
-3. Executable `.githooks/full-check` that installs the dependencies and runs
+### Crates
+
+1. Root manifest of the workspace:
+
+   ```toml
+   [workspace]
+   resolver = "3"
+   members = ["crates/*"]
+
+   [workspace.package]
+   version = "0.1.0"
+   edition = "2024"
+   publish = ["aegis"]
+
+   [workspace.dependencies]
+   example_core = { path = "crates/example_core", version = "0.1.0", registry = "aegis" }
+   ```
+
+   Manifest of each crate:
+
+   ```toml
+   [package]
+   name = "example_app"
+   version.workspace = true
+   edition.workspace = true
+   publish.workspace = true
+
+   [dependencies]
+   example_core.workspace = true
+   ```
+
+   - A crate without `publish` or with `publish = false` is skipped.
+   - One version for all crates of the repository: `version.workspace = true` in
+     each of them.
+   - Dependencies between the crates: `path`, `version` and `registry`. The
+     release refuses one without `registry`, because consumers would get a crate
+     of that name from crates.io.
+   - Other dependencies: published versions. The release refuses a crate from
+     `[patch]`, from Git or from a path outside the release, because consumers
+     would get another one. With `resolver = "2"` or later, the tests and the
+     unreleased members can use crates from Git or from a path outside the
+     release.
+   - Dev-dependencies from a path: only `path`, without `version`. Packing then
+     leaves them out.
+   - A repository with one crate has these values in its `[package]`.
+
+2. `.cargo/config.toml` of [Use A Package](#use-a-package).
+3. `release-plz.toml` beside the root manifest. The changelogs then link the tag
+   of the release:
+
+   ```toml
+   [workspace]
+   git_tag_name = "v{{ version }}"
+   ```
+
+4. `Cargo.lock` is committed, also in a repository that only has libraries.
+
+### Hooks
+
+1. Executable `.githooks/full-check` that installs the dependencies and runs
    every check. The release runs it through `aegis-full-check` on a clean export
    of the release commit.
-4. Executable `.githooks/post-merge`:
+2. Executable `.githooks/post-merge`:
 
    ```sh
    #!/bin/sh
    exec aegis-forgejo-client release --after-merge
    ```
 
-5. In the main clone: `git config core.hooksPath .githooks`.
+3. In the main clone: `git config core.hooksPath .githooks`.
 
 The first pull after this setup:
 
 - A manifest that the setup commit adds: releases its version.
-- A manifest that exists before: refused when its version is below the one that
-  the version tool selects. Make the first release of such a package with that
-  tool.
+- A `package.json` that exists before: refused when its version is below the one
+  that the version tool selects. Make the first release of such a package with
+  that tool.
+- A `Cargo.toml` that exists before: releases its version. Nothing is compared
+  before the first release tag.
+
+A release of the setup commit does not contain later commits. Put the whole
+setup into one commit at the end of the branch.
 
 ## Tokens
 

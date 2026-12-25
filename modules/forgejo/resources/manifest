@@ -16,6 +16,8 @@
 644 client-lib.sh /usr/local/libexec/aegis-forgejo/client-lib.sh
 644 client-auth.sh /usr/local/libexec/aegis-forgejo/client-auth.sh
 644 release-runner.sh /usr/local/libexec/aegis-forgejo/release-runner.sh
+644 release-version.sh /usr/local/libexec/aegis-forgejo/release-version.sh
+644 release-crates.sh /usr/local/libexec/aegis-forgejo/release-crates.sh
 644 release.sh /usr/local/libexec/aegis-forgejo/release.sh
 755 configure.sh /usr/local/libexec/aegis-forgejo/configure.sh
 755 instance-file.sh /usr/local/libexec/aegis-forgejo/instance-file.sh
@@ -36,6 +38,9 @@
 755 export.py /usr/local/libexec/aegis-forgejo/export.py
 755 crate-publish.py /usr/local/libexec/aegis-forgejo/crate-publish.py
 755 release-files.py /usr/local/libexec/aegis-forgejo/release-files.py
+644 release_common.py /usr/local/libexec/aegis-forgejo/release_common.py
+644 release_crates.py /usr/local/libexec/aegis-forgejo/release_crates.py
+644 release_npm.py /usr/local/libexec/aegis-forgejo/release_npm.py
 755 write-stamp.sh /usr/local/libexec/aegis-forgejo/write-stamp.sh
 644 app.ini.in /usr/local/share/aegis-forgejo/app.ini.in
 644 instance.env.example /usr/local/share/aegis-forgejo/instance.env.example

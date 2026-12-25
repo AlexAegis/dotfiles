@@ -208,7 +208,7 @@ EOF
 			>"$host/versions/second/package.json"
 		expect "the highest of $first_version and $second_version" test \
 			"$(python3 -I "$forgejo_resources/release-files.py" \
-				highest-version "$host/versions" first/package.json \
+				highest-version npm "$host/versions" first/package.json \
 				second/package.json missing/package.json)" = "$highest_version"
 	done <<'EOF'
 1.10.0 1.10.0 1.9.0
@@ -278,8 +278,8 @@ test_local_dependency() {
 			tar -czf "$integrity_folder/x.tgz" -C "$integrity_folder" package ||
 				exit 1
 			expect_status 1 "$table with $spec is refused" \
-				python3 -I "$forgejo_resources/release-files.py" integrity \
-				"$integrity_folder/x.tgz" @priv/x 1.0.0
+				python3 -I "$forgejo_resources/release-files.py" packed-hash \
+				npm "$integrity_folder/x.tgz" @priv/x 1.0.0
 			expect "$table with $spec: reason" output_has 'local dependency'
 		done
 	done

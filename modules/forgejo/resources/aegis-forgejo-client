@@ -16,6 +16,7 @@ fail_usage() {
 		'       aegis-forgejo-client login' \
 		'       aegis-forgejo-client remove' \
 		'       aegis-forgejo-client check' \
+		'       aegis-forgejo-client next-version [<version>]' \
 		'       aegis-forgejo-client release [--after-merge]' >&2
 	exit 2
 }
@@ -37,6 +38,12 @@ case $subcommand in
 		;;
 	login | remove | check)
 		[ "$#" -eq 0 ] || fail_usage
+		;;
+	next-version)
+		case $#:${1:-} in
+			0: | 1:[0-9]*) ;;
+			*) fail_usage ;;
+		esac
 		;;
 	release)
 		[ "$#" -eq 0 ] || [ "$*" = --after-merge ] || fail_usage
@@ -391,5 +398,6 @@ case $subcommand in
 	login) cmd_login ;;
 	remove) cmd_remove ;;
 	check) cmd_check ;;
+	next-version) cmd_next_version "$@" ;;
 	release) cmd_release "$@" ;;
 esac

@@ -128,6 +128,8 @@ exec env "PATH=$host_bin:\$PATH" "HOME=$user_home" \\
 	"XDG_CONFIG_HOME=$user_xdg" "XDG_CACHE_HOME=$host/cache" \\
 	"BUN_INSTALL_CACHE_DIR=$host/cache/bun" "TMPDIR=$host/tmp" \\
 	"NPM_CONFIG_USERCONFIG=$user_npmrc" "NPM_CONFIG_CACHE=$host/cache/npm" \\
+	"CARGO_HOME=$host/cache/cargo" CARGO_TERM_COLOR=never \\
+	"RUSTUP_HOME=${RUSTUP_HOME:-$HOME/.rustup}" \\
 	"GIT_CONFIG_GLOBAL=$host/gitconfig" GIT_CONFIG_NOSYSTEM=1 \\
 	"GIT_SSH_COMMAND=$host_bin/git-ssh" GIT_SSH_VARIANT=ssh \\
 	"AEGIS_FORGEJO_TEST_ROOT=$host_root" "\$@"
@@ -198,15 +200,27 @@ EOF
 	printf 'export const name = "%s";\n' "$1" >"$package_folder/index.js"
 }
 
-make_repository() {
+start_repository() {
 	repository=$1
 	author=$host/author/$repository
 	clone=$host/clones/$repository
-	mkdir -p "$author/scripts" || exit 1
+	mkdir -p "$author" || exit 1
 	run_isolated_git init -q --bare -b main \
 		"$host/origins/octo/$repository.git" || exit 1
 	git_author init -q -b main || exit 1
 	git_author remote add origin "$host/origins/octo/$repository.git" || exit 1
+}
+
+clone_repository() {
+	run_isolated_git clone -q "$host/origins/octo/$repository.git" "$clone" ||
+		exit 1
+	git_clone remote set-url origin "git@github.com:octo/$repository.git" ||
+		exit 1
+}
+
+make_repository() {
+	start_repository "$1"
+	mkdir -p "$author/scripts" || exit 1
 	cat >"$author/package.json" <<EOF || exit 1
 {
 	"name": "$repository-workspace",
@@ -226,10 +240,7 @@ EOF
 	run_in_dir "$author" as_user bun install --lockfile-only \
 		>/dev/null 2>&1 || exit 1
 	push_change 'feat: start'
-	run_isolated_git clone -q "$host/origins/octo/$repository.git" "$clone" ||
-		exit 1
-	git_clone remote set-url origin "git@github.com:octo/$repository.git" ||
-		exit 1
+	clone_repository
 }
 
 push_change() {
@@ -306,4 +317,34 @@ expect_refused() {
 
 checks_run() {
 	grep -c '^aegis-full-check ' "$host_log" || true
+}
+
+record_calls_of() {
+	recorded_program=$(command -v "$1") || exit 1
+	cat >"$host_bin/$1" <<EOF || exit 1
+#!/bin/sh
+{
+	printf '%s' "$1"
+	printf ' %s' "\$@"
+	printf '\n'
+} >>"$host/arguments"
+env >>"$host/environments"
+grep -rlF -f "$token_file" "$host/tmp" >>"$host/files-with-token"
+exec "$recorded_program" "\$@"
+EOF
+	chmod +x "$host_bin/$1" || exit 1
+}
+
+file_lacks() {
+	[ -s "$2" ] && ! grep -qF -- "$1" "$2"
+}
+
+expect_no_recorded_token() {
+	recorded_token=$(cat "$token_file") || exit 1
+	expect 'the token is in no argument' \
+		file_lacks "$recorded_token" "$host/arguments"
+	expect 'the token is in no environment' \
+		file_lacks "$recorded_token" "$host/environments"
+	expect 'no program finds a temporary file with the token' test \
+		! -s "$host/files-with-token"
 }

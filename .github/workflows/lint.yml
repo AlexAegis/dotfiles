@@ -115,6 +115,15 @@ jobs:
       - name: Install latest Bun release
         if: ${{ steps.changes.outputs.run == 'true' }}
         uses: oven-sh/setup-bun@v2
+      - name: Install Rust toolchain
+        if: ${{ steps.changes.outputs.run == 'true' }}
+        uses: dtolnay/rust-toolchain@stable
+      - name: Install release-plz and cargo-semver-checks
+        if: ${{ steps.changes.outputs.run == 'true' }}
+        uses: taiki-e/install-action@v2
+        with:
+          tool: release-plz,cargo-semver-checks
+          fallback: none
       - name: Test Forgejo
         if: ${{ steps.changes.outputs.run == 'true' }}
         run: make test-forgejo

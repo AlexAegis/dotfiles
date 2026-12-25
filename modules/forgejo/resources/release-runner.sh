@@ -1,7 +1,8 @@
 # shellcheck shell=sh
 
-: "${aegis_forgejo_library_dir:?}" "${publish_token_file:?}"
-: "${aegis_forgejo_release_network_seconds:?}" "${publish_token:=}"
+: "${aegis_forgejo_library_dir:?}" "${publish_token:=}"
+: "${aegis_forgejo_release_network_seconds:?}"
+: "${subcommand:=release}"
 
 release_step='read the settings'
 release_dir=
@@ -10,8 +11,9 @@ release_failure_printed=0
 
 print_release_failure() {
 	release_failure_printed=1
-	client_error "release stopped at the step \"$release_step\": $1"
-	printf 'Repeat with: aegis-forgejo-client release (in %s)\n' "$PWD" >&2
+	client_error "$subcommand stopped at the step \"$release_step\": $1"
+	[ "$subcommand" != release ] ||
+		printf 'Repeat with: aegis-forgejo-client release (in %s)\n' "$PWD" >&2
 }
 
 release_fail() {
@@ -44,6 +46,12 @@ stop_release() {
 	release_fail 'ended by a signal'
 }
 
+make_release_folder() {
+	release_dir=$(mktemp -d \
+		"${TMPDIR:-/var/tmp}/aegis-forgejo-release.XXXXXXXX") ||
+		release_fail 'cannot make a temporary folder'
+}
+
 wait_for_release_step() {
 	step_status=0
 	wait "$!" || step_status=$?
@@ -74,7 +82,7 @@ program_of() {
 	while :; do
 		case $1 in
 			env | -i | *=*) shift ;;
-			-C) shift 2 ;;
+			-C | -u) shift 2 ;;
 			*) break ;;
 		esac
 	done
@@ -85,7 +93,7 @@ run_quiet() {
 	run_captured "$@" && return 0
 	step_seconds=$1
 	shift
-	if printf '%s\n' "$publish_token" |
+	if [ -n "$publish_token" ] && printf '%s\n' "$publish_token" |
 		grep -qF -f - "$release_dir/output" "$release_dir/errors"; then
 		client_error 'output withheld: it contains the token'
 	else
@@ -100,9 +108,16 @@ run_quiet() {
 	esac
 }
 
-run_release_files() {
+run_release_files_in() {
+	files_folder=$1
+	shift
 	run_captured "$aegis_forgejo_release_network_seconds" \
-		python3 -I "$aegis_forgejo_library_dir/release-files.py" "$@" && return 0
+		env -C "$files_folder" python3 -I \
+		"$aegis_forgejo_library_dir/release-files.py" "$@" && return 0
 	release_fail_reason=$(cat "$release_dir/errors")
 	release_fail "${release_fail_reason:-status $step_status: $1}"
+}
+
+run_release_files() {
+	run_release_files_in . "$@"
 }

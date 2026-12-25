@@ -1,48 +1,37 @@
 #!/usr/bin/env python3
-"""Read the packages of a release from Git, archives and the npm registry."""
+"""Read the packages of a release from Git, archives and the registry."""
 
 import argparse
-import base64
-import hashlib
+import contextlib
+import functools
 import json
 import pathlib
 import re
 import subprocess
 import sys
-import tarfile
-import urllib.error
-import urllib.parse
-import urllib.request
+import types
+import typing
 
-DEPENDENCY_TABLES = (
-    "dependencies",
-    "devDependencies",
-    "optionalDependencies",
-    "peerDependencies",
-)
-LOCAL_SPECS = ("link:", "file:", "workspace:", "portal:", ".", "/", "~/")
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+
+import release_crates
+import release_npm
+from release_common import ManifestFault
+
 IDENTIFIER = r"(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*)"
+NUMBERS = r"(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)"
 VERSION = re.compile(
-    r"(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)"
-    rf"(?:-({IDENTIFIER}(?:\.{IDENTIFIER})*))?",
-    re.ASCII,
+    rf"{NUMBERS}(?:-({IDENTIFIER}(?:\.{IDENTIFIER})*))?", re.ASCII
 )
-PACKAGE_NAME = re.compile(r"@[a-z0-9_-]+/[a-z0-9_-][a-z0-9._-]*", re.ASCII)
-
-
-class ManifestFault(SystemExit):
-    pass
-
-
-class NoRedirectHandler(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        raise SystemExit(f"refused HTTP {code} redirect to {newurl}")
+RELEASE_TAG = re.compile(f"v{NUMBERS}", re.ASCII)
+KINDS = {"npm": release_npm, "cargo": release_crates}
 
 
 def version_key(version):
     match = VERSION.fullmatch(version)
     if match is None:
-        raise SystemExit(f"not a version for a release: {version}")
+        raise ManifestFault(f"not a version for a release: {version}")
     numbers = tuple(int(part) for part in match.group(1, 2, 3))
     if match.group(4) is None:
         return numbers, 1, ()
@@ -63,16 +52,23 @@ def run_git(*arguments, data=None):
     return result.stdout
 
 
-def read_manifests(commit):
+def git_lines(*arguments):
+    return run_git(*arguments).decode("ascii", "replace").splitlines()
+
+
+@functools.cache
+def read_manifests(commit, manifest_name):
     listing = run_git("ls-tree", "-r", "-z", "--full-tree", commit)
+    file_name = manifest_name.encode("ascii")
     paths, ids = [], []
     for entry in filter(None, listing.split(b"\0")):
         details, _, path = entry.partition(b"\t")
         _, kind, object_id = details.split(b" ")
-        if kind == b"blob" and path.rsplit(b"/", 1)[-1] == b"package.json":
+        if kind == b"blob" and path.rsplit(b"/", 1)[-1] == file_name:
             paths.append(path.decode("utf-8", errors="surrogateescape"))
             ids.append(object_id)
     answer = run_git("cat-file", "--batch", data=b"".join(i + b"\n" for i in ids))
+    manifests = {}
     offset = 0
     for path in paths:
         header_end = answer.index(b"\n", offset)
@@ -81,74 +77,82 @@ def read_manifests(commit):
             raise SystemExit(f"cannot read {path} of commit {commit}")
         size = int(header[2])
         start = header_end + 1
-        yield path, answer[start : start + size]
+        manifests[path] = answer[start : start + size]
         offset = start + size + 1
+    return manifests
 
 
-def packages_of(commit, npm_url):
-    instance_host = urllib.parse.urlsplit(npm_url).netloc
-    for path, raw in read_manifests(commit):
-        if instance_host.encode() not in raw:
-            continue
+class PackageKind(typing.NamedTuple):
+    name: str
+    module: types.ModuleType
+    registry: str
+
+    def manifests_of(self, commit):
+        return read_manifests(commit, self.module.MANIFEST_NAME)
+
+    def packages_of(self, commit):
+        manifests = self.manifests_of(commit)
+        return list(self.module.packages_in(manifests, self.registry))
+
+
+def find_kind(args):
+    registries = {"npm": args.npm_url, "cargo": args.cargo_registry}
+    kinds = [
+        PackageKind(name, module, registries[name])
+        for name, module in KINDS.items()
+    ]
+    found, faults = [], []
+    for kind in kinds:
         try:
-            manifest = json.loads(raw)
-        except ValueError as error:
-            raise ManifestFault(f"cannot read {path}: {error}") from error
-        if not isinstance(manifest, dict) or manifest.get("private") is True:
-            continue
-        publish_config = manifest.get("publishConfig")
-        if not isinstance(publish_config, dict):
-            continue
-        registry = publish_config.get("registry")
-        if not isinstance(registry, str):
-            continue
-        if registry.rstrip("/") == npm_url.rstrip("/"):
-            version = manifest.get("version")
-            if not isinstance(version, str):
-                raise ManifestFault(f"no version in {path}")
-            yield path, manifest.get("name"), version
-        elif urllib.parse.urlsplit(registry).netloc == instance_host:
-            raise ManifestFault(f"{path}: publishConfig.registry is not {npm_url}")
+            if kind.packages_of(args.commit):
+                found.append(kind)
+        except ManifestFault as fault:
+            faults.append(fault)
+    if len(found) > 1:
+        raise SystemExit("npm packages and crates in one repository")
+    if faults and not found:
+        raise faults[0]
+    return found[0] if found else None
 
 
-def common_version(commit, npm_url):
+def common_version(commit, kind):
     versions = {}
-    for path, _, version in packages_of(commit, npm_url):
+    for path, _, version in kind.packages_of(commit):
         versions.setdefault(version, path)
     if not versions:
-        raise SystemExit(f"no npm package for {npm_url} in commit {commit}")
+        raise ManifestFault(f"no package for {kind.registry} in {commit}")
     if len(versions) > 1:
         found = ", ".join(f"{path} {v}" for v, path in versions.items())
-        raise SystemExit(f"packages with different versions: {found}")
+        raise ManifestFault(f"packages with different versions: {found}")
     version = next(iter(versions))
     version_key(version)
     return version
 
 
-def has_version(commit, npm_url, version):
+def has_version(commit, kind, version):
     try:
-        return {v for _, _, v in packages_of(commit, npm_url)} == {version}
+        return {v for _, _, v in kind.packages_of(commit)} == {version}
     except ManifestFault:
         return False
 
 
-def find_release_commit(commit, npm_url, version):
-    history = run_git(
+def find_release_commit(commit, kind, version):
+    history = git_lines(
         "rev-list",
         "--topo-order",
         "--parents",
         commit,
         "--",
-        ":(top,glob)**/package.json",
-    ).decode("ascii")
+        f":(top,glob)**/{kind.module.MANIFEST_NAME}",
+    )
     parents = {}
-    for line in history.splitlines():
+    for line in history:
         child, *rest = line.split(" ")
         parents[child] = rest
     current = next(iter(parents))
     while True:
         older = next(
-            (p for p in parents[current] if has_version(p, npm_url, version)),
+            (p for p in parents[current] if has_version(p, kind, version)),
             None,
         )
         if older is None:
@@ -156,35 +160,126 @@ def find_release_commit(commit, npm_url, version):
         current = older
 
 
-def print_release(args):
-    version = common_version(args.commit, args.npm_url)
-    release_commit = find_release_commit(args.commit, args.npm_url, version)
-    print(f"{version}\t{release_commit}")
-    for path, name, _ in packages_of(release_commit, args.npm_url):
-        if not isinstance(name, str) or not PACKAGE_NAME.fullmatch(name):
-            raise SystemExit(f"{path}: not a package name with a scope: {name}")
-        if not name.startswith(f"{args.scope}/"):
-            raise SystemExit(f"{path}: {name} is outside the scope {args.scope}")
+def build_folder(commit, kind):
+    paths = [path for path, _, _ in kind.packages_of(commit)]
+    for path in paths:
         if not path.isprintable():
-            raise SystemExit(f"unsupported path: {path!r}")
+            raise ManifestFault(f"unsupported path: {path!r}")
+    return kind.module.build_folder(kind.manifests_of(commit), paths)
+
+
+def print_packages(kind, version, commit, source, scope):
+    folders = [build_folder(each, kind) for each in (commit, source)]
+    print(kind.name, version, source, *folders, sep="\t")
+    for path, name, _ in kind.packages_of(source):
+        kind.module.refuse_name(path, name, scope)
         print(f"{name}\t{path}")
 
 
+def print_release(args):
+    kind = find_kind(args)
+    if kind is None:
+        return
+    version = common_version(args.commit, kind)
+    release_commit = find_release_commit(args.commit, kind, version)
+    print_packages(kind, version, args.commit, release_commit, args.scope)
+
+
+def print_last_release_tag(args):
+    names = git_lines(
+        "for-each-ref",
+        f"--merged={args.commit}",
+        "--format=%(refname:strip=2)",
+        "refs/tags",
+    )
+    tags = list(filter(RELEASE_TAG.fullmatch, names))
+    if not tags:
+        return
+    commits = git_lines(
+        "rev-parse", *(f"refs/tags/{tag}^{{commit}}" for tag in tags)
+    )
+    latest_commits = git_lines("merge-base", "--independent", *commits)
+    _, tag, commit = max(
+        (version_key(tag[1:]), tag, commit)
+        for tag, commit in zip(tags, commits, strict=True)
+        if commit in latest_commits
+    )
+    print(tag, commit, sep="\t")
+
+
+def merges_with_older_parents(last_commit, commit):
+    history = git_lines(
+        "rev-list",
+        "--topo-order",
+        "--reverse",
+        "--parents",
+        f"{last_commit}..{commit}",
+    )
+    later = {last_commit}
+    merges = []
+    for line in history:
+        child, *parents = line.split(" ")
+        later_parents = [parent for parent in parents if parent in later]
+        if later_parents:
+            later.add(child)
+            if later_parents != parents:
+                merges.append((child, *later_parents))
+        elif len(parents) < 2:
+            return None
+    return merges
+
+
+def print_comparable_crates(args):
+    kind = PackageKind("cargo", release_crates, args.cargo_registry)
+    commits = (args.last_commit, args.commit)
+    merges = merges_with_older_parents(*commits)
+    if merges is None:
+        return
+    try:
+        versions = [common_version(each, kind) for each in commits]
+        last_folder, folder = (build_folder(each, kind) for each in commits)
+    except ManifestFault:
+        return
+    path_of = {name: path for path, name, _ in kind.packages_of(args.commit)}
+    moved = any(
+        path_of.get(name, path) != path
+        for path, name, _ in kind.packages_of(args.last_commit)
+    )
+    if last_folder == folder and not moved:
+        print(*versions, folder, next(iter(path_of.values())), sep="\t")
+        for merge in merges:
+            print(*merge)
+
+
+def print_raised_version(args):
+    kind = find_kind(args)
+    before = common_version(args.commit, kind)
+    after = common_version(args.tree, kind)
+    if version_key(after) <= version_key(before):
+        raise SystemExit(
+            f"{after} is not above the current version {before}. The version "
+            "tool found no change of a crate since the last release tag. For "
+            "the first release, crates that were not compared or only new, "
+            "renamed or removed crates, name the next version yourself"
+        )
+    print_packages(kind, after, args.commit, args.tree, args.scope)
+
+
+def read_file_in(folder, path):
+    file = pathlib.Path(folder, path)
+    return file.read_bytes() if file.is_file() else None
+
+
 def print_highest_version(args):
-    versions = []
+    read = functools.partial(read_file_in, args.folder)
+    found = []
     for path in args.manifests:
-        manifest_path = pathlib.Path(args.folder, path)
-        if not manifest_path.is_file():
-            continue
-        try:
-            version = json.loads(manifest_path.read_bytes()).get("version")
-        except (ValueError, AttributeError) as error:
-            raise SystemExit(f"cannot read {path}: {error}") from error
-        if not isinstance(version, str):
-            raise SystemExit(f"no version in {path}")
-        versions.append(version)
-    if versions:
-        print(max(versions, key=version_key))
+        with contextlib.suppress(ManifestFault):
+            version = KINDS[args.kind].version_at(read, path)
+            if version is not None:
+                found.append((version_key(version), version))
+    if found:
+        print(max(found)[1])
 
 
 def refuse_lower_version(args):
@@ -197,59 +292,27 @@ def refuse_lower_version(args):
         )
 
 
-def print_integrity(args):
-    raw = pathlib.Path(args.archive).read_bytes()
-    try:
-        with tarfile.open(args.archive, "r:gz") as archive:
-            member = archive.extractfile("package/package.json")
-            manifest = json.loads(member.read())
-    except (KeyError, AttributeError, ValueError, tarfile.TarError) as error:
-        raise SystemExit(f"cannot read the packed manifest: {error}") from error
-    packed = (manifest.get("name"), manifest.get("version"))
-    if packed != (args.name, args.version):
-        raise SystemExit(
-            f"packed manifest is {packed[0]} {packed[1]}, "
-            f"expected {args.name} {args.version}"
-        )
-    for table in DEPENDENCY_TABLES:
-        for dependency, spec in (manifest.get(table) or {}).items():
-            if str(spec).startswith(LOCAL_SPECS):
-                raise SystemExit(
-                    f"{args.name}: {table} has a local dependency: "
-                    f"{dependency} {spec}"
-                )
-    digest = base64.b64encode(hashlib.sha512(raw).digest()).decode("ascii")
-    print(f"sha512-{digest}")
+def refuse_other_sources(args):
+    release_crates.refuse_other_sources(
+        json.loads(args.metadata.read_bytes()),
+        args.tree.read_text(encoding="utf-8"),
+        args.registry,
+        args.index_url,
+    )
+
+
+def print_packed_hash(args):
+    module = KINDS[args.kind]
+    print(module.hash_of_packed(args.archive, args.name, args.version))
 
 
 def print_registry_state(args):
-    with open(args.token_file, encoding="ascii") as token_file:
-        token = token_file.readline().strip()
-    url = args.npm_url + urllib.parse.quote(args.name, safe="@")
-    request = urllib.request.Request(
-        url,
-        headers={
-            "Authorization": f"Bearer {token}",
-            "Accept": "application/json",
-        },
+    published_hash = KINDS[args.kind].published_hash(
+        args.registry_url, args.name, args.version, args.token_file
     )
-    opener = urllib.request.build_opener(
-        NoRedirectHandler(), urllib.request.ProxyHandler({})
-    )
-    try:
-        with opener.open(request, timeout=60) as response:
-            versions = json.loads(response.read())["versions"]
-            published = versions.get(args.version)
-            integrity = published and published["dist"]["integrity"]
-    except urllib.error.HTTPError as error:
-        if error.code != 404:
-            raise SystemExit(f"cannot read {url}: HTTP {error.code}") from error
-        published = None
-    except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
-        raise SystemExit(f"cannot read {url}: {error}") from error
-    if published is None:
+    if published_hash is None:
         print("absent")
-    elif args.integrity in (None, integrity):
+    elif args.hash in ("", published_hash):
         print("published")
     else:
         print("different")
@@ -264,12 +327,42 @@ def parse_args(argv):
     )
     release.add_argument("commit")
     release.add_argument("npm_url")
+    release.add_argument("cargo_registry")
     release.add_argument("scope")
     release.set_defaults(run=print_release)
+
+    last_tag = commands.add_parser(
+        "last-release-tag", help="print the last release tag and its commit"
+    )
+    last_tag.add_argument("commit")
+    last_tag.set_defaults(run=print_last_release_tag)
+
+    comparable = commands.add_parser(
+        "comparable-crates",
+        help="print the versions of the crates in two commits, their folder "
+        "and one manifest, then each merge between them that has older "
+        "parents, with its other parents. Print nothing when the version tool "
+        "cannot compare the crates",
+    )
+    comparable.add_argument("last_commit")
+    comparable.add_argument("commit")
+    comparable.add_argument("cargo_registry")
+    comparable.set_defaults(run=print_comparable_crates)
+
+    raised = commands.add_parser(
+        "raised-version", help="print the version and the packages of a tree"
+    )
+    raised.add_argument("commit")
+    raised.add_argument("npm_url")
+    raised.add_argument("cargo_registry")
+    raised.add_argument("scope")
+    raised.add_argument("tree")
+    raised.set_defaults(run=print_raised_version)
 
     highest = commands.add_parser(
         "highest-version", help="print the highest version of the manifests"
     )
+    highest.add_argument("kind", choices=KINDS)
     highest.add_argument("folder")
     highest.add_argument("manifests", nargs="+")
     highest.set_defaults(run=print_highest_version)
@@ -281,20 +374,33 @@ def parse_args(argv):
     refuse_lower.add_argument("selected")
     refuse_lower.set_defaults(run=refuse_lower_version)
 
-    integrity = commands.add_parser(
-        "integrity", help="check a packed archive and print its hash"
+    refuse_sources = commands.add_parser(
+        "refuse-other-sources",
+        help="fail when the crates use one that consumers do not get. Read "
+        "the output of cargo metadata and of cargo tree for the crates",
     )
-    integrity.add_argument("archive")
-    integrity.add_argument("name")
-    integrity.add_argument("version")
-    integrity.set_defaults(run=print_integrity)
+    refuse_sources.add_argument("registry")
+    refuse_sources.add_argument("index_url")
+    refuse_sources.add_argument("metadata", type=pathlib.Path)
+    refuse_sources.add_argument("tree", type=pathlib.Path)
+    refuse_sources.set_defaults(run=refuse_other_sources)
+
+    packed = commands.add_parser(
+        "packed-hash", help="check a packed package and print its hash"
+    )
+    packed.add_argument("kind", choices=KINDS)
+    packed.add_argument("archive")
+    packed.add_argument("name")
+    packed.add_argument("version")
+    packed.set_defaults(run=print_packed_hash)
 
     state = commands.add_parser(
         "registry-state", help="print absent, published or different"
     )
     state.add_argument("--token-file", required=True)
-    state.add_argument("--integrity")
-    state.add_argument("npm_url")
+    state.add_argument("--hash", default="")
+    state.add_argument("kind", choices=KINDS)
+    state.add_argument("registry_url")
     state.add_argument("name")
     state.add_argument("version")
     state.set_defaults(run=print_registry_state)

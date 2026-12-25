@@ -6,8 +6,9 @@ files so Forgejo binds only to `127.0.0.1`, disables open registration and
 requires sign-in to view. [Traefik](../traefik/readme.md) opens it at
 `https://code.alexaegis.hu`. The module manages instance setup, personal tokens,
 web passwords, the account that releases packages, user client configuration,
-npm releases, package exports, mirrors of GitHub repositories, nightly backups,
-archive verification, restore and daily desktop health alerts.
+releases of npm packages and crates, package exports, mirrors of GitHub
+repositories, nightly backups, archive verification, restore and daily desktop
+health alerts.
 
 - [guide.md](guide.md): publish and use private packages.
 - [design.md](design.md): architecture and implementation notes.
@@ -21,8 +22,9 @@ archive verification, restore and daily desktop health alerts.
 - Module dependencies: `curl`, `xdg`, `python`, `traefik`, `full-check` and
   `rust`. `release-plz` needs `cargo`, and pacman would install the package
   `rust` for it, which conflicts with `rustup` of the module `rust`.
-- Only for `aegis-forgejo-client release`: `git`, `bun`, `npm` and a `gh` that is
-  logged in.
+- Only for `aegis-forgejo-client release`: `git` and a `gh` that is logged in.
+  For npm packages also `bun` and `npm`, for crates `cargo-semver-checks`, which
+  pacman installs with `release-plz`.
 
 ## Install
 
@@ -56,9 +58,9 @@ Installed files:
 | Path                                                       | Content                                                                                   |
 | ---------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
 | `/usr/local/bin/aegis-forgejo`                             | Root CLI entrypoint                                                                       |
-| `/usr/local/bin/aegis-forgejo-client`                      | Non-root user client CLI (`apply`, `login`, `remove`, `check`, `release`)                 |
+| `/usr/local/bin/aegis-forgejo-client`                      | Non-root user client CLI (see [Commands](#commands))                                      |
 | `/usr/local/bin/aegis-forgejo-health`                      | Non-root health check CLI                                                                 |
-| `/usr/local/libexec/aegis-forgejo/`                        | Task scripts, shared helpers, `export.py`, `crate-publish.py` and `release-files.py`      |
+| `/usr/local/libexec/aegis-forgejo/`                        | Task scripts, shared helpers and the Python programs of the export and the release        |
 | `/usr/local/share/aegis-forgejo/`                          | `app.ini.in`, `instance.env.example`, `units`, installed `manifest` and `manifest.sha256` |
 | `/etc/tmpfiles.d/aegis-forgejo.conf`                       | State directory and lock file definition                                                  |
 | `/etc/pacman.d/hooks/90-aegis-forgejo-restart.hook`        | Post-upgrade restart hook                                                                 |
@@ -85,7 +87,7 @@ root:root`, optional, never overwritten by `configure` or deleted by removal).
 | `PACKAGE_OWNER`  | `packages`                  | Private Forgejo organization owning npm and cargo packages                                 |
 | `RELEASE_USER`   | `agent`                     | Linux user that releases packages, also the name of its Forgejo account                    |
 | `MIRROR_OWNER`   | `mirrors`                   | Private Forgejo organization owning mirrored repositories                                  |
-| `CARGO_REGISTRY` | `aegis`                     | Cargo registry name configured in user `environment.d`                                     |
+| `CARGO_REGISTRY` | `aegis`                     | Cargo registry name configured in user `environment.d`, without `-` for releases           |
 | `NPM_SCOPE`      | `@alexaegis-private`        | Private npm scope starting with `@` (lowercase letters, digits, `-` and `_`)               |
 | `BACKUP_DIR`     | `/var/backups/forgejo`      | Dedicated absolute directory (created by `configure` at `0700 root:root`, not `/` or data) |
 
@@ -154,7 +156,8 @@ All `aegis-forgejo` commands require root. `aegis-forgejo-client` and
 | `aegis-forgejo-client login`                | Reads a token on stdin and configures `cargo login` and `0600` npm `_authToken`               | Required keys or `60-aegis-forgejo.conf` are missing/outdated, token is invalid or login fails     |
 | `aegis-forgejo-client remove`               | Deletes `60-aegis-forgejo.conf` and managed npm scope lines, keeping user tokens              | `NPM_CONFIG_USERCONFIG` guard trips or `npmrc` is a symlink                                        |
 | `aegis-forgejo-client check`                | Checks `environment.d`, `npm`, `pnpm`, `bun` and `cargo` registry resolution                  | Environment file or any installed package manager resolves to the wrong URL                        |
-| `aegis-forgejo-client release`              | Publishes the npm packages of the current repository (see [Releases](#releases))              | Another user than `RELEASE_USER` runs it, or a step refuses or fails                               |
+| `aegis-forgejo-client release`              | Publishes the packages of the current repository (see [Releases](#releases))                  | Another user than `RELEASE_USER` runs it, or a step refuses or fails                               |
+| `aegis-forgejo-client next-version`         | Raises the version of the crates (see [Next Version Of Crates](#next-version-of-crates))      | No crate changed since the last release, or a step refuses or fails                                |
 | `aegis-forgejo-health [--notify]`           | Checks `forgejo.service`, the route and 36-hour stamp freshness (`--notify` alerts desktop)   | Service is inactive, the route fails, unit list is missing or a stamp is missing, invalid or old   |
 
 Exit status 2 reports a usage error. When `instance.env` is invalid, `status`
@@ -355,33 +358,43 @@ Steps:
 1. Wait up to 30 minutes for another release of the same clone. Fetch the
    default branch and the tags. Local commits, tags, edits and Git hooks have no
    effect.
-2. Read the npm packages whose `publishConfig.registry` is this registry. When
-   their version is published and tagged, print the tagged commit with the
+2. Read the packages for this registry: npm packages with this address in
+   `publishConfig.registry`, or crates with `publish = ["<CARGO_REGISTRY>"]`.
+   When their version is published and tagged, print the tagged commit with the
    number of later commits and exit 0. These commits are in no release.
 3. Find the release commit: the last commit that changed the version. Later
    commits are not released.
 4. Check the repository and the version, as the table below describes.
 5. Run `aegis-full-check commit <release commit>`.
-6. Export the release commit into a new folder, run `bun install` and
-   `bun pm pack` there.
-7. Upload with `npm publish`. Distribution tag: `latest`, for a prerelease
-   `next`. A version that the registry already has with the same bytes counts as
-   uploaded.
+6. Pack the release commit in a new folder: npm packages with `bun install` and
+   `bun pm pack`, crates with `cargo package`, which also builds each of them.
+7. Upload the packed files. Distribution tag of npm packages: `latest`, for a
+   prerelease `next`. A version that the registry already has with the same
+   bytes counts as uploaded.
 8. Push the annotated tag `v<version>` on the release commit.
 
 | Refused                                                        | Repair                                                                                                                 |
 | -------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
-| Packages with different versions, no package for this registry | Set one version and `publishConfig.registry`                                                                           |
+| Packages with different versions, no package for this registry | Set one version and `publishConfig.registry` or `publish`                                                              |
+| Crate of a workspace with a version of its own                 | Set the version in `[workspace.package]` and `version.workspace = true` in each crate                                  |
+| Prerelease of crates                                           | Use a version of three numbers                                                                                         |
+| Crate manifest with a table in `{ }` over more than one line   | Write it on one line. Python 3.14 reads TOML 1.0                                                                       |
+| npm packages and crates, or crates of two workspaces           | Use one repository for each of them                                                                                    |
+| Crate whose `publish` names another registry too               | Name only this registry                                                                                                |
 | Shallow clone                                                  | `git fetch --unshallow`                                                                                                |
-| Name outside `NPM_SCOPE`                                       | Rename the package                                                                                                     |
+| npm package outside `NPM_SCOPE`                                | Rename the package                                                                                                     |
 | Repository on GitHub that is not private or cannot be read     | Public packages belong in a public registry                                                                            |
 | `origin` with another or a second push address                 | Set one push address, that of the same GitHub repository                                                               |
 | `.github/workflows` in the release commit                      | Remove the workflows, because the pushed tag can start them                                                            |
 | Tag `v<version>` on another commit                             | Release the next version                                                                                               |
 | Tag `v<version>` without each package in the registry          | Release the next version. The old one was deleted or tagged by hand, or the registry was restored from an older backup |
-| Version below the one that `bun run release` selects           | Run `bun run release` again on the default branch                                                                      |
+| Version below the one that the version tool selects            | Run `bun run release` or `next-version` again on the default branch                                                    |
 | Failed full check                                              | Cause in the release commit: fix it, then release the next version. Cause on the machine: repeat the command           |
-| Dependency with `link:`, `file:` or another local path         | Depend on a published version                                                                                          |
+| npm dependency with `link:`, `file:` or another local path     | Depend on a published version                                                                                          |
+| Dependency on a crate of the release without its `registry`    | Name this registry in the dependency                                                                                   |
+| Other crate from Git, a path, `[patch]` or `[replace]`         | Depend on a published version of the crate, or release it too when it is a crate of this repository                    |
+| No `Cargo.lock` in the release commit                          | Commit it, also when `.gitignore` names it, then release the next version                                              |
+| `Cargo.lock` that does not match the manifests                 | Release the next version with `next-version`, which also updates the lockfile                                          |
 | Other bytes for this version in the registry                   | Release the next version                                                                                               |
 
 - A failure prints its step and the command that repeats the release. After an
@@ -393,8 +406,52 @@ Steps:
   linked worktree and for each other user.
 - Time limits: 5 minutes for each network call, 1 hour for the check, the
   version tool and each packing step.
-- cargo packages are not released. A repository that has them for this registry
-  too gets the tag without them.
+
+### Next Version Of Crates
+
+`aegis-forgejo-client next-version` prepares the release commit of a repository
+with crates. npm packages have the version tool of their repository. It works in
+any folder of a worktree, for each user and without the publish token. cargo
+reads the registry with its own login and the proxy settings of the caller.
+
+Steps:
+
+1. Refuse uncommitted changes. Ignore untracked files. In a partial clone, fetch
+   the missing files from `origin`.
+2. Run `release-plz update` on a copy of `HEAD`. It compares the crates with the
+   last release tag, selects the version from the commit messages and from
+   `cargo-semver-checks` and writes the changelogs. With `<version>`, the copy
+   gets that version first, so `release-plz` only writes the changelogs.
+3. Refuse a version that is not above the current one.
+4. Pack the crates as the release does.
+5. Change the manifests, `Cargo.lock` and the changelogs in the worktree and
+   print their names. The command makes no commit.
+
+Limits of the selected version:
+
+- `cargo-semver-checks` does not find every breaking change, such as another
+  return type or another interface of a procedural macro. Mark each breaking
+  change in the commit message.
+- Only a change in a crate raises the version, not a new `rust-version` in
+  `[workspace.package]` alone. For a crate with a program, a change of
+  `Cargo.lock` counts too.
+- New, renamed or removed crates alone raise no version: `next-version` needs
+  `<version>`.
+- A commit whose manifests cargo cannot read is skipped.
+- The last release tag is the tag `v<major>.<minor>.<patch>` in the history of
+  the commit that no other release tag has in its own history. After a merge of
+  two released branches, it is the highest one. Nothing is compared without such
+  a tag, and in these cases:
+  - A crate or its workspace moved to another folder after the tag.
+  - A commit after the tag is not based on it, such as one from a branch that
+    started before the tag and was merged later, or one that was on the default
+    branch before the merge of the release commit.
+  - The crates of the tag or of the commit have different versions, no version
+    or a manifest that cannot be read.
+- Without a comparison, `next-version` needs `<version>` and writes no
+  changelog. The release accepts each version. With a tag, both print
+  `Not compared with <tag>`. The next version is compared with the tag of this
+  release, except in the same cases.
 
 ## GitHub Mirrors
 
@@ -686,6 +743,11 @@ token and checks what the account cannot do: publish in another organization,
 change accounts, teams or the organization, read repositories. It repeats
 `setup`, also with a suspended and with a purged account. The
 `test/forgejo-release-account*.test.sh` files use a small Forgejo API in Python.
+The `test/forgejo-release-crates*.test.sh` files release crates to a real
+instance with the real `cargo` and `release-plz`. Without a registry,
+`test/forgejo-release-crate-files.test.sh` reads manifests,
+`test/forgejo-release-crate-history.test.sh` commits and
+`test/forgejo-release-crate-sources.test.sh` the output of the real `cargo`.
 The other `test/forgejo-release*.test.sh` files use a small registry in Python
 and the real `git`, `bun` and `npm`.
 
@@ -696,4 +758,5 @@ time limit of Traefik.
 
 Without `forgejo` on `PATH` these tests print `skipped` and pass locally. With
 `CI` set they fail instead. The Traefik test also needs `traefik`, `npm` and
-`cargo`. The release tests need `bun` and `npm`.
+`cargo`. The release tests need `bun` and `npm`, those of crates also `cargo`,
+`cargo-semver-checks` and `release-plz`.
