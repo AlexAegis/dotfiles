@@ -38,10 +38,11 @@ and `CARGO_REGISTRY` in [readme.md](readme.md#instance-configuration) set them.
 
 After a failure:
 
-- Error of the network, of GitHub or of the registry: run
-  `aegis-forgejo-client release` again.
-- Refused version, such as after a failed check: fix the cause, then release the
-  next version. The old number stays unused.
+- Error of the network, of GitHub or of the registry, or a failed check whose
+  cause is on the machine, such as load: run `aegis-forgejo-client release`
+  again.
+- Refused version, or a failed check whose cause is in the release commit: fix
+  the cause, then release the next version. The old number stays unused.
 
 [Releases](readme.md#releases) lists each step and what it refuses.
 

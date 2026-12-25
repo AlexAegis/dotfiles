@@ -322,7 +322,7 @@ Steps:
 | Tag `v<version>` on another commit                             | Release the next version                                                                                               |
 | Tag `v<version>` without each package in the registry          | Release the next version. The old one was deleted or tagged by hand, or the registry was restored from an older backup |
 | Version below the one that `bun run release` selects           | Run `bun run release` again on the default branch                                                                      |
-| Failed full check                                              | Fix the cause, then release the next version                                                                           |
+| Failed full check                                              | Cause in the release commit: fix it, then release the next version. Cause on the machine: repeat the command           |
 | Dependency with `link:`, `file:` or another local path         | Depend on a published version                                                                                          |
 | Other bytes for this version in the registry                   | Release the next version                                                                                               |
 
