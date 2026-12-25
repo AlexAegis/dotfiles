@@ -1,8 +1,9 @@
 # shellcheck shell=sh
 # shellcheck source-path=SCRIPTDIR
 
-: "${aegis_forgejo_library_dir:?}" "${xdg_config_home:?}" "${env_file:?}"
-: "${aegis_forgejo_instance_local_file:?}"
+: "${aegis_forgejo_library_dir:?}" "${env_file:?}"
+: "${aegis_forgejo_release_publish_dir:?}"
+: "${aegis_forgejo_instance_file:?}" "${aegis_forgejo_instance_local_file:?}"
 : "${aegis_forgejo_release_lock_wait_seconds:?}"
 : "${aegis_forgejo_release_network_seconds:?}"
 : "${aegis_forgejo_release_work_seconds:?}"
@@ -10,13 +11,17 @@
 : "${cargo_registry:=}" "${cargo_env:=}" "${cargo_index_url:=}"
 : "${loaded_url:=}" "${loaded_index:=}" "${aegis_forgejo_newline:?}"
 
-publish_token_file=$xdg_config_home/aegis-forgejo/publish-token
+publish_token_file=$aegis_forgejo_release_publish_dir/token
 
 # shellcheck source=release-runner.sh
 . "$aegis_forgejo_library_dir/release-runner.sh"
 
-load_release_settings() {
-	load_client_settings || release_fail 'invalid settings'
+is_release_user() {
+	release_user=$(aegis_forgejo_instance_value RELEASE_USER)
+	[ "$(id -un)" = "$release_user" ]
+}
+
+check_release_settings() {
 	for setting in "PACKAGE_OWNER=$package_owner" "NPM_SCOPE=$npm_scope"; do
 		[ -n "${setting#*=}" ] || release_fail \
 			"$aegis_forgejo_instance_local_file: ${setting%%=*} is not set"
@@ -36,12 +41,9 @@ load_release_settings() {
 }
 
 read_publish_token() {
-	[ -f "$publish_token_file" ] && [ ! -L "$publish_token_file" ] ||
-		release_fail "missing token file: $publish_token_file"
-	case $(stat -c '%u %a' -- "$publish_token_file") in
-		"$(id -u) 600" | "$(id -u) 400") ;;
-		*) release_fail "token file is not private (mode 600): $publish_token_file" ;;
-	esac
+	[ -f "$publish_token_file" ] && [ -r "$publish_token_file" ] ||
+		release_fail \
+			"cannot read $publish_token_file: aegis-forgejo setup makes it"
 	unset publish_token
 	IFS= read -r publish_token <"$publish_token_file" ||
 		[ -n "${publish_token:-}" ] || release_fail 'cannot read the token'
@@ -334,8 +336,17 @@ cmd_release() {
 	for git_variable in $(git rev-parse --local-env-vars); do
 		unset "$git_variable"
 	done
+	[ "${1:-}" != --after-merge ] || [ -e "$aegis_forgejo_instance_file" ] ||
+		return 0
+	aegis_forgejo_load_instance_keys RELEASE_USER || exit 1
+	if ! is_release_user; then
+		[ "${1:-}" != --after-merge ] || return 0
+		[ -n "$release_user" ] || client_fail \
+			"$aegis_forgejo_instance_local_file: RELEASE_USER is not set"
+		client_fail "only $release_user releases packages on this machine"
+	fi
+	load_client_settings || exit 1
 	if [ "${1:-}" = --after-merge ]; then
-		[ -e "$publish_token_file" ] || [ -L "$publish_token_file" ] || return 0
 		[ "$(git rev-parse --path-format=absolute --git-dir)" = \
 			"$(git rev-parse --path-format=absolute --git-common-dir)" ] ||
 			return 0
@@ -348,7 +359,7 @@ cmd_release() {
 	disable_hooks
 	git_common_dir=$(git rev-parse --path-format=absolute --git-common-dir) ||
 		release_fail 'not in a Git repository'
-	load_release_settings
+	check_release_settings
 	read_publish_token
 	take_release_lock
 	release_dir=$(mktemp -d) || release_fail 'cannot make a temporary folder'

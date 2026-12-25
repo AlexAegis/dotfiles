@@ -37,6 +37,30 @@ aegis_forgejo_valid_token() {
 	[ -n "$1" ] && aegis_forgejo_matches "$1" '[A-Za-z0-9._-]+'
 }
 
+aegis_forgejo_make_token() {
+	made_token_user=$1
+	made_token_nonce=$(od -An -tx1 -N4 /dev/urandom | tr -d ' \n')
+	made_token_name=$2-$(date -u +%Y%m%dT%H%M%SZ)-$made_token_nonce
+	made_token_scopes=$3
+	made_token_scratch=$4
+	if ! aegis_forgejo_run_cli admin user generate-access-token \
+		--username "$made_token_user" --token-name "$made_token_name" \
+		--scopes "$made_token_scopes" --raw \
+		>"$made_token_scratch/raw-token" \
+		2>"$made_token_scratch/token-errors"; then
+		cat "$made_token_scratch/token-errors" >&2 || true
+		aegis_forgejo_error "cannot generate a token for $made_token_user"
+		return 1
+	fi
+	made_token=$(awk 'NF { line = $0 } END { print line }' \
+		"$made_token_scratch/raw-token" | tr -d '\r')
+	aegis_forgejo_valid_token "$made_token" || {
+		aegis_forgejo_error 'generated token has an unexpected format'
+		return 1
+	}
+	printf '%s\n' "$made_token"
+}
+
 aegis_forgejo_check_admin_user() {
 	admin_check_name=$1
 	if ! admin_list=$(aegis_forgejo_run_cli admin user list --admin 2>/dev/null); then

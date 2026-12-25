@@ -330,15 +330,11 @@ test_setup() {
 	expect_refused 'a failed fetch' 'fetch from origin'
 	set_stub fetch-status 0
 
-	chmod 644 "$token_file" || exit 1
-	expect_refused 'a token file that others can read' \
-		'token file is not private'
+	chmod 000 "$token_file" || exit 1
+	expect_refused 'a closed token file' "cannot read $token_file"
 	chmod 600 "$token_file" || exit 1
 	mv -- "$token_file" "$token_file.away" || exit 1
-	expect_refused 'a missing token file' 'missing token file'
-	ln -s "$token_file.away" "$token_file" || exit 1
-	expect_refused 'a link as token file' 'missing token file'
-	rm -f -- "$token_file"
+	expect_refused 'a missing token file' "cannot read $token_file"
 	mv -- "$token_file.away" "$token_file" || exit 1
 
 	environment_file=$user_xdg/environment.d/60-aegis-forgejo.conf

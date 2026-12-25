@@ -12,6 +12,7 @@
 644 api.sh /usr/local/libexec/aegis-forgejo/api.sh
 644 password-lib.sh /usr/local/libexec/aegis-forgejo/password-lib.sh
 644 github-lib.sh /usr/local/libexec/aegis-forgejo/github-lib.sh
+644 release-account-lib.sh /usr/local/libexec/aegis-forgejo/release-account-lib.sh
 644 client-lib.sh /usr/local/libexec/aegis-forgejo/client-lib.sh
 644 client-auth.sh /usr/local/libexec/aegis-forgejo/client-auth.sh
 644 release-runner.sh /usr/local/libexec/aegis-forgejo/release-runner.sh

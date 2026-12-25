@@ -15,6 +15,7 @@ for release_tool in bun npm; do
 done
 
 publish_token=$stub_secret-publish-token
+release_user=$(id -un)
 registry_pids=
 
 stop_registries() {
@@ -87,14 +88,18 @@ make_release_user() {
 	user_home=$host/home
 	user_xdg=$host/xdg
 	user_npmrc=$user_xdg/node/npmrc
-	token_file=$user_xdg/aegis-forgejo/publish-token
-	mkdir -p "$user_home" "$user_xdg/aegis-forgejo" "$host/tmp" \
-		"$host/origins/octo" "$host/author" "$host/clones" || exit 1
+	token_file=$host_root/var/lib/aegis-forgejo/release-publish/token
+	mkdir -p "$user_home" "$user_xdg" "$host/tmp" "$host/origins/octo" \
+		"$host/author" "$host/clones" || exit 1
 	printf '[user]\n\tname = test\n\temail = test@example.invalid\n' \
 		>"$host/gitconfig" || exit 1
-	(umask 077 && printf '%s\n' "$1" >"$token_file") || exit 1
 	write_release_stubs
 	write_user_launcher
+}
+
+write_publish_token() {
+	mkdir -p "$(dirname "$token_file")" || exit 1
+	(umask 077 && printf '%s\n' "$1" >"$token_file") || exit 1
 }
 
 apply_client_settings() {
@@ -107,11 +112,12 @@ apply_client_settings() {
 
 make_release_host() {
 	make_host "$1"
-	make_release_user "$publish_token"
+	make_release_user
+	write_publish_token "$publish_token"
 	start_registry registry
 	write_instance_env "INSTANCE_URL=http://localhost:$registry_port" \
 		"HTTP_PORT=$registry_port" PACKAGE_OWNER=packages \
-		CARGO_REGISTRY=my-priv NPM_SCOPE=@priv
+		"RELEASE_USER=$release_user" CARGO_REGISTRY=my-priv NPM_SCOPE=@priv
 	apply_client_settings "$registry_port"
 }
 

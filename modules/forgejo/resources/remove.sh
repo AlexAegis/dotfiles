@@ -66,9 +66,9 @@ printf '  %s\n' "$aegis_forgejo_api_cred_file" \
 	'backup archives' \
 	'forgejo, libnotify, jq, cocogitto and release-plz packages' \
 	'user npm and cargo tokens'
-
-caller_home=${HOME:-}
-if [ -n "${SUDO_USER:-}" ]; then
-	caller_home=$(getent passwd "$SUDO_USER" | cut -d: -f6)
-fi
-aegis_forgejo_print_kept_token_files "${XDG_CONFIG_HOME:-$caller_home/.config}"
+for release_token_dir in "$aegis_forgejo_release_read_dir" \
+	"$aegis_forgejo_release_publish_dir"; do
+	[ -e "$release_token_dir" ] || continue
+	printf '  %s (token of the release account: delete the account in Forgejo with "Purge user", then this folder)\n' \
+		"$release_token_dir"
+done

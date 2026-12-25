@@ -175,6 +175,9 @@ EOF
 	write_stub "$host_bin/pacman" <<'EOF'
 exit "$(stub_value pacman-status 0)"
 EOF
+	write_stub "$host_bin/getent" <<'EOF'
+exit 2
+EOF
 	write_stub "$host_bin/notify-send" <<'EOF'
 exit "$(stub_value notify-status 0)"
 EOF

@@ -44,18 +44,5 @@ if [ "$(aegis_forgejo_check_admin_user "$admin_name")" != valid ]; then
 	aegis_forgejo_fail "admin user is not valid: $admin_name"
 fi
 
-token_nonce=$(od -An -tx1 -N4 /dev/urandom | tr -d ' \n')
-token_name=aegis-$role-$(date -u +%Y%m%dT%H%M%SZ)-$token_nonce
-if ! aegis_forgejo_run_cli admin user generate-access-token \
-	--username "$admin_name" --token-name "$token_name" \
-	--scopes "$token_scope" --raw \
-	>"$token_scratch/raw-token" 2>"$token_scratch/cli-stderr"; then
-	cat "$token_scratch/cli-stderr" >&2 || true
-	aegis_forgejo_fail "cannot generate $role token for $admin_name"
-fi
-
-new_token=$(awk 'NF { line = $0 } END { print line }' \
-	"$token_scratch/raw-token" | tr -d '\r')
-aegis_forgejo_valid_token "$new_token" ||
-	aegis_forgejo_fail 'generated token has unexpected format'
-printf '%s\n' "$new_token"
+aegis_forgejo_make_token "$admin_name" "aegis-$role" "$token_scope" \
+	"$token_scratch"

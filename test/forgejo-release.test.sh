@@ -183,10 +183,53 @@ EOF
 	expect 'a merge in a linked worktree prints nothing' test ! -s "$command_output"
 	expect 'a merge in a linked worktree releases nothing' test -z "$(uploads)"
 
-	mv -- "$token_file" "$token_file.away" || exit 1
-	expect_status 0 'the hook without a token succeeds' \
+	for other_user in other ''; do
+		sed -i "s/^RELEASE_USER=.*/RELEASE_USER=$other_user/" \
+			"$host_root/etc/aegis-forgejo/instance.local.env" || exit 1
+		expect_status 0 "the hook with the release user '$other_user' succeeds" \
+			run_in_dir "$clone" as_user .git/hooks/post-merge
+		expect "the hook with the release user '$other_user' prints nothing" \
+			test ! -s "$command_output"
+		expect_status 1 "a release with the release user '$other_user' is refused" \
+			release
+		expect "the release user '$other_user': reason" output_has \
+			"${other_user:+only other releases packages on this machine}"
+	done
+	expect 'an empty release user: reason' output_has 'RELEASE_USER is not set'
+	printf '%s\n' RELEASE_USER=other NPM_SCOPE=without-at \
+		>>"$host_root/etc/aegis-forgejo/instance.local.env" || exit 1
+	expect_status 0 'the hook of another user passes with an invalid setting' \
 		run_in_dir "$clone" as_user .git/hooks/post-merge
-	expect 'the hook without a token prints nothing' test ! -s "$command_output"
+	expect 'the hook of another user says nothing about an invalid setting' \
+		test ! -s "$command_output"
+	sed -i "s/^RELEASE_USER=other$/RELEASE_USER=$release_user/" \
+		"$host_root/etc/aegis-forgejo/instance.local.env" || exit 1
+	expect_status 1 'the hook of the release user fails with an invalid setting' \
+		run_in_dir "$clone" as_user .git/hooks/post-merge
+	expect 'the hook of the release user names the invalid setting' \
+		output_has 'NPM_SCOPE must start with @'
+	sed -i '/^NPM_SCOPE=without-at$/d' \
+		"$host_root/etc/aegis-forgejo/instance.local.env" || exit 1
+	expect 'another release user releases nothing' test -z "$(uploads)"
+
+	instance_file=$host_root/etc/aegis-forgejo/instance.env
+	mv -- "$instance_file" "$instance_file.away" || exit 1
+	expect_status 0 'the hook before the first configure succeeds' \
+		run_in_dir "$clone" as_user .git/hooks/post-merge
+	expect 'the hook before the first configure prints nothing' \
+		test ! -s "$command_output"
+	expect_status 1 'a release before the first configure fails' release
+	expect 'a release before the first configure names the missing file' \
+		output_has "missing $instance_file"
+	mv -- "$instance_file.away" "$instance_file" || exit 1
+	sed -i "s/^RELEASE_USER=.*/RELEASE_USER=$release_user/" \
+		"$host_root/etc/aegis-forgejo/instance.local.env" || exit 1
+
+	mv -- "$token_file" "$token_file.away" || exit 1
+	expect_status 1 'the hook without the token file fails' \
+		run_in_dir "$clone" as_user .git/hooks/post-merge
+	expect 'the hook without the token file names it' \
+		output_has "cannot read $token_file"
 	mv -- "$token_file.away" "$token_file" || exit 1
 
 	expect_status 0 'a pull in the main clone succeeds' \

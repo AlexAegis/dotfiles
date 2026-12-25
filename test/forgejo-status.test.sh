@@ -344,8 +344,8 @@ test_invalid_instance_config_marks_dependents_unknown() {
 	expect_status_run 1 'status exits 1 on invalid instance.local.env'
 	expect 'status prints instance validation error to stderr' grep -qF -- \
 		'HTTP_PORT must be a port between 1024 and 65535' "$status_stderr"
-	if [ "$(grep -vc '^valid: ' "$status_stdout")" -eq 9 ] &&
-		[ "$(wc -l <"$status_stdout")" -eq 19 ] &&
+	if [ "$(grep -vc '^valid: ' "$status_stdout")" -eq 10 ] &&
+		[ "$(wc -l <"$status_stdout")" -eq 20 ] &&
 		grep -qxF -- \
 			"invalid: instance config $host_root/etc/aegis-forgejo/instance.env" \
 			"$status_stdout" &&
@@ -360,6 +360,7 @@ test_invalid_instance_config_marks_dependents_unknown() {
 			"$status_stdout" &&
 		grep -qxF -- 'unknown: package owner' "$status_stdout" &&
 		grep -qxF -- 'unknown: mirror owner' "$status_stdout" &&
+		grep -qxF -- 'unknown: release account' "$status_stdout" &&
 		grep -qxF -- 'unknown: archives' "$status_stdout"; then
 		pass 'status marks all dependent items unknown when instance.local.env is invalid'
 	else

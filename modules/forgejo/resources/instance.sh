@@ -7,9 +7,11 @@
 
 aegis_forgejo_instance_kinds='INSTANCE_URL:instance_url HTTP_PORT:port
 BACKUP_KEEP:kept_count ADMIN_NAME:name ADMIN_EMAIL:email PACKAGE_OWNER:name
-MIRROR_OWNER:name CARGO_REGISTRY:name NPM_SCOPE:scope BACKUP_DIR:backup_dir'
+RELEASE_USER:name MIRROR_OWNER:name CARGO_REGISTRY:name NPM_SCOPE:scope
+BACKUP_DIR:backup_dir'
 aegis_forgejo_core_keys='INSTANCE_URL HTTP_PORT BACKUP_KEEP'
-aegis_forgejo_client_keys="$aegis_forgejo_core_keys PACKAGE_OWNER CARGO_REGISTRY NPM_SCOPE"
+aegis_forgejo_client_keys="$aegis_forgejo_core_keys PACKAGE_OWNER RELEASE_USER
+CARGO_REGISTRY NPM_SCOPE"
 aegis_forgejo_mirror_keys="$aegis_forgejo_core_keys ADMIN_NAME MIRROR_OWNER"
 aegis_forgejo_unset_keys=
 

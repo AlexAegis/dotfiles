@@ -36,8 +36,9 @@ kept_data_intact() {
 
 test_removal() {
 	make_installed_host removal
-	expect 'all 51 managed files exist before removal' test \
-		"$(installed_file_count)" -eq 51
+	expect 'all managed files exist before removal' test \
+		"$(installed_file_count)" -eq \
+		"$(($(wc -l <"$forgejo_resources/manifest") + 2))"
 	expect_status 0 'remove.sh succeeds' remove_module
 	expect 'remove.sh stops and disables forgejo.service' logged \
 		'systemctl disable --now forgejo.service'
@@ -91,40 +92,27 @@ test_removal() {
 	else
 		fail 'remove.sh lists preserved paths, credentials, archives, packages and tokens'
 	fi
-	expect 'remove.sh names no token file that does not exist' \
-		output_lacks 'publish-token'
+	expect 'remove.sh names no token folder that does not exist' \
+		output_lacks 'release-publish'
 	expect_status 0 'repeat remove.sh succeeds when already removed' \
 		remove_module
 }
 
-test_kept_token_files() {
-	make_installed_host token-files
-	mkdir -p "$host/home/.config/aegis-forgejo" "$host/xdg/aegis-forgejo" \
-		"$host/sudo-home/.config/aegis-forgejo" || exit 1
-	printf '%s\n' "$stub_secret" \
-		>"$host/home/.config/aegis-forgejo/publish-token"
-	printf '%s\n' "$stub_secret" >"$host/xdg/aegis-forgejo/read-token"
-	printf '%s\n' "$stub_secret" \
-		>"$host/sudo-home/.config/aegis-forgejo/publish-token"
-	write_stub "$host_bin/getent" <<'EOF'
-[ "$1 $2" = 'passwd caller' ] || exit 2
-printf 'caller:x:1000:1000::%s/sudo-home:/bin/sh\n' "$stub_host"
-EOF
-	expect_status 0 'remove.sh succeeds with a token file' remove_module
-	expect 'remove.sh names the token file in the home folder' output_has \
-		"  publish token in $host/home/.config/aegis-forgejo/publish-token (delete the token in Forgejo under Settings, Applications, then this file)"
+test_kept_release_tokens() {
+	make_installed_host release-tokens
+	for role in read publish; do
+		token_folder=$host_root/var/lib/aegis-forgejo/release-$role
+		mkdir -p "$token_folder" || exit 1
+		printf '%s\n' "$stub_secret" >"$token_folder/token"
+	done
+	expect_status 0 'remove.sh succeeds with release tokens' remove_module
+	for role in read publish; do
+		token_folder=$host_root/var/lib/aegis-forgejo/release-$role
+		expect "remove.sh keeps the $role token" test -s "$token_folder/token"
+		expect "remove.sh names the folder of the $role token" output_has \
+			"  $token_folder (token of the release account: delete the account in Forgejo with \"Purge user\", then this folder)"
+	done
 	expect 'remove.sh prints no token' output_lacks "$stub_secret"
-	expect_status 0 'remove.sh succeeds with XDG_CONFIG_HOME' \
-		run_in_host env "HOME=$host/home" "XDG_CONFIG_HOME=$host/xdg" \
-		SUDO_USER=caller sh "$forgejo_resources/remove.sh"
-	expect 'remove.sh names the token file in XDG_CONFIG_HOME' output_has \
-		"  read token in $host/xdg/aegis-forgejo/read-token "
-	expect_status 0 'remove.sh succeeds under sudo' \
-		run_in_host env -u XDG_CONFIG_HOME "HOME=$host/home" \
-		SUDO_USER=caller sh "$forgejo_resources/remove.sh"
-	expect 'remove.sh names the token file of the user who called sudo' \
-		output_has \
-		"  publish token in $host/sudo-home/.config/aegis-forgejo/publish-token "
 }
 
 test_removal_while_backup_unit_triggers_resume() {
@@ -204,7 +192,7 @@ test_removal_with_invalid_instance_env() {
 }
 
 test_removal
-test_kept_token_files
+test_kept_release_tokens
 test_removal_while_backup_unit_triggers_resume
 test_failed_unit_disable_preserves_files
 test_missing_unit_is_skipped

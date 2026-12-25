@@ -5,9 +5,9 @@ packaged unit and user. This module generates `/etc/forgejo/app.ini` and secret
 files so Forgejo binds only to `127.0.0.1`, disables open registration and
 requires sign-in to view. [Traefik](../traefik/readme.md) opens it at
 `https://code.alexaegis.hu`. The module manages instance setup, personal tokens,
-web passwords, user client configuration, npm releases, package exports, mirrors
-of GitHub repositories, nightly backups, archive verification, restore and daily
-desktop health alerts.
+web passwords, the account that releases packages, user client configuration,
+npm releases, package exports, mirrors of GitHub repositories, nightly backups,
+archive verification, restore and daily desktop health alerts.
 
 - [guide.md](guide.md): publish and use private packages.
 - [design.md](design.md): architecture and implementation notes.
@@ -44,7 +44,8 @@ Steps:
 6. `5.root.sh`: runs `aegis-forgejo setup` (interactive on a terminal, prompting
    for an optional admin web password when creating the admin user and for a
    missing or rejected GitHub token. Falls back to non-interactive mode without
-   a terminal or when `AEGIS_FORGEJO_NO_PROMPT=1`).
+   a terminal or when `AEGIS_FORGEJO_NO_PROMPT=1`). Its last part makes the
+   [release account](#release-account).
 7. `6.user.sh`: runs `aegis-forgejo-client apply --auto-login`.
 
 Because `pont` continues running later steps after a failure, each command
@@ -82,6 +83,7 @@ root:root`, optional, never overwritten by `configure` or deleted by removal).
 | `ADMIN_NAME`     | `AlexAegis`                 | Admin username (letters, digits, `-` and `_`, 1 to 40 chars)                               |
 | `ADMIN_EMAIL`    | `alexaegis@pm.me`           | Admin account email address                                                                |
 | `PACKAGE_OWNER`  | `packages`                  | Private Forgejo organization owning npm and cargo packages                                 |
+| `RELEASE_USER`   | `agent`                     | Linux user that releases packages, also the name of its Forgejo account                    |
 | `MIRROR_OWNER`   | `mirrors`                   | Private Forgejo organization owning mirrored repositories                                  |
 | `CARGO_REGISTRY` | `aegis`                     | Cargo registry name configured in user `environment.d`                                     |
 | `NPM_SCOPE`      | `@alexaegis-private`        | Private npm scope starting with `@` (lowercase letters, digits, `-` and `_`)               |
@@ -138,7 +140,7 @@ All `aegis-forgejo` commands require root. `aegis-forgejo-client` and
 | `aegis-forgejo configure`                   | Runs the configuration steps below in order, stopping on first failure                        | Template or example file is missing, or any step fails                                             |
 | `aegis-forgejo configure --check`           | Read-only check of `instance.env`, rendered `app.ini` and secret files                        | `instance.env` or `app.ini` is missing or outdated, or any secret file is missing or empty         |
 | `aegis-forgejo service`                     | Reloads units, starts or restarts `forgejo.service`, waits up to 2 minutes and enables timers | `configure --check` fails, `/api/healthz` times out or enabling a unit fails                       |
-| `aegis-forgejo setup [--no-prompt]`         | Creates missing admin user, API and GitHub credentials, private orgs and optional password    | `configure --check` fails, `/api/healthz` times out, a check is `unknown` or creation fails        |
+| `aegis-forgejo setup [--no-prompt]`         | Creates missing admin user, credentials, private orgs, release account and optional password  | `configure --check` fails, `/api/healthz` times out, a check is `unknown` or creation fails        |
 | `aegis-forgejo token <publish\|read>`       | Generates a personal access token (`write:package` or `read:package`) on stdout               | Configuration or admin account is invalid, or token generation fails                               |
 | `aegis-forgejo password`                    | Prompts twice without echo at a terminal and updates the admin password through the admin API | Stdin is not a terminal, entries differ or are empty, API credential is invalid or request fails   |
 | `aegis-forgejo status`                      | Read-only check printing `valid`, `invalid`, `not set` or `unknown` for each managed item     | Any item is not `valid`                                                                            |
@@ -152,13 +154,13 @@ All `aegis-forgejo` commands require root. `aegis-forgejo-client` and
 | `aegis-forgejo-client login`                | Reads a token on stdin and configures `cargo login` and `0600` npm `_authToken`               | Required keys or `60-aegis-forgejo.conf` are missing/outdated, token is invalid or login fails     |
 | `aegis-forgejo-client remove`               | Deletes `60-aegis-forgejo.conf` and managed npm scope lines, keeping user tokens              | `NPM_CONFIG_USERCONFIG` guard trips or `npmrc` is a symlink                                        |
 | `aegis-forgejo-client check`                | Checks `environment.d`, `npm`, `pnpm`, `bun` and `cargo` registry resolution                  | Environment file or any installed package manager resolves to the wrong URL                        |
-| `aegis-forgejo-client release`              | Publishes the npm packages of the current repository (see [Releases](#releases))              | A step refuses or fails                                                                            |
+| `aegis-forgejo-client release`              | Publishes the npm packages of the current repository (see [Releases](#releases))              | Another user than `RELEASE_USER` runs it, or a step refuses or fails                               |
 | `aegis-forgejo-health [--notify]`           | Checks `forgejo.service`, the route and 36-hour stamp freshness (`--notify` alerts desktop)   | Service is inactive, the route fails, unit list is missing or a stamp is missing, invalid or old   |
 
 Exit status 2 reports a usage error. When `instance.env` is invalid, `status`
 reports `unknown` for dependent items (`app.ini`, `hosts entry`, `route`,
-`admin user`, `api credential`, `package owner`, `mirror owner` and
-`archives`).
+`admin user`, `api credential`, `package owner`, `mirror owner`,
+`release account` and `archives`).
 
 `configure` runs these steps:
 
@@ -215,8 +217,10 @@ listed in `units` (`aegis-forgejo-backup.timer` and
    token, verifies it with GitHub and encrypts it with
    `systemd-creds encrypt --name=forgejo-github`. Pressing Enter or running
    without a prompt prints a `pending:` line and exits 0. When GitHub does not
-   answer, `setup` exits 1 and keeps the stored credential. Items created by the
-   earlier steps stay.
+   answer, `setup` keeps the stored credential, does step 6 and exits 1.
+6. [Release account](#release-account) (`RELEASE_USER`): needs the credential of
+   step 2 and the organization `PACKAGE_OWNER`. As step 3, it waits for
+   `BACKUP_DIR` and the enabled backup timer.
 
 `status` checks:
 
@@ -226,6 +230,8 @@ listed in `units` (`aegis-forgejo-backup.timer` and
 - `route` (host and port as in the settings, certificate and answer of
   `aegis-route check forgejo`, or no route for an `http` address)
 - `admin user`, `api credential`, `package owner` and `mirror owner`
+- `release account` (account, team, both tokens and the rights of their files),
+  without a line when this machine has no such Linux user
 - `github credential` (decrypts and is accepted by GitHub)
 - `archives` (`BACKUP_DIR` mode `0700 root:root`, at least one
   `forgejo-<stamp>.tar.zst` file and all matching archives `0600 root:root`)
@@ -286,6 +292,58 @@ time:
 sudo aegis-forgejo password
 ```
 
+## Release Account
+
+One Linux user of the machine releases packages: `RELEASE_USER`. `setup` makes
+what this user needs in Forgejo:
+
+- Account with the name of the Linux user: restricted, no administrator, mail
+  address `<name>@release-account.invalid`. It has a random password that nobody
+  gets.
+- Team `releases` of `PACKAGE_OWNER` with this account: write access to packages
+  and to nothing else.
+- Two tokens:
+
+  | File                                           | Scope           | Use                            |
+  | ---------------------------------------------- | --------------- | ------------------------------ |
+  | `/var/lib/aegis-forgejo/release-read/token`    | `read:package`  | `aegis-forgejo-client login`   |
+  | `/var/lib/aegis-forgejo/release-publish/token` | `write:package` | `aegis-forgejo-client release` |
+
+The files (`0640`) and their folders (`0750`) belong to root and to the primary
+group of the Linux user. This group must have the name of the user and no other
+user in it, because its members can read the tokens. Otherwise `setup` removes
+both token folders and fails.
+
+A repeated `setup` changes only what is missing or wrong:
+
+- Token file without a valid token of its scope: gets a new token. Forgejo keeps
+  the old one. After a failed write, it also keeps the new one, whose value
+  nobody has.
+- Token file or folder with other rights: gets the rights above.
+- Account or organization of this name without the properties above, or a team
+  `releases` with other rights: error, no change.
+- Suspended or inactive account: one line, no change.
+- No such Linux user on this machine, or no `RELEASE_USER`: removes both token
+  folders.
+
+After a leak of a token:
+
+1. In the web UI, open Site administration, User accounts, the account. Choose
+   Delete user account with "Purge user". Forgejo refuses both tokens at once.
+   The published packages stay.
+2. Run `pont -fx forgejo`. It makes the account and both tokens again.
+3. After a restore of a backup from before step 1, repeat both steps. The
+   restored database can contain the leaked token.
+
+"Suspended account" on the same page refuses the tokens without a deletion.
+
+After `RELEASE_USER` gets another name or no value, the tokens of the old
+account stay valid. Delete this account as in step 1.
+
+The token files are not in the backup. After a restore, run
+`sudo aegis-forgejo setup`. It replaces each token that the restored database
+does not have.
+
 ## Releases
 
 `aegis-forgejo-client release` publishes the version on the default branch of
@@ -329,10 +387,10 @@ Steps:
 - A failure prints its step and the command that repeats the release. After an
   error of the network, of GitHub or of the registry, the same command
   continues.
+- User: only `RELEASE_USER`, because its [release account](#release-account)
+  has the publish token. The command never reads a token from `npmrc`.
 - `--after-merge` is for the hook `post-merge`: it exits 0 without output in a
-  linked worktree and without the file of the publish token.
-- Token: only from `$XDG_CONFIG_HOME/aegis-forgejo/publish-token`, one line,
-  mode `0600`. It is never read from `npmrc`.
+  linked worktree and for each other user.
 - Time limits: 5 minutes for each network call, 1 hour for the check, the
   version tool and each packing step.
 - cargo packages are not released. A repository that has them for this registry
@@ -596,9 +654,8 @@ Preserved and printed on removal: `/var/lib/forgejo`, `/etc/forgejo`,
 present), `/etc/credstore.encrypted/aegis-forgejo-api`,
 `/etc/credstore.encrypted/aegis-forgejo-github`, backup archives, user npm and
 cargo tokens and the packages that step 1 of [Install](#install) installs. The
-files `publish-token` and `read-token` in `$XDG_CONFIG_HOME/aegis-forgejo` stay
-too: steps 1 and 3 name each one that exists. To end their access, delete the
-tokens in Forgejo under Settings, Applications, then the files.
+token folders of the [release account](#release-account) stay too. To end their
+access, delete the account in Forgejo with "Purge user", then the folders.
 `/run/aegis-forgejo.lock` remains on tmpfs until reboot.
 
 ## Tests
@@ -624,11 +681,13 @@ sync, deletes a branch at the source, kills the server during a migration and
 recreates the incomplete mirror.
 
 `test/forgejo-release-binary.test.sh` releases a package to a real instance with
-an account whose team can only write packages. It installs the release with a
-read token and checks what the account cannot do: publish in another
-organization, change accounts, teams or the organization, read repositories. The
-other `test/forgejo-release*.test.sh` files use a small registry in Python and
-the real `git`, `bun` and `npm`.
+the release account that `setup` makes. It installs the release with the read
+token and checks what the account cannot do: publish in another organization,
+change accounts, teams or the organization, read repositories. It repeats
+`setup`, also with a suspended and with a purged account. The
+`test/forgejo-release-account*.test.sh` files use a small Forgejo API in Python.
+The other `test/forgejo-release*.test.sh` files use a small registry in Python
+and the real `git`, `bun` and `npm`.
 
 `test/forgejo-traefik.test.sh` opens a real instance through a real Traefik at
 the `https` address: npm and cargo publish and install, and a Git push whose

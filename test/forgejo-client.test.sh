@@ -366,17 +366,7 @@ url = "https://wrong.example/"' \
 		"$user_npmrc"
 	expect 'remove prints cargo logout command' \
 		output_has 'cargo logout --registry my-priv'
-	expect 'remove names no token file that does not exist' \
-		output_lacks 'token in '"$user_xdg/aegis-forgejo"
-	for token_kind in publish read; do
-		(umask 077 && printf '%s\n' "$stub_secret" \
-			>"$user_xdg/aegis-forgejo/$token_kind-token") || exit 1
-	done
 	expect_status 0 'repeat remove is idempotent' run_client remove
-	for token_kind in publish read; do
-		expect "remove names the $token_kind token file and its end" output_has \
-			"  $token_kind token in $user_xdg/aegis-forgejo/$token_kind-token (delete the token in Forgejo under Settings, Applications, then this file)"
-	done
 	expect 'remove prints no token' output_lacks "$stub_secret"
 
 	make_client_host mixed-case-underscore-reg

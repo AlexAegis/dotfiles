@@ -4,8 +4,9 @@
 
 Run one local Forgejo instance using the Arch `forgejo` package, systemd unit,
 service user and data directory as packaged. This module manages instance
-configuration, setup, tokens, passwords, user client configuration, npm
-releases, package exports, GitHub mirrors, backups, restores and health checks.
+configuration, setup, tokens, passwords, the release account, user client
+configuration, npm releases, package exports, GitHub mirrors, backups, restores
+and health checks.
 
 Out of scope: SSH and Forgejo Actions. The `traefik` module provides HTTPS and
 the access from other devices.
@@ -32,9 +33,9 @@ the access from other devices.
   `resources/release-files.py` (reads the packages of a release from commits,
   archives and the registry).
 - Shared helpers: `library.sh` (sources the rest), `paths.sh` (paths and
-  timeouts), `messages.sh` (error formatting and the list of kept token files),
-  `pending-file.sh` (atomic temp file and rename), `instance.sh` (`instance.env`
-  and `instance.local.env` parser and validator), `instance-url.sh` (validator,
+  timeouts), `messages.sh` (error formatting), `pending-file.sh` (atomic temp
+  file and rename), `instance.sh` (`instance.env` and `instance.local.env`
+  parser and validator), `instance-url.sh` (validator,
   host and scheme of `INSTANCE_URL`), `lock.sh` (non-blocking, waiting and
   passed-FD `flock`), `stamp.sh` (36-hour stamp freshness), `api.sh` (Forgejo
   CLI runner, `systemd-creds` reader and writer, authenticated `curl` calls and
@@ -43,7 +44,8 @@ the access from other devices.
   password updates), `client-lib.sh` (user `npmrc`, `environment.d` and
   `bunfig.toml` helpers), `client-auth.sh` (user npm and cargo credential
   detection, the move of the npm token to a new address and publish token
-  minting), `release.sh` (steps of a release) and `release-runner.sh` (runs one
+  minting), `release-account-lib.sh` (states, creation and check of the release
+  account), `release.sh` (steps of a release) and `release-runner.sh` (runs one
   step with its time limit, output and signals, reports failures and removes the
   temporary folder).
 - Data lists and units: `manifest` (installed files, read exclusively by
@@ -158,7 +160,12 @@ write `/var/log/forgejo` with the same `[log]` settings as the packaged
   so ambient `CREDENTIALS_DIRECTORY` values cannot override them. Systemd
   services using `LoadCredentialEncrypted=` select the explicit `unit` source to
   read `$CREDENTIALS_DIRECTORY/<name>`.
-- The GitHub token follows the same scheme at
+- The tokens of the release account are plain files for one group, because the
+  release runs without root. Each one has a folder of its own, so a rule for the
+  folder also covers a temporary file that a stopped `setup` left. `setup` makes
+  folder and file under another name with their final rights, then renames them.
+  It opens no path in a home folder, where the user could put a link.
+- The GitHub token follows the same scheme as the API credential at
   `/etc/credstore.encrypted/aegis-forgejo-github` (credential name
   `forgejo-github`). A read-only fine-grained token without expiration needs no
   rotation code. The content check of the mirror sync reports the private
@@ -187,9 +194,25 @@ Remote and CLI checks in `api.sh` return one of three states:
 `unknown` result, keeping artifacts created by earlier steps. An `unknown`
 result for an existing credential does not trigger replacement.
 
-The GitHub credential is the last step, so an unreachable GitHub does not keep
-`setup` from creating the local artifacts and setting the initial password. An
+An unreachable GitHub does not keep `setup` from creating the local artifacts
+and setting the initial password: `setup` goes on and exits 1 at its end. An
 entered token is stored only after GitHub accepted it.
+
+The release account is the last step, because its errors need a decision of a
+person, such as an account that already has the name. They do not keep `setup`
+from the prompts. Only the lookup of the Linux user is before the first request
+to Forgejo, so the removal of token files that nobody may read does not wait for
+it. `release-account-lib.sh` splits `invalid` into three states:
+
+- `missing`: `setup` creates the item, then checks it again.
+- `foreign`: an item of the same name with other properties. It can belong to a
+  person, so it stays unchanged.
+- `blocked`: a suspended or inactive account. `setup` passes and changes
+  nothing, so it never lifts a suspension.
+
+A token in a file is compared by its last eight characters and its exact scope
+with the list that Forgejo has for the account. A request with the token would
+show that Forgejo accepts it, but not its scope.
 
 `status.sh` runs without holding the lock and never invokes `forgejo` CLI
 commands that initialize or write SQLite state. When `/api/v1/user` confirms
@@ -359,8 +382,9 @@ Upload:
 
 Token:
 
-- The file is separate from `npmrc`, so a token for installs never publishes. A
-  user without the file releases nothing after a pull.
+- The file is separate from `npmrc`, so a token for installs never publishes.
+- Only `RELEASE_USER` releases. For each other user, the hook `post-merge` does
+  nothing after a pull.
 - The release puts the token into no argument, no environment variable and no
   file of its own, because other programs of the user can read its temporary
   folder. npm reads the token from a pipe (`/dev/fd/3` as its user
@@ -477,7 +501,8 @@ overwritten by `configure` or deleted by `remove.sh`).
   editing host override files.
 - Core keys (`INSTANCE_URL`, `HTTP_PORT`, `BACKUP_KEEP`) fail validation if
   cleared. Non-core keys (`ADMIN_NAME`, `ADMIN_EMAIL`, `PACKAGE_OWNER`,
-  `MIRROR_OWNER`, `CARGO_REGISTRY`, `NPM_SCOPE` and `BACKUP_DIR`) inherit
+  `RELEASE_USER`, `MIRROR_OWNER`, `CARGO_REGISTRY`, `NPM_SCOPE` and
+  `BACKUP_DIR`) inherit
   defaults from `instance.env` and record as `not set` if explicitly cleared in
   `instance.local.env`.
 - `configure.sh`, `render-app-ini.sh`, `hosts-line.sh`, `route.sh` and

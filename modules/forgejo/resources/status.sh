@@ -8,6 +8,8 @@ aegis_forgejo_library_dir=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 . "$aegis_forgejo_library_dir/library.sh"
 # shellcheck source=github-lib.sh
 . "$aegis_forgejo_library_dir/github-lib.sh"
+# shellcheck source=release-account-lib.sh
+. "$aegis_forgejo_library_dir/release-account-lib.sh"
 
 status_scratch=$(mktemp -d) ||
 	aegis_forgejo_fail 'cannot create temporary directory'
@@ -119,6 +121,41 @@ report_org_status() {
 	esac
 }
 
+report_release_account() {
+	if [ "$instance_state" != valid ]; then
+		report unknown 'release account'
+		return 0
+	fi
+	release_user=$(aegis_forgejo_instance_value RELEASE_USER)
+	if [ -z "$release_user" ]; then
+		report 'not set' 'release account'
+		return 0
+	fi
+	aegis_forgejo_use_release_account "$release_user" \
+		"$(aegis_forgejo_instance_value PACKAGE_OWNER)" \
+		"$token_file" "$status_scratch"
+	release_group_status=0
+	aegis_forgejo_find_release_group || release_group_status=$?
+	case $release_group_status in
+		0) ;;
+		1) return 0 ;;
+		2)
+			report unknown "release account $release_user"
+			return 0
+			;;
+		*)
+			report invalid "release account $release_user"
+			return 0
+			;;
+	esac
+	if [ "$api_cred_state" != valid ] || [ -z "$release_org" ]; then
+		report unknown "release account $release_user"
+		return 0
+	fi
+	report "$(aegis_forgejo_check_release_account)" \
+		"release account $release_user"
+}
+
 if "$aegis_forgejo_library_dir/instance-file.sh" --check >&2 </dev/null &&
 	aegis_forgejo_load_instance; then
 	instance_state=valid
@@ -169,6 +206,7 @@ else
 fi
 report_org_status 'package owner' PACKAGE_OWNER
 report_org_status 'mirror owner' MIRROR_OWNER
+report_release_account
 report "$(aegis_forgejo_check_github_credential \
 	"$status_scratch/github-token" "$resp_file")" \
 	"github credential $aegis_forgejo_github_cred_file"

@@ -309,7 +309,6 @@ cmd_remove() {
 		"$removed_npmrc"
 	printf '  cargo token (remove with: cargo logout --registry %s)\n' \
 		"${old_registry:-<name>}"
-	aegis_forgejo_print_kept_token_files "$xdg_config_home"
 }
 
 cmd_check() {

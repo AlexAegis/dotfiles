@@ -10,6 +10,8 @@ aegis_forgejo_library_dir=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 . "$aegis_forgejo_library_dir/password-lib.sh"
 # shellcheck source=github-lib.sh
 . "$aegis_forgejo_library_dir/github-lib.sh"
+# shellcheck source=release-account-lib.sh
+. "$aegis_forgejo_library_dir/release-account-lib.sh"
 
 no_prompt=0
 case $# in
@@ -51,11 +53,11 @@ aegis_forgejo_load_instance || exit 1
 	aegis_forgejo_fail 'invalid configuration: run aegis-forgejo configure first'
 "$aegis_forgejo_library_dir/secrets.sh" --check ||
 	aegis_forgejo_fail 'invalid configuration: run aegis-forgejo configure first'
-aegis_forgejo_wait_healthz || exit 1
 
 admin_name=$(aegis_forgejo_instance_value ADMIN_NAME)
 admin_email=$(aegis_forgejo_instance_value ADMIN_EMAIL)
 package_owner=$(aegis_forgejo_instance_value PACKAGE_OWNER)
+release_user=$(aegis_forgejo_instance_value RELEASE_USER)
 mirror_owner=$(aegis_forgejo_instance_value MIRROR_OWNER)
 backup_dir=$(aegis_forgejo_instance_value BACKUP_DIR)
 
@@ -69,6 +71,17 @@ req_file=$setup_scratch/api-request
 pw_file=$setup_scratch/new-password
 github_token_file=$setup_scratch/github-token
 err_file=$setup_scratch/cli-stderr
+
+release_user_status=0
+if [ -n "$release_user" ]; then
+	aegis_forgejo_use_release_account "$release_user" "$package_owner" \
+		"$token_file" "$setup_scratch"
+	aegis_forgejo_check_release_user || release_user_status=$?
+else
+	aegis_forgejo_remove_release_tokens || exit 1
+	release_user_status=10
+fi
+aegis_forgejo_wait_healthz || exit 1
 
 note_pending_key() {
 	printf 'pending: set %s in %s\n' "$1" "$aegis_forgejo_instance_local_file"
@@ -116,20 +129,9 @@ if [ "$admin_ready" -eq 1 ]; then
 			safe_host=$(printf '%s' "$raw_host" |
 				LC_ALL=C tr -cs 'A-Za-z0-9._-' '-' | sed 's/^-*//;s/-*$//')
 			[ -n "$safe_host" ] || safe_host=host
-			token_nonce=$(od -An -tx1 -N4 /dev/urandom | tr -d ' \n')
-			token_name=aegis-api-$safe_host-$(date -u +%Y%m%dT%H%M%SZ)-$token_nonce
 			api_scopes='write:organization,write:repository,read:package,read:user,write:admin'
-			if ! aegis_forgejo_run_cli admin user generate-access-token \
-				--username "$admin_name" --token-name "$token_name" \
-				--scopes "$api_scopes" --raw \
-				>"$setup_scratch/raw-token" 2>"$err_file"; then
-				cat "$err_file" >&2 || true
-				aegis_forgejo_fail "cannot generate API token for $admin_name"
-			fi
-			new_token=$(awk 'NF { line = $0 } END { print line }' \
-				"$setup_scratch/raw-token" | tr -d '\r')
-			aegis_forgejo_valid_token "$new_token" ||
-				aegis_forgejo_fail 'generated API token has unexpected format'
+			new_token=$(aegis_forgejo_make_token "$admin_name" \
+				"aegis-api-$safe_host" "$api_scopes" "$setup_scratch") || exit 1
 			printf '%s' "$new_token" >"$token_file"
 			aegis_forgejo_encrypt_credential "$aegis_forgejo_api_cred_name" \
 				"$aegis_forgejo_api_cred_file" "$token_file" || exit 1
@@ -160,6 +162,9 @@ if [ -z "$package_owner" ]; then
 fi
 if [ -z "$mirror_owner" ]; then
 	note_pending_key MIRROR_OWNER
+fi
+if [ -z "$release_user" ]; then
+	note_pending_key RELEASE_USER
 fi
 
 sync_private_org() {
@@ -266,12 +271,13 @@ prompt_github_token() {
 				;;
 			*)
 				aegis_forgejo_error 'cannot verify GitHub token'
-				return 1
+				return 11
 				;;
 		esac
 	done
 }
 
+github_answers=1
 github_state=$(aegis_forgejo_check_github_credential \
 	"$github_token_file" "$resp_file")
 case $github_state in
@@ -299,14 +305,31 @@ case $github_state in
 					"$aegis_forgejo_github_cred_file"
 				pending=1
 				;;
+			11) github_answers=0 ;;
 			*) exit 1 ;;
 		esac
 		;;
 	*)
-		aegis_forgejo_fail \
+		aegis_forgejo_error \
 			"cannot verify GitHub credential $aegis_forgejo_github_cred_file"
+		github_answers=0
 		;;
 esac
+
+case $release_user_status in
+	0)
+		if [ "$api_ready" -eq 1 ] && [ "$owners_backup_ready" -eq 1 ] &&
+			[ -n "$package_owner" ]; then
+			aegis_forgejo_setup_release_account || exit 1
+		fi
+		;;
+	10) ;;
+	*)
+		aegis_forgejo_fail \
+			"no release account for $release_user: see the error above"
+		;;
+esac
+[ "$github_answers" -eq 1 ] || exit 1
 
 if [ "$pending" -eq 1 ]; then
 	printf 'Continue with: sudo aegis-forgejo setup\n'

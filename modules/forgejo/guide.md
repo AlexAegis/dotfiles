@@ -4,8 +4,9 @@ How to publish npm packages to the local registry and how to use them. Cargo
 crates can be used from the registry and published with `cargo publish`. The
 release command does not cover them.
 
-The addresses below are the defaults of the module. `NPM_SCOPE`, `PACKAGE_OWNER`
-and `CARGO_REGISTRY` in [readme.md](readme.md#instance-configuration) set them.
+The addresses below are the defaults of the module. The
+[settings](readme.md#instance-configuration) `NPM_SCOPE`, `PACKAGE_OWNER` and
+`CARGO_REGISTRY` change them.
 
 ## How It Works
 
@@ -15,6 +16,8 @@ and `CARGO_REGISTRY` in [readme.md](readme.md#instance-configuration) set them.
 - A release is a commit on the default branch that raises the version. After the
   pull of this commit, the hook `post-merge` publishes the version and sets the
   tag `v<version>`.
+- One Linux user of the machine releases: `RELEASE_USER` in the settings. For
+  each other user, the hook does nothing.
 - A version is published once. After a mistake, release the next version. Do not
   delete a published version: the registry then accepts other bytes for it,
   which every lockfile with the old hash refuses.
@@ -146,19 +149,13 @@ The first pull after this setup:
 | Token   | Scope           | Place                                                                |
 | ------- | --------------- | -------------------------------------------------------------------- |
 | read    | `read:package`  | `npmrc` of the user and the credentials of cargo                     |
-| publish | `write:package` | `$XDG_CONFIG_HOME/aegis-forgejo/publish-token`, only for the release |
+| publish | `write:package` | `/var/lib/aegis-forgejo/release-publish/token`, only for the release |
 
-- Create: sign in to Forgejo, then Settings, Applications.
-- Store the read token: run `aegis-forgejo-client login` and paste it.
-- Store the publish token: run this command, paste the token, press Enter, then
-  Ctrl+D. The token is then in no command history:
+The module makes the [release account](readme.md#release-account) in Forgejo and
+both tokens for `RELEASE_USER`. Nobody has to create or paste one.
 
-  ```sh
-  (umask 077 && cat >"$XDG_CONFIG_HOME/aegis-forgejo/publish-token")
-  ```
-
-- Revoke: delete the token on the same page of Forgejo, then store a new one.
-
-An account that only releases needs no administrator rights. A team of the
-organization `packages` with write access to packages, and to nothing else, is
-enough.
+- Installs of this user:
+  `aegis-forgejo-client login </var/lib/aegis-forgejo/release-read/token` puts
+  the read token in its place.
+- Installs of the user who applies the module: its last step stores a token.
+- Leaked token: [readme.md](readme.md#release-account) has the steps.
