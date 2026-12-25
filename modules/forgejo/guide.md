@@ -53,8 +53,9 @@ After a failure:
 
 npm, pnpm and bun:
 
-1. Add an `.npmrc` without a token to the project and commit it. Without this
-   line, a machine that is not set up asks the public registry for the package:
+1. Add an `.npmrc` without a token to the root of the project and commit it. bun
+   ignores one in the folder of a workspace package. Without this line, a
+   machine that is not set up asks the public registry for the package:
 
    ```ini
    @alexaegis-private:registry=https://code.alexaegis.hu/api/packages/packages/npm/
@@ -71,8 +72,8 @@ npm, pnpm and bun:
 
 cargo:
 
-1. Add `.cargo/config.toml` to the project and commit it. Without it, cargo
-   commands fail on a machine that is not set up:
+1. Add `.cargo/config.toml` to the root of the project and commit it. Without
+   it, cargo commands fail on a machine that is not set up:
 
    ```toml
    [registries.aegis]
