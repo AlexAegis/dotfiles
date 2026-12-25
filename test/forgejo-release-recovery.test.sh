@@ -36,6 +36,15 @@ start_held_release() {
 	check_pid=$(timeout 120 cat "$host/check-started") || exit 1
 }
 
+process_ends() {
+	timeout 60 python3 -I -c 'import os, select, sys
+try:
+    process = os.pidfd_open(int(sys.argv[1]))
+except ProcessLookupError:
+    sys.exit()
+select.select([process], [], [])' "$1"
+}
+
 waits_for_the_lock() {
 	lock_deadline=$(($(date +%s) + 60))
 	until grep -q '^Waiting for another release: ' "$1"; do
@@ -76,7 +85,7 @@ test_signals() {
 		start_held_release "$host/signal-output"
 		kill -s "$signal" "$release_pid" || exit 1
 		expect_status 1 "$signal ends the release" wait "$release_pid"
-		expect "$signal ends the check" test ! -e "/proc/$check_pid"
+		expect "$signal ends the check" process_ends "$check_pid"
 		expect "$signal: names the step and the command" test \
 			"$(grep -c 'step "full check": ended by a signal\|^Repeat with: ' \
 				"$host/signal-output")" -eq 2
