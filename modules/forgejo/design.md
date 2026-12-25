@@ -403,6 +403,10 @@ Processes:
   empty standard input, and the password windows of Git and SSH are off, so no
   program can ask a question. A signal ends the group of the running step. Then
   the temporary folder is removed.
+- A child without a group of its own gets KILL, such as a step that just started
+  or the wait for the lock: a forked shell loses a TERM that arrives before it
+  resets the traps of its parent. The release then waited for the end of the
+  step.
 - The lock is a file in the common Git folder, so linked worktrees share it. The
   steps do not inherit its descriptor. A server that a test leaves behind cannot
   keep it.

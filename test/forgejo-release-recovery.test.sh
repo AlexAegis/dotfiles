@@ -9,6 +9,7 @@
 hold_the_check() {
 	rm -f -- "$host/check-started" "$host/check-continues"
 	mkfifo "$host/check-started" "$host/check-continues" || exit 1
+	exec 8<>"$host/check-continues"
 	cat >"$host/stubs/check-script" <<EOF || exit 1
 printf '%s\n' "\$\$" >"$host/check-started"
 read -r _ <"$host/check-continues"
@@ -25,7 +26,7 @@ start_release() {
 			AEGIS_FORGEJO_TEST_RELEASE_LOCK_WAIT_SECONDS=120 \
 			AEGIS_FORGEJO_TEST_RELEASE_WORK_SECONDS=120 \
 			"$host_root/usr/local/bin/aegis-forgejo-client" release
-	) >"$1" 2>&1 &
+	) >"$1" 2>&1 8>&- &
 	release_pid=$!
 }
 
@@ -56,7 +57,7 @@ test_two_releases_at_once() {
 	expect_status 1 'a release that waits too long fails' \
 		run_release_in "$clone" AEGIS_FORGEJO_TEST_RELEASE_LOCK_WAIT_SECONDS=1
 	expect 'the message names the holder' output_has "held by process $first_pid "
-	printf 'go\n' >"$host/check-continues"
+	printf 'go\n' >&8
 	expect_status 0 'the first release succeeds' wait "$first_pid"
 	expect_status 0 'the second release succeeds' wait "$second_pid"
 	rm -f -- "$host/stubs/check-script"
@@ -85,12 +86,19 @@ test_signals() {
 
 	start_held_release "$host/first-output"
 	first_pid=$release_pid
+	write_stub "$host_bin/flock" <<'EOF'
+trap '' TERM
+exec /usr/bin/flock "$@"
+EOF
 	start_release "$host/signal-output"
 	waits_for_the_lock "$host/signal-output" || exit 1
 	kill -TERM "$release_pid" || exit 1
-	expect_status 1 'TERM ends a release that waits for the lock' \
+	expect_status 1 'TERM ends a release whose wait for the lock ignores it' \
 		wait "$release_pid"
-	printf 'go\n' >"$host/check-continues"
+	expect 'the holder of the lock still runs its check' test \
+		-e "/proc/$check_pid"
+	rm -- "$host_bin/flock" || exit 1
+	printf 'go\n' >&8
 	expect_status 0 'the holder of the lock continues' wait "$first_pid"
 	rm -f -- "$host/stubs/check-script"
 }

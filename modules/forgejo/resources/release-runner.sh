@@ -37,8 +37,9 @@ finish_release() {
 stop_release() {
 	trap '' HUP INT TERM
 	if [ "$release_step_runs" -eq 1 ]; then
-		kill -TERM -- "-$!" 2>/dev/null || kill -TERM "$!" 2>/dev/null || true
-		wait "$!" || true
+		kill -TERM -- "-$!" 2>/dev/null ||
+			kill -KILL "$!" "-$!" 2>/dev/null || true
+		wait "$!" 2>/dev/null || true
 	fi
 	release_fail 'ended by a signal'
 }
