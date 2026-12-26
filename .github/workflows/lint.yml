@@ -82,7 +82,7 @@ jobs:
           trap 'rm -f -- "$diff_file"' EXIT
           git diff -z --no-renames --name-only HEAD^1 HEAD >"$diff_file"
           rc=0
-          grep -zEq '^(modules/(forgejo|traefik)(/|$)|test/(forgejo|traefik)|Makefile$|\.github/workflows/lint\.yml$)' "$diff_file" || rc=$?
+          grep -zEq '^(modules/(forgejo|traefik)(/|$)|test/(forgejo|traefik)|test/port-helpers\.sh$|Makefile$|\.github/workflows/lint\.yml$)' "$diff_file" || rc=$?
           case $rc in
             0) echo 'run=true' >>"$GITHUB_OUTPUT" ;;
             1) echo 'run=false' >>"$GITHUB_OUTPUT" ;;

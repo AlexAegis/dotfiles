@@ -345,6 +345,10 @@ test_path_filter_behavior() {
 	make_pr_merge_checkout test-traefik test/traefik-server-helpers.sh add
 	run_filter_case test-traefik pull_request true "$scratch/case-test-traefik/shallow"
 
+	make_pr_merge_checkout port-helpers test/port-helpers.sh add
+	run_filter_case port-helpers pull_request true \
+		"$scratch/case-port-helpers/shallow"
+
 	make_pr_merge_checkout root-makefile Makefile add
 	run_filter_case root-makefile pull_request true "$scratch/case-root-makefile/shallow"
 
@@ -376,6 +380,20 @@ test_path_filter_behavior() {
 
 	make_pr_merge_checkout other-test test/other-forgejo.test.sh add
 	run_filter_case other-test pull_request false "$scratch/case-other-test/shallow"
+
+	make_pr_merge_checkout port-test test/port.test.sh add
+	run_filter_case port-test pull_request false "$scratch/case-port-test/shallow"
+
+	make_pr_merge_checkout port-suffix test/port-helpers.sh.bak add
+	run_filter_case port-suffix pull_request false \
+		"$scratch/case-port-suffix/shallow"
+
+	make_pr_merge_checkout port-dot test/port-helpersXsh add
+	run_filter_case port-dot pull_request false "$scratch/case-port-dot/shallow"
+
+	make_pr_merge_checkout port-nested a/test/port-helpers.sh add
+	run_filter_case port-nested pull_request false \
+		"$scratch/case-port-nested/shallow"
 
 	non_merge=$scratch/non-merge
 	mkdir -p "$non_merge" || exit 1
