@@ -1,4 +1,8 @@
 # shellcheck shell=sh
+# shellcheck source-path=SCRIPTDIR
+
+# shellcheck source=port-helpers.sh
+. "$(dirname -- "$0")/port-helpers.sh"
 
 : "${host:=}" "${host_root:=}" "${http_port:=}"
 : "${client_home:=}" "${client_xdg:=}" "${client_npmrc:=}" "${client_cargo_home:=}"
@@ -50,19 +54,6 @@ start_real_forgejo() {
 		>"$host/server.log" 2>&1 &
 	server_pid=$!
 	wait_for_server
-}
-
-pick_free_port() {
-	python3 -I -c 'import os, select, socket, sys
-test_shell = os.pidfd_open(int(sys.argv[1]))
-reservation = socket.socket()
-reservation.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-reservation.bind(("127.0.0.1", 0))
-print(reservation.getsockname()[1], flush=True)
-if os.fork() == 0:
-    os.setsid()
-    os.close(1)
-    select.select([test_shell], [], [])' "$$"
 }
 
 use_api_token_as_github_token() {

@@ -1,11 +1,67 @@
 #!/bin/sh
 # shellcheck source-path=SCRIPTDIR
 
-# shellcheck source=traefik-helpers.sh
-. "$(dirname -- "$0")/traefik-helpers.sh"
+# shellcheck source=port-helpers.sh
+. "$(dirname -- "$0")/port-helpers.sh"
 
+test_dir=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd) || exit 1
+port_helper=$test_dir/port-helpers.sh
+failures=0
+
+scratch=$(mktemp -d) || exit 1
 holder_pid=
+stop_process() {
+	[ -n "$1" ] || return 0
+	kill "$1" 2>/dev/null || true
+	wait "$1" 2>/dev/null || true
+}
 trap 'trap "" HUP INT TERM; stop_process "$holder_pid"; rm -rf -- "${scratch:?}"' EXIT
+trap 'trap "" HUP INT TERM; exit 1' HUP INT TERM
+command_output=$scratch/command-output
+
+pass() {
+	printf 'ok: %s\n' "$1"
+}
+
+fail() {
+	printf 'FAIL: %s\n' "$1"
+	failures=$((failures + 1))
+}
+
+expect() {
+	expectation=$1
+	shift
+	if "$@"; then
+		pass "$expectation"
+	else
+		fail "$expectation"
+	fi
+}
+
+expect_status() {
+	wanted_status=$1
+	expectation=$2
+	shift 2
+	actual_status=0
+	"$@" >"$command_output" 2>&1 || actual_status=$?
+	if [ "$actual_status" -eq "$wanted_status" ]; then
+		pass "$expectation"
+	else
+		fail "$expectation (status $actual_status, expected $wanted_status)"
+		sed 's/^/    /' "$command_output"
+	fi
+}
+
+output_has() {
+	grep -qF -- "$1" "$command_output"
+}
+
+finish_tests() {
+	[ "$failures" -eq 0 ] || {
+		printf '%s test(s) failed\n' "$failures"
+		exit 1
+	}
+}
 
 ask_for_any_free_port() {
 	python3 -I -c 'import socket, struct, sys
@@ -30,11 +86,11 @@ start_and_stop_server() {
 socket.create_server(("127.0.0.1", int(sys.argv[1]))).close()' "$1"
 }
 
-pick_with_combined_output() {
+pick_from_helper() {
 	# shellcheck disable=SC2016 # the child shell expands them
 	timeout -k 1 5 sh -c \
 		'. "$0" && out=$(pick_free_port 2>&1) && test "$out" -gt 0' \
-		"$repo_root/test/traefik-helpers.sh"
+		"$1"
 }
 
 pick_with_open_fifo() {
@@ -51,14 +107,14 @@ pick_with_open_fifo() {
 		test "$picked" -gt 0 || exit 1
 		exec 8>&-
 		wait "$reader"
-	' "$repo_root/test/traefik-helpers.sh" "$fifo"
+	' "$port_helper" "$fifo"
 }
 
 pick_with_open_fifo_above_soft_limit() {
 	fifo=$scratch/pick-limit-fifo
 	rm -f -- "$fifo"
 	mkfifo "$fifo" || return 1
-	timeout -k 1 5 python3 -I - "$repo_root/test/traefik-helpers.sh" "$fifo" <<'EOF'
+	timeout -k 1 5 python3 -I - "$port_helper" "$fifo" <<'EOF'
 import os, subprocess, sys
 
 helper, fifo = sys.argv[1], sys.argv[2]
@@ -94,26 +150,40 @@ finally:
 EOF
 }
 
-pick_with_high_fds() {
-	timeout -k 1 15 python3 -I - "$repo_root/test/traefik-helpers.sh" <<'EOF'
+run_subreaper_port_check() {
+	python_bin=$1
+	mode=$2
+	shift 2
+	timeout -k 1 15 "$python_bin" -I - "$port_helper" "$mode" "$@" <<'EOF'
 import ctypes, errno, os, resource, socket, struct, subprocess, sys
 
-helper = sys.argv[1]
+helper, mode = sys.argv[1], sys.argv[2]
 libc = ctypes.CDLL(None, use_errno=True)
 if libc.prctl(36, 1, 0, 0, 0) != 0:
     raise OSError(ctypes.get_errno(), "prctl(PR_SET_CHILD_SUBREAPER)")
-soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
-if soft < 1100:
-    resource.setrlimit(resource.RLIMIT_NOFILE, (1100, hard))
-null_fd = os.open(os.devnull, os.O_RDONLY)
-fds = list(range(3, 1031))
+
+env = None
+marker = None
+fds = []
 try:
-    for fd in fds:
-        if fd != null_fd:
-            os.dup2(null_fd, fd)
-        os.set_inheritable(fd, True)
-    if null_fd not in fds:
-        os.close(null_fd)
+    if mode == "high-fds":
+        soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+        if soft < 1100:
+            resource.setrlimit(resource.RLIMIT_NOFILE, (1100, hard))
+        null_fd = os.open(os.devnull, os.O_RDONLY)
+        fds = list(range(3, 1031))
+        for fd in fds:
+            if fd != null_fd:
+                os.dup2(null_fd, fd)
+            os.set_inheritable(fd, True)
+        if null_fd not in fds:
+            os.close(null_fd)
+    elif mode == "guarded-path":
+        env = os.environ.copy()
+        env["PATH"] = sys.argv[3]
+        marker = sys.argv[4]
+    else:
+        raise ValueError(f"unknown mode: {mode}")
     shell = subprocess.Popen(
         [
             "sh",
@@ -121,6 +191,7 @@ try:
             '. "$0" && p=$(pick_free_port) && printf "%s\n" "$p" && exec 1>&- && cat >/dev/null',
             helper,
         ],
+        env=env,
         pass_fds=fds,
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
@@ -133,6 +204,7 @@ finally:
             os.close(fd)
         except OSError:
             pass
+
 failed = False
 try:
     port_text = shell.stdout.readline().strip()
@@ -165,6 +237,9 @@ finally:
 if shell.returncode != 0:
     sys.stderr.write(shell.stderr.read())
     failed = True
+if marker is not None and not os.path.exists(marker):
+    sys.stderr.write("guarded python3 wrapper was not called\n")
+    failed = True
 reaped = 0
 while True:
     try:
@@ -182,6 +257,10 @@ if reaped == 0:
 if failed:
     sys.exit(1)
 EOF
+}
+
+pick_with_high_fds() {
+	run_subreaper_port_check python3 high-fds
 }
 
 pick_without_wide_closerange() {
@@ -211,88 +290,14 @@ printf 'unexpected python3 invocation: %s\n' "\$*" >&2
 exit 1
 EOF
 	chmod +x "$guarded_bin/python3" || return 1
-	timeout -k 1 15 "$real_python" -I - \
-		"$repo_root/test/traefik-helpers.sh" "$guarded_bin:$PATH" \
-		"$guarded_marker" <<'EOF'
-import ctypes, errno, os, socket, struct, subprocess, sys
-
-helper, guarded_path, marker = sys.argv[1], sys.argv[2], sys.argv[3]
-libc = ctypes.CDLL(None, use_errno=True)
-if libc.prctl(36, 1, 0, 0, 0) != 0:
-    raise OSError(ctypes.get_errno(), "prctl(PR_SET_CHILD_SUBREAPER)")
-env = os.environ.copy()
-env["PATH"] = guarded_path
-shell = subprocess.Popen(
-    [
-        "sh",
-        "-c",
-        '. "$0" && p=$(pick_free_port) && printf "%s\n" "$p" && exec 1>&- && cat >/dev/null',
-        helper,
-    ],
-    env=env,
-    stdin=subprocess.PIPE,
-    stdout=subprocess.PIPE,
-    stderr=subprocess.PIPE,
-    text=True,
-)
-failed = False
-try:
-    port_text = shell.stdout.readline().strip()
-    if not port_text:
-        sys.stderr.write(shell.stderr.read())
-        failed = True
-    else:
-        only_port = int(port_text)
-        with socket.socket() as asking:
-            asking.setsockopt(
-                socket.IPPROTO_IP,
-                51,
-                struct.pack("I", only_port << 16 | only_port),
-            )
-            try:
-                asking.bind(("127.0.0.1", 0))
-            except OSError as exc:
-                if exc.errno != errno.EADDRINUSE:
-                    raise
-            else:
-                sys.stderr.write(f"port {only_port} was not reserved\n")
-                failed = True
-finally:
-    shell.stdin.close()
-    try:
-        shell.wait(timeout=10)
-    except subprocess.TimeoutExpired:
-        shell.kill()
-        shell.wait()
-if shell.returncode != 0:
-    sys.stderr.write(shell.stderr.read())
-    failed = True
-if not os.path.exists(marker):
-    sys.stderr.write("guarded python3 wrapper was not called\n")
-    failed = True
-reaped = 0
-while True:
-    try:
-        _, status = os.waitpid(-1, 0)
-    except ChildProcessError:
-        break
-    reaped += 1
-    exit_code = os.waitstatus_to_exitcode(status)
-    if exit_code != 0:
-        sys.stderr.write(f"reservation child exited with {exit_code}\n")
-        failed = True
-if reaped == 0:
-    sys.stderr.write("no reservation child reaped\n")
-    failed = True
-if failed:
-    sys.exit(1)
-EOF
+	run_subreaper_port_check "$real_python" guarded-path \
+		"$guarded_bin:$PATH" "$guarded_marker"
 }
 
 pick_with_fd_limit() {
 	limit_status=0
 	limit_port=$(sh -c '. "$0" && (ulimit -n 6 && pick_free_port)' \
-		"$repo_root/test/traefik-helpers.sh") || limit_status=$?
+		"$port_helper") || limit_status=$?
 	[ "$limit_status" -ne 0 ] && [ -z "$limit_port" ]
 }
 
@@ -309,7 +314,7 @@ test_release_on_exit() {
 		printf "%s\n" "$picked"
 		exec 1>&-
 		cat "$1" >/dev/null
-	' "$repo_root/test/traefik-helpers.sh" "$release_fifo" \
+	' "$port_helper" "$release_fifo" \
 		>"$ready_fifo" 2>"$stderr_file" &
 	holder_pid=$!
 	released_port=
@@ -377,7 +382,15 @@ expect_status 1 'a port picked with closed stdin and stderr stays reserved' \
 	ask_for_any_free_port "$closed_streams_port"
 
 expect_status 0 'pick_free_port does not block when stderr is captured' \
-	pick_with_combined_output
+	pick_from_helper "$port_helper"
+expect_status 0 'forgejo-binary-helpers.sh exposes the shared pick_free_port' \
+	pick_from_helper "$test_dir/forgejo-binary-helpers.sh"
+if [ "$(id -u)" != 0 ]; then
+	expect_status 0 'traefik-helpers.sh exposes the shared pick_free_port' \
+		pick_from_helper "$test_dir/traefik-helpers.sh"
+else
+	printf 'skipped: traefik-helpers.sh skips for root\n'
+fi
 expect_status 0 'pick_free_port closes inherited file descriptors' \
 	pick_with_open_fifo
 expect_status 0 'pick_free_port closes descriptors above the soft fd limit' \
