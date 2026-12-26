@@ -75,8 +75,7 @@ fn slow_list_runners_anchors_rate_limit_to_post_http_clock_for_same_step_reaper_
     {
         let mut a = api_state.lock().unwrap();
         a.list_runners_delays
-            .insert(repo1.clone(), Duration::from_secs(10));
-        a.list_runners_errors.insert(repo1, "HTTP 500".to_owned());
+            .insert(repo2.clone(), Duration::from_secs(10));
         a.list_runners_rate_limits
             .insert(repo2.clone(), Duration::from_secs(10));
         a.delete_result = Ok(DeleteRunnerResult::Deleted);
@@ -92,7 +91,6 @@ fn slow_list_runners_anchors_rate_limit_to_post_http_clock_for_same_step_reaper_
     {
         let mut a = api_state.lock().unwrap();
         a.list_runners_delays.clear();
-        a.list_runners_errors.clear();
         a.list_runners_rate_limits.clear();
     }
     step_after(&mut sup, &clock, 9, &sigterm, &drain);

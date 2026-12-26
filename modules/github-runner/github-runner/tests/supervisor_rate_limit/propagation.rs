@@ -73,6 +73,7 @@ fn pickup_timeout_delete_rate_limit_defers_due_reaper_entry_in_same_step() {
     assert!(matches!(sup.slots()[0], SlotState::WaitingForPickup { .. }));
     assert!(units_state.lock().unwrap().inhibited);
 
+    let polls_before_limit = api_state.lock().unwrap().polled_repos.len();
     api_state.lock().unwrap().delete_result = Ok(DeleteRunnerResult::RateLimited {
         retry_after: Duration::from_secs(45),
     });
@@ -89,7 +90,7 @@ fn pickup_timeout_delete_rate_limit_defers_due_reaper_entry_in_same_step() {
         let a = api_state.lock().unwrap();
         assert_eq!(a.deleted_ids, vec![999, 501]);
         assert_eq!(a.jit_calls, 1);
-        assert_eq!(a.polled_repos.len(), 1);
+        assert_eq!(a.polled_repos.len(), polls_before_limit);
         assert_ne!(a.events, Vec::<String>::new());
     }
 
@@ -106,7 +107,7 @@ fn pickup_timeout_delete_rate_limit_defers_due_reaper_entry_in_same_step() {
         let a = api_state.lock().unwrap();
         assert_eq!(a.deleted_ids, vec![999, 501]);
         assert_eq!(a.jit_calls, 1);
-        assert_eq!(a.polled_repos.len(), 1);
+        assert_eq!(a.polled_repos.len(), polls_before_limit);
     }
 
     api_state.lock().unwrap().delete_result = Ok(DeleteRunnerResult::Deleted);
@@ -114,7 +115,7 @@ fn pickup_timeout_delete_rate_limit_defers_due_reaper_entry_in_same_step() {
     {
         let a = api_state.lock().unwrap();
         assert_eq!(a.deleted_ids, vec![999, 501, 501, 999]);
-        assert_eq!(a.polled_repos.len(), 2);
+        assert_eq!(a.polled_repos.len(), polls_before_limit + 1);
         assert_eq!(a.jit_calls, 2);
     }
     assert_eq!(storage.prepared.lock().unwrap().len(), 2);
@@ -158,13 +159,12 @@ fn short_reaper_rate_limit_throttles_poller_without_truncating_repo_backoff() {
 
     step_after(&mut sup, &clock, 5, &sigterm, &drain);
     assert_eq!(api_state.lock().unwrap().deleted_ids, vec![999, 999]);
-    assert_eq!(api_state.lock().unwrap().polled_repos.len(), 2);
     assert_eq!(api_state.lock().unwrap().jit_calls, 2);
 
     step_after(&mut sup, &clock, 15, &sigterm, &drain);
-    assert_eq!(api_state.lock().unwrap().polled_repos.len(), 3);
     assert_eq!(api_state.lock().unwrap().jit_calls, 3);
 
+    let polls_before_limit = api_state.lock().unwrap().polled_repos.len();
     api_state.lock().unwrap().delete_result = Ok(DeleteRunnerResult::RateLimited {
         retry_after: Duration::from_secs(10),
     });
@@ -172,12 +172,15 @@ fn short_reaper_rate_limit_throttles_poller_without_truncating_repo_backoff() {
     {
         let a = api_state.lock().unwrap();
         assert_eq!(a.deleted_ids, vec![999, 999, 999]);
-        assert_eq!(a.polled_repos.len(), 3);
+        assert_eq!(a.polled_repos.len(), polls_before_limit);
         assert_eq!(a.jit_calls, 3);
     }
 
     step_after(&mut sup, &clock, 9, &sigterm, &drain);
-    assert_eq!(api_state.lock().unwrap().polled_repos.len(), 3);
+    assert_eq!(
+        api_state.lock().unwrap().polled_repos.len(),
+        polls_before_limit
+    );
     assert_eq!(api_state.lock().unwrap().jit_calls, 3);
 
     {
@@ -189,7 +192,7 @@ fn short_reaper_rate_limit_throttles_poller_without_truncating_repo_backoff() {
     {
         let a = api_state.lock().unwrap();
         assert_eq!(a.deleted_ids, vec![999, 999, 999, 999]);
-        assert_eq!(a.polled_repos.len(), 4);
+        assert_eq!(a.polled_repos.len(), polls_before_limit + 1);
         assert_eq!(a.jit_calls, 3);
     }
 
@@ -309,6 +312,7 @@ fn shorter_rate_limit_preserves_active_longer_rate_limit_window() {
     assert!(matches!(sup.slots()[1], SlotState::WaitingForPickup { .. }));
 
     let list_calls_before_rl = runners_log.lock().unwrap().len();
+    let polls_before_rl = api_state.lock().unwrap().polled_repos.len();
     step_after(&mut sup, &clock, 5, &sigterm, &drain);
     assert_eq!(api_state.lock().unwrap().deleted_ids, vec![501]);
     assert_eq!(runners_log.lock().unwrap().len(), list_calls_before_rl);
@@ -341,7 +345,7 @@ fn shorter_rate_limit_preserves_active_longer_rate_limit_window() {
         let a = api_state.lock().unwrap();
         assert_eq!(a.deleted_ids, vec![501, 502]);
         assert_eq!(a.jit_calls, 2);
-        assert_eq!(a.polled_repos.len(), 1);
+        assert_eq!(a.polled_repos.len(), polls_before_rl);
     }
 
     step_after(&mut sup, &clock, 1, &sigterm, &drain);

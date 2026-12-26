@@ -24,14 +24,22 @@ pub struct KnownJobs {
 }
 
 impl KnownJobs {
-    /// Forgets the runs that are not active and returns the runs to read in this poll.
-    pub fn start_poll(&mut self, active: &BTreeSet<u64>) -> BTreeSet<u64> {
+    /// Forgets the runs that are not active and returns the runs to read in this poll. The runs of
+    /// the oldest jobs alternate with those that take turns, so a poll that ends early reads both.
+    pub fn start_poll(&mut self, active: &BTreeSet<u64>) -> Vec<u64> {
         self.polls += 1;
         self.reads.retain(|run_id, _| active.contains(run_id));
-        let mut chosen = self.runs_of_oldest_jobs();
-        let mut in_turns: Vec<u64> = active.difference(&chosen).copied().collect();
+        let oldest = self.runs_of_oldest_jobs();
+        let mut in_turns: Vec<u64> = active.iter().copied().collect();
+        in_turns.retain(|run_id| !oldest.contains(run_id));
         in_turns.sort_by_key(|run_id| (self.last_poll(*run_id), Reverse(*run_id)));
-        in_turns.truncate(RUNS_READ_PER_POLL - chosen.len());
+        in_turns.truncate(RUNS_READ_PER_POLL - oldest.len());
+        let mut in_turns = in_turns.into_iter();
+        let mut chosen = Vec::new();
+        for run_id in oldest {
+            chosen.push(run_id);
+            chosen.extend(in_turns.next());
+        }
         chosen.extend(in_turns);
         chosen
     }
@@ -77,18 +85,20 @@ impl KnownJobs {
         self.reads.get(&run_id).map_or(0, |read| read.poll)
     }
 
-    fn runs_of_oldest_jobs(&self) -> BTreeSet<u64> {
-        let mut by_oldest_job: Vec<(u64, u64)> = self
+    fn runs_of_oldest_jobs(&self) -> Vec<u64> {
+        let mut by_oldest_job: Vec<(u64, u64, u64)> = self
             .reads
             .iter()
             .filter(|(_, read)| read.failures <= 1)
-            .filter_map(|(run_id, read)| Some((read.oldest_queued?, *run_id)))
+            .filter_map(|(run_id, read)| Some((read.oldest_queued?, *run_id, read.poll)))
             .collect();
         by_oldest_job.sort_unstable();
+        by_oldest_job.truncate(RUNS_OF_OLDEST_JOBS);
+        by_oldest_job
+            .sort_unstable_by_key(|&(oldest_queued, run_id, poll)| (poll, oldest_queued, run_id));
         by_oldest_job
             .into_iter()
-            .map(|(_, run_id)| run_id)
-            .take(RUNS_OF_OLDEST_JOBS)
+            .map(|(_, run_id, _)| run_id)
             .collect()
     }
 }

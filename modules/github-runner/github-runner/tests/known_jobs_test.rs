@@ -32,7 +32,7 @@ fn read_runs(
     for &run_id in &read {
         known.record(run_id, vec![job_of_run(run_id)], &labels("aegis-vm"));
     }
-    read
+    read.into_iter().collect()
 }
 
 fn job_ids<'a>(jobs: impl Iterator<Item = &'a WorkflowJob>) -> Vec<u64> {
@@ -94,6 +94,52 @@ fn should_read_the_runs_of_the_10_oldest_jobs_of_this_runner_in_each_poll() {
 }
 
 #[test]
+fn should_alternate_the_runs_of_the_oldest_jobs_with_the_others() {
+    let mut known = KnownJobs::default();
+    let job_of_run = |run_id| match run_id {
+        2 | 5 => queued_job(run_id),
+        _ => completed_job(run_id),
+    };
+    read_runs(&mut known, 1..=8, job_of_run);
+    let read = known.start_poll(&(1..=8).collect());
+    assert_eq!(read, [2, 8, 5, 7, 6, 4, 3, 1]);
+}
+
+#[test]
+fn should_read_every_run_of_a_long_queue_when_each_poll_ends_after_2_runs() {
+    let mut known = KnownJobs::default();
+    for _ in 0..40 {
+        for run_id in known.start_poll(&(1..=40).collect()).into_iter().take(2) {
+            known.record(run_id, vec![queued_job(run_id)], &labels("aegis-vm"));
+        }
+    }
+    assert_eq!(known.jobs().count(), 40);
+
+    let mut refreshed = BTreeSet::new();
+    for _ in 0..100 {
+        for run_id in known.start_poll(&(1..=40).collect()).into_iter().take(2) {
+            known.record(run_id, vec![queued_job(run_id)], &labels("aegis-vm"));
+            refreshed.insert(run_id);
+        }
+    }
+    assert_eq!(refreshed, (1..=40).collect());
+}
+
+#[test]
+fn should_refresh_every_run_when_active_queued_runs_exceed_truncation_limit() {
+    let mut known = KnownJobs::default();
+    read_runs(&mut known, 1..=5, queued_job);
+    let mut refreshed = BTreeSet::new();
+    for _ in 0..5 {
+        for run_id in known.start_poll(&(1..=5).collect()).into_iter().take(4) {
+            known.record(run_id, vec![queued_job(run_id)], &labels("aegis-vm"));
+            refreshed.insert(run_id);
+        }
+    }
+    assert_eq!(refreshed, (1..=5).collect());
+}
+
+#[test]
 fn should_read_a_run_that_failed_twice_in_a_row_in_turns_again() {
     let mut known = KnownJobs::default();
     let mut polls_with_the_run = Vec::new();
@@ -144,7 +190,7 @@ fn should_read_runs_without_jobs_and_failing_runs_in_turns() {
         let mut known = KnownJobs::default();
         for turn in [31..=60, 1..=30, 31..=60] {
             let read = known.start_poll(&(1..=60).collect());
-            assert_eq!(read, turn.collect());
+            assert_eq!(read, turn.rev().collect::<Vec<u64>>());
             for run_id in read {
                 record_outcome(&mut known, run_id);
             }

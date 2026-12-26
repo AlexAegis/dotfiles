@@ -248,6 +248,32 @@ admission checks of [Resource Caps](#resource-caps) apply to every start.
     `?status=in_progress` fallbacks, same-origin `Link: rel="next"` pagination,
     bounded 5 s connect / 10 s global HTTP timeouts, per-request `SIGTERM` abort
     checks and shared per-repo `Retry-After` backoff.
+  - Poll times (`github/poll_schedule.rs`): the requests run one after the
+    other, approximately 0.3 s each. With many repositories, a step that read
+    all of them took up to 46 s. In that time the supervisor started no VM. A
+    step therefore reads each of two groups for approximately 1 s, the longest
+    due repository first, and then starts VMs. While a repository waits for its
+    read, the next step starts without a pause.
+    - First group: repositories in use (an active run now or in the last hour)
+      and repositories with a due refresh, such as after an early or stopped VM
+      exit. A due refresh comes before the others and holds new starts for that
+      repository until the read completes.
+    - Second group: all others. Its own time keeps long queues of the first
+      group from stopping its reads.
+    - Interval of the newest 30 runs: `poll_interval_secs`, a third of it for a
+      repository in use. Job lists of active runs refresh at
+      `poll_interval_secs`, or immediately on a run-list update or due refresh,
+      so conditional `304` run checks do not multiply counted job-list requests.
+    - Interval of the two fallbacks: `queued_fallback_secs` for a repository in
+      use, four times as long for the others. There, only an older run that is
+      not among the newest 30 needs them, such as after a rerun or an approval.
+    - Limit: each active run of a repository in use costs one more request in
+      each job refresh. In a simulation of 50 repositories, a VM started 5 s
+      after the job on average, 18 s with an active run in each of 20 other
+      repositories and 31 s with five in each of them.
+    - The periodic scan for stale runners also ends after approximately 1 s of a
+      step, visiting repositories longest due first. One-shot
+      `aegis-runner reconcile` scans every repository without the 1 s limit.
   - Jobs of a long queue (`github/known_jobs.rs`): a read of the jobs of one run
     takes at least one request, so a poll reads the jobs of at most 30 runs in a
     repository.
@@ -265,6 +291,10 @@ admission checks of [Resource Caps](#resource-caps) apply to every start.
     - When the read of a run fails, the poll keeps the counts of the poll before
       it. While further reads of this run fail, the polls count the other runs.
       The run then has no place among the 10.
+    - The runs of the oldest jobs alternate with the runs in turn, each group
+      least recently read first. A poll that passes the time of its group ends
+      early, after two runs for each slot at the least. So it sees a queued job
+      for each slot. The remaining runs move ahead in the next poll.
     - When a later page of a list fails, the runs of the pages before it join
       those of the last complete lists. When both lists fail at their first
       page, the known runs stay.
@@ -272,6 +302,9 @@ admission checks of [Resource Caps](#resource-caps) apply to every start.
       see more.
   - Round-robin scheduler (`scheduler.rs`) with bounded `lag_grace`
     anti-duplicate demand accounting and admission checks (`host_resources.rs`).
+    A running VM without a known job covers one queued job of its repository
+    until a poll that started `lag_grace` after the start of the job. The age of
+    the poll decides, because the next one can come later than `lag_grace`.
   - Idle admission (`idle/`, `github/queued_demand.rs`), as
     [Idle Admission](#idle-admission) describes.
   - Systemd unit and `login1` sleep-inhibition control (`systemd_units.rs`) and

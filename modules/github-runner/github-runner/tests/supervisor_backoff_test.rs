@@ -365,14 +365,15 @@ fn list_runners_rate_limits_throttle_same_step_without_stalling_sibling_repo() {
         .unwrap()
         .list_runners_rate_limits
         .insert(repo1.clone(), Duration::from_secs(60));
+    let r1_polls = || {
+        let a = api_state.lock().unwrap();
+        a.polled_repos.iter().filter(|r| **r == repo1).count()
+    };
+    let r1_polls_at_8 = r1_polls();
     step_after(&mut sup, &clock, 7, &sigterm, &drain);
     assert!(matches!(sup.slots()[1], SlotState::WaitingForPickup { .. }));
-    {
-        let a = api_state.lock().unwrap();
-        assert_eq!(a.deleted_ids, vec![999, 999, 999]);
-        let r1_polls = a.polled_repos.iter().filter(|r| **r == repo1).count();
-        assert_eq!(r1_polls, 1);
-    }
+    assert_eq!(api_state.lock().unwrap().deleted_ids, vec![999, 999, 999]);
+    assert_eq!(r1_polls(), r1_polls_at_8);
 
     let r1_lists_at_15 = runners_log
         .lock()

@@ -319,6 +319,8 @@ fn poller_poll_due_anchors_rate_limit_and_next_poll_to_post_http_clock() {
         deleted_ids: Vec::new(),
     };
     poller.poll_due(&mut api, &mut slots, &mut limits, &clock, &abort);
+    assert_eq!(api.poll_calls, vec![repo1.clone()]);
+    poller.poll_due(&mut api, &mut slots, &mut limits, &clock, &abort);
     assert_eq!(api.poll_calls, vec![repo1.clone(), repo2.clone()]);
     assert_eq!(
         limits.deadline(&repo2, clock.now()),
@@ -340,6 +342,7 @@ fn poller_poll_due_anchors_rate_limit_and_next_poll_to_post_http_clock() {
         vec![repo1.clone(), repo2.clone(), repo2.clone()]
     );
     clock.advance(Duration::from_secs(1));
+    poller.poll_due(&mut api, &mut slots, &mut limits, &clock, &abort);
     poller.poll_due(&mut api, &mut slots, &mut limits, &clock, &abort);
     assert_eq!(
         api.poll_calls,

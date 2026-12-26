@@ -31,6 +31,7 @@ fn planned(jobs: &[(&str, usize, usize)], free_vms: usize, slots: &[SlotState]) 
             &JobDemand {
                 queued: count(|job| job.1),
                 overdue: count(|job| job.2),
+                read_at: BTreeMap::new(),
                 free_vms,
             },
             slots,
@@ -43,7 +44,6 @@ fn planned(jobs: &[(&str, usize, usize)], free_vms: usize, slots: &[SlotState]) 
                 host_reserve_mib: 4096,
                 min_free_disk_gib: 25,
             },
-            Instant::now(),
         )
         .into_iter()
         .map(|(_, repo)| repo)

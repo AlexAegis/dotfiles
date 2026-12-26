@@ -22,11 +22,12 @@ impl Supervisor<'_> {
         let demand = JobDemand {
             queued,
             overdue: self.idle_gate.overdue_counts(&queued_jobs, now_unix),
+            read_at: self.poller.queue_read_times(),
             free_vms: vm_limit.saturating_sub(vms),
         };
         self.queue_wait = self.idle_gate.queue_wait(
             &self.poller.known_demand(),
-            &self.scheduler.in_flight(&self.slots, now),
+            &self.scheduler.in_flight(&self.slots, &demand.read_at),
             self.idle_reading.is_idle(),
             now_unix,
         );
@@ -49,7 +50,6 @@ impl Supervisor<'_> {
             &self.slots,
             resources,
             limits,
-            now,
         );
         for (slot, repo) in assignments {
             if abort.load(Ordering::Acquire) {

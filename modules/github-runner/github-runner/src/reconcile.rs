@@ -22,6 +22,7 @@ use crate::{
 const STARTUP_STOP_WAIT_SECS: u64 = 20;
 const STARTUP_KILL_WAIT_SECS: u64 = 10;
 const RECONCILE_POLL_STEP: Duration = Duration::from_millis(250);
+const SCAN_TIME_PER_STEP: Duration = Duration::from_secs(1);
 pub const BASE_IMAGE_WARN_DAYS: u64 = 45;
 
 pub fn reconcile_host_only(
@@ -114,6 +115,7 @@ impl StaleRunnerScanner {
         }
     }
 
+    /// Scans the due repositories until `SCAN_TIME_PER_STEP` is over, longest due first.
     pub fn scan_due(
         &mut self,
         api: &mut dyn GitHubApi,
@@ -123,20 +125,74 @@ impl StaleRunnerScanner {
         clock: &dyn Clock,
         abort: &AtomicBool,
     ) -> usize {
+        self.scan_with_budget(
+            api,
+            reaper,
+            active_runner_ids,
+            rate_limits,
+            clock,
+            abort,
+            Some(SCAN_TIME_PER_STEP),
+        )
+    }
+
+    /// Scans every due repository without a per-step time limit.
+    pub fn scan_all(
+        &mut self,
+        api: &mut dyn GitHubApi,
+        reaper: &mut ReaperQueue,
+        active_runner_ids: &BTreeSet<u64>,
+        rate_limits: &mut RepoRateLimits,
+        clock: &dyn Clock,
+        abort: &AtomicBool,
+    ) -> usize {
+        self.scan_with_budget(
+            api,
+            reaper,
+            active_runner_ids,
+            rate_limits,
+            clock,
+            abort,
+            None,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn scan_with_budget(
+        &mut self,
+        api: &mut dyn GitHubApi,
+        reaper: &mut ReaperQueue,
+        active_runner_ids: &BTreeSet<u64>,
+        rate_limits: &mut RepoRateLimits,
+        clock: &dyn Clock,
+        abort: &AtomicBool,
+        budget: Option<Duration>,
+    ) -> usize {
         let mut failures = 0;
-        for repo in &self.repos {
-            if abort.load(Ordering::Acquire) {
-                break;
-            }
-            let now = clock.now();
-            if self.next_scan.get(repo).is_some_and(|&due| now < due) {
+        let started = clock.now();
+        let mut due_repos: Vec<(Option<Instant>, usize, RepoKey)> = Vec::new();
+        for (idx, repo) in self.repos.iter().enumerate() {
+            let next = self.next_scan.get(repo).copied();
+            if next.is_some_and(|due| started < due) {
                 continue;
             }
-            if let Some(until) = rate_limits.deadline(repo, now) {
+            if let Some(until) = rate_limits.deadline(repo, started) {
                 self.next_scan.insert(repo.clone(), until);
                 continue;
             }
-            match api.list_runners(repo, abort) {
+            due_repos.push((next, idx, repo.clone()));
+        }
+        due_repos.sort_unstable_by_key(|(next, idx, _)| (*next, *idx));
+        for (_, _, repo) in due_repos {
+            let now = clock.now();
+            if abort.load(Ordering::Acquire) || budget.is_some_and(|limit| now >= started + limit) {
+                break;
+            }
+            if let Some(until) = rate_limits.deadline(&repo, now) {
+                self.next_scan.insert(repo, until);
+                continue;
+            }
+            match api.list_runners(&repo, abort) {
                 Ok(runners) => {
                     let done = clock.now();
                     for runner in runners {
@@ -154,7 +210,7 @@ impl StaleRunnerScanner {
                             );
                         }
                     }
-                    self.next_scan.insert(repo.clone(), done + self.interval);
+                    self.next_scan.insert(repo, done + self.interval);
                 }
                 Err(err) => {
                     if abort.load(Ordering::Acquire) {
@@ -163,7 +219,7 @@ impl StaleRunnerScanner {
                     failures += 1;
                     let done = clock.now();
                     if let Some(rl) = err.downcast_ref::<RateLimitedError>() {
-                        let until = rate_limits.record(repo, done, rl.retry_after);
+                        let until = rate_limits.record(&repo, done, rl.retry_after);
                         self.next_scan.insert(repo.clone(), until);
                     } else {
                         self.next_scan.insert(repo.clone(), done + self.interval);

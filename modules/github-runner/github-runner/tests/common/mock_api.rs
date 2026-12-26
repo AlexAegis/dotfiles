@@ -30,6 +30,7 @@ pub struct MockApiState {
     pub preflight_fail: bool,
     pub public_repos: BTreeSet<RepoKey>,
     pub runs: Vec<WorkflowRun>,
+    pub runs_by_repo: BTreeMap<RepoKey, Vec<WorkflowRun>>,
     pub later_pages_of_runs_fail: bool,
     pub jobs: Vec<WorkflowJob>,
     pub jobs_by_run: BTreeMap<u64, Result<Vec<WorkflowJob>, String>>,
@@ -44,9 +45,11 @@ pub struct MockApiState {
     pub jit_delay: Option<Duration>,
     pub jit_rate_limit: Option<Duration>,
     pub poll_error: Option<String>,
+    pub poll_delays: BTreeMap<RepoKey, Duration>,
     pub poll_rate_limit: Option<Duration>,
     pub poll_rate_limits: BTreeMap<RepoKey, Duration>,
     pub fallback_rate_limits: BTreeMap<RepoKey, Duration>,
+    pub jobs_delay: Option<Duration>,
     pub jobs_rate_limit: Option<Duration>,
     pub list_runners_delays: BTreeMap<RepoKey, Duration>,
     pub list_runners_errors: BTreeMap<RepoKey, String>,
@@ -67,6 +70,7 @@ impl Default for MockApiState {
             preflight_fail: false,
             public_repos: BTreeSet::new(),
             runs: Vec::new(),
+            runs_by_repo: BTreeMap::new(),
             later_pages_of_runs_fail: false,
             jobs: Vec::new(),
             jobs_by_run: BTreeMap::new(),
@@ -81,9 +85,11 @@ impl Default for MockApiState {
             jit_delay: None,
             jit_rate_limit: None,
             poll_error: None,
+            poll_delays: BTreeMap::new(),
             poll_rate_limit: None,
             poll_rate_limits: BTreeMap::new(),
             fallback_rate_limits: BTreeMap::new(),
+            jobs_delay: None,
             jobs_rate_limit: None,
             list_runners_delays: BTreeMap::new(),
             list_runners_errors: BTreeMap::new(),
@@ -139,7 +145,11 @@ impl GitHubApi for MockApi {
             if let Some(msg) = &guard.poll_error {
                 bail!("{msg}");
             }
-            let runs = guard.runs.clone();
+            let runs = guard
+                .runs_by_repo
+                .get(repo)
+                .cloned()
+                .unwrap_or_else(|| guard.runs.clone());
             if guard.later_pages_of_runs_fail {
                 let cause = anyhow!("HTTP 503");
                 return Err(IncompleteRunsError { runs, cause }.into());
@@ -147,6 +157,7 @@ impl GitHubApi for MockApi {
             return Ok(PollResult::Runs(runs));
         }
         guard.polled_repos.push(repo.clone());
+        advance_if_set(guard.clock.as_ref(), guard.poll_delays.get(repo).copied());
         if let Some(flag) = &guard.trigger_sigterm_on_first_poll {
             flag.store(true, Ordering::Release);
         }
@@ -165,7 +176,13 @@ impl GitHubApi for MockApi {
         if let Some(retry_after) = guard.poll_rate_limit {
             return Ok(PollResult::RateLimited { retry_after });
         }
-        Ok(PollResult::Runs(guard.runs.clone()))
+        Ok(PollResult::Runs(
+            guard
+                .runs_by_repo
+                .get(repo)
+                .cloned()
+                .unwrap_or_else(|| guard.runs.clone()),
+        ))
     }
 
     fn list_run_jobs(
@@ -175,6 +192,7 @@ impl GitHubApi for MockApi {
         _abort: &AtomicBool,
     ) -> Result<Vec<WorkflowJob>> {
         let guard = self.state.lock().unwrap();
+        advance_if_set(guard.clock.as_ref(), guard.jobs_delay);
         if let Some(retry_after) = guard.jobs_rate_limit {
             return Err(RateLimitedError { retry_after }.into());
         }

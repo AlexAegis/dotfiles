@@ -49,12 +49,14 @@ pub fn check_admission(resources: ResourceSnapshot, limits: AdmissionLimits) -> 
     AdmissionDecision::Allowed
 }
 
-/// The queued jobs of each repository, the overdue ones among them and the
-/// number of VMs that the load of the host lets start.
+/// The queued jobs of each repository, the overdue ones among them, the start of
+/// the poll that read them and the number of VMs that the load of the host lets
+/// start.
 #[derive(Debug, Clone, Default)]
 pub struct JobDemand {
     pub queued: BTreeMap<RepoKey, usize>,
     pub overdue: BTreeMap<RepoKey, usize>,
+    pub read_at: BTreeMap<RepoKey, Instant>,
     pub free_vms: usize,
 }
 
@@ -72,12 +74,12 @@ impl JobDemand {
 
 fn in_flight_counts(
     slots: &[SlotState],
-    now: Instant,
+    read_at: &BTreeMap<RepoKey, Instant>,
     lag_grace: Duration,
 ) -> BTreeMap<RepoKey, usize> {
     let mut in_flight = BTreeMap::new();
     for slot in slots {
-        if let Some(repo) = slot.counts_against_queued_demand(now, lag_grace) {
+        if let Some(repo) = slot.counts_against_queued_demand(read_at, lag_grace) {
             *in_flight.entry(repo.clone()).or_insert(0) += 1;
         }
     }
@@ -89,10 +91,10 @@ pub fn net_demand(
     repos: &[RepoKey],
     raw_queued: &BTreeMap<RepoKey, usize>,
     slots: &[SlotState],
-    now: Instant,
+    read_at: &BTreeMap<RepoKey, Instant>,
     lag_grace: Duration,
 ) -> BTreeMap<RepoKey, usize> {
-    let in_flight = in_flight_counts(slots, now, lag_grace);
+    let in_flight = in_flight_counts(slots, read_at, lag_grace);
     let mut demand = BTreeMap::new();
     for repo in repos {
         let queued = raw_queued.get(repo).copied().unwrap_or(0);
@@ -127,14 +129,14 @@ impl Scheduler {
     }
 
     #[must_use]
-    pub fn in_flight(&self, slots: &[SlotState], now: Instant) -> BTreeMap<RepoKey, usize> {
-        in_flight_counts(slots, now, self.lag_grace)
+    pub fn in_flight(
+        &self,
+        slots: &[SlotState],
+        read_at: &BTreeMap<RepoKey, Instant>,
+    ) -> BTreeMap<RepoKey, usize> {
+        in_flight_counts(slots, read_at, self.lag_grace)
     }
 
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "pure planning function takes explicit state slices"
-    )]
     pub fn plan_assignments(
         &mut self,
         mode: SupervisorMode,
@@ -143,16 +145,16 @@ impl Scheduler {
         slots: &[SlotState],
         resources: ResourceSnapshot,
         limits: AdmissionLimits,
-        now: Instant,
     ) -> Vec<(usize, RepoKey)> {
         if mode != SupervisorMode::Active || repos.is_empty() {
             return Vec::new();
         }
-        let mut queued = net_demand(repos, &demand.queued, slots, now, self.lag_grace);
+        let not_covered = |jobs| net_demand(repos, jobs, slots, &demand.read_at, self.lag_grace);
+        let mut queued = not_covered(&demand.queued);
         if queued.is_empty() {
             return Vec::new();
         }
-        let mut overdue = net_demand(repos, &demand.queued_overdue(), slots, now, self.lag_grace);
+        let mut overdue = not_covered(&demand.queued_overdue());
         let mut projected = resources;
         for slot in slots {
             if matches!(

@@ -1,4 +1,7 @@
-use std::time::{Duration, Instant};
+use std::{
+    collections::BTreeMap,
+    time::{Duration, Instant},
+};
 
 use serde::{Deserialize, Serialize};
 
@@ -209,10 +212,12 @@ impl SlotState {
         }
     }
 
+    /// The repository whose queued jobs, read at the time in `read_at`, can include the job of
+    /// this slot.
     #[must_use]
     pub fn counts_against_queued_demand(
         &self,
-        now: Instant,
+        read_at: &BTreeMap<RepoKey, Instant>,
         lag_grace: Duration,
     ) -> Option<&RepoKey> {
         match self {
@@ -225,7 +230,12 @@ impl SlotState {
                 busy_since,
                 job: None,
                 ..
-            } if now < *busy_since + lag_grace => Some(&runner.repo),
+            } if read_at
+                .get(&runner.repo)
+                .is_none_or(|at| *at < *busy_since + lag_grace) =>
+            {
+                Some(&runner.repo)
+            }
             _ => None,
         }
     }

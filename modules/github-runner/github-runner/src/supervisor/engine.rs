@@ -140,11 +140,25 @@ impl<'a> Supervisor<'a> {
             return Err(err);
         }
         while !self.step(sigterm, drain) {
-            self.deps.clock.sleep(self.settings.loop_tick);
+            self.deps.clock.sleep(self.pause());
         }
         self.deps.units.release_sleep_inhibit();
         self.remove_status();
         Ok(())
+    }
+
+    /// The pause before the next step, none while a repository waits for its poll.
+    #[must_use]
+    pub fn pause(&self) -> Duration {
+        let polls_wait = self.mode == SupervisorMode::Active
+            && self
+                .poller
+                .has_due_repo(&self.rate_limits, self.deps.clock.now());
+        if polls_wait {
+            Duration::ZERO
+        } else {
+            self.settings.loop_tick
+        }
     }
 
     #[must_use]

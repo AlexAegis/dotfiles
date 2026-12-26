@@ -318,7 +318,7 @@ fn poller_tracks_fallback_and_recent_runs_separately_and_backs_off_on_job_rate_l
     api.jobs_by_run.insert(100, Ok(Vec::new()));
 
     poller.poll_due(&mut api, &mut slots, &mut rate_limits, &clock, &abort);
-    assert_eq!(api.polled_job_runs, vec![5, 100]);
+    assert_eq!(api.polled_job_runs, vec![100, 5]);
     assert_eq!(poller.queued_counts(&rate_limits, t0).get(&repo), Some(&1));
 
     api.polled_job_runs.clear();

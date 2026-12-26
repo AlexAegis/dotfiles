@@ -247,7 +247,9 @@ fn fallback_poll_rate_limit_records_limit_hides_demand_and_defers_reaper() {
     let repo1 = repo_key("repo-1");
     let mut cfg = single_slot_config();
     cfg.queued_fallback_secs = 30;
+    let (runs, jobs) = queued_run_and_jobs(1);
     let mut api = MockApi::new(MockApiState {
+        runs,
         runners: vec![stale_runner(999)],
         delete_result: Ok(DeleteRunnerResult::Busy422),
         ..MockApiState::default()
@@ -271,10 +273,8 @@ fn fallback_poll_rate_limit_records_limit_hides_demand_and_defers_reaper() {
     step_after(&mut sup, &clock, 15, &sigterm, &drain);
     assert_eq!(api_state.lock().unwrap().deleted_ids, vec![999, 999]);
 
-    let (runs, jobs) = queued_run_and_jobs(1);
     {
         let mut a = api_state.lock().unwrap();
-        a.runs = runs;
         a.jobs = jobs;
         a.fallback_rate_limits
             .insert(repo1.clone(), Duration::from_secs(60));
@@ -321,4 +321,29 @@ fn fallback_poll_rate_limit_records_limit_hides_demand_and_defers_reaper() {
         Some(t0 + Duration::from_secs(40))
     );
     assert_eq!(poller.queued_counts(&rate_limits, t0).get(&repo1), Some(&0));
+}
+
+#[test]
+fn should_hide_the_jobs_read_before_a_rate_limit_until_the_next_read() {
+    let clock = FakeClock::with_wall(1_700_000_000);
+    let abort = AtomicBool::new(false);
+    let repo1 = repo_key("repo-1");
+    let labels = vec!["self-hosted".to_owned(), "aegis-vm".to_owned()];
+    let (runs, jobs) = queued_run_and_jobs(1);
+    let mut api = MockApi::new(MockApiState {
+        runs,
+        jobs,
+        ..MockApiState::default()
+    });
+    let mut limits = RepoRateLimits::default();
+    let mut poller = RepoPoller::new(vec![repo1.clone()], 15, 90, labels, clock.now());
+    poller.poll_due(&mut api, &mut [], &mut limits, &clock, &abort);
+    assert_eq!(poller.queued_counts(&limits, clock.now())[&repo1], 1);
+
+    limits.record(&repo1, clock.now(), Duration::from_secs(60));
+    poller.poll_due(&mut api, &mut [], &mut limits, &clock, &abort);
+    clock.advance(Duration::from_secs(60));
+    assert_eq!(poller.queued_counts(&limits, clock.now())[&repo1], 0);
+    poller.poll_due(&mut api, &mut [], &mut limits, &clock, &abort);
+    assert_eq!(poller.queued_counts(&limits, clock.now())[&repo1], 1);
 }

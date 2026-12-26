@@ -50,7 +50,7 @@ fn fast_unobserved_job_exit_refreshes_immediately_and_avoids_phantom_vm() {
     let (runs, jobs) = queued_run_and_job();
     let mut cfg = test_config(&["repo-1"]);
     cfg.max_concurrent_vms = 1;
-    cfg.poll_interval_secs = 15;
+    cfg.poll_interval_secs = 45;
 
     let mut api = MockApi::new(MockApiState {
         runs: runs.clone(),
@@ -138,7 +138,7 @@ fn observed_job_exit_preserves_remaining_queued_demand_when_repoll_fails() {
     let drain = DrainSignals::default();
     let mut cfg = test_config(&["repo-1"]);
     cfg.max_concurrent_vms = 1;
-    cfg.poll_interval_secs = 15;
+    cfg.poll_interval_secs = 45;
 
     let (runs, jobs) = queued_run_and_job();
     let mut api = MockApi::new(MockApiState {

@@ -178,7 +178,7 @@ fn run_reconcile(args: &CliArgs) -> Result<()> {
             config.hostname_tag.clone(),
             Duration::ZERO,
         );
-        let scan_failures = scanner.scan_due(
+        let scan_failures = scanner.scan_all(
             &mut api,
             &mut reaper,
             &BTreeSet::new(),

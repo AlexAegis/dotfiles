@@ -22,8 +22,8 @@ fn repo(name: &str) -> RepoKey {
 fn on_an_idle_host(queued: &BTreeMap<RepoKey, usize>) -> JobDemand {
     JobDemand {
         queued: queued.clone(),
-        overdue: BTreeMap::new(),
         free_vms: usize::MAX,
+        ..JobDemand::default()
     }
 }
 
@@ -86,7 +86,6 @@ fn scheduler_rotates_repos_round_robin_and_caps_by_projected_memory() {
 
     let mut scheduler = Scheduler::default();
     let slots = vec![SlotState::Idle, SlotState::Idle];
-    let now = Instant::now();
 
     let first = scheduler.plan_assignments(
         SupervisorMode::Active,
@@ -98,7 +97,6 @@ fn scheduler_rotates_repos_round_robin_and_caps_by_projected_memory() {
             free_disk_gib: 80,
         },
         default_limits(),
-        now,
     );
     assert_eq!(first, vec![(0, repo("alpha")), (1, repo("beta"))]);
 
@@ -112,7 +110,6 @@ fn scheduler_rotates_repos_round_robin_and_caps_by_projected_memory() {
             free_disk_gib: 80,
         },
         default_limits(),
-        now,
     );
     assert_eq!(second, vec![(0, repo("gamma")), (1, repo("alpha"))]);
 
@@ -126,7 +123,6 @@ fn scheduler_rotates_repos_round_robin_and_caps_by_projected_memory() {
             free_disk_gib: 80,
         },
         default_limits(),
-        now,
     );
     assert_eq!(single_fit, vec![(0, repo("beta"))]);
 }
@@ -138,6 +134,7 @@ fn lag_grace_blocks_duplicate_vm_briefly_then_releases_unmatched_slot() {
     let repos = vec![repo("alpha")];
     let mut raw = BTreeMap::new();
     raw.insert(repo("alpha"), 1);
+    let read_after = |secs| BTreeMap::from([(repo("alpha"), t0 + Duration::from_secs(secs))]);
 
     let mut running_slot = SlotState::Running {
         runner: RunnerRef {
@@ -154,7 +151,7 @@ fn lag_grace_blocks_duplicate_vm_briefly_then_releases_unmatched_slot() {
         &repos,
         &raw,
         std::slice::from_ref(&running_slot),
-        t0 + Duration::from_secs(29),
+        &read_after(29),
         lag_grace,
     );
     assert!(during_grace.is_empty());
@@ -163,7 +160,7 @@ fn lag_grace_blocks_duplicate_vm_briefly_then_releases_unmatched_slot() {
         &repos,
         &raw,
         std::slice::from_ref(&running_slot),
-        t0 + Duration::from_secs(30),
+        &read_after(30),
         lag_grace,
     );
     assert_eq!(after_grace.get(&repo("alpha")), Some(&1));
@@ -180,7 +177,7 @@ fn lag_grace_blocks_duplicate_vm_briefly_then_releases_unmatched_slot() {
         &repos,
         &raw,
         std::slice::from_ref(&running_slot),
-        t0 + Duration::from_secs(5),
+        &read_after(5),
         lag_grace,
     );
     assert_eq!(after_observed.get(&repo("alpha")), Some(&1));
@@ -197,7 +194,6 @@ fn scheduler_refuses_assignments_in_draining_or_shutting_down() {
         free_disk_gib: 100,
     };
     let mut scheduler = Scheduler::default();
-    let now = Instant::now();
 
     for mode in [SupervisorMode::Draining, SupervisorMode::ShuttingDown] {
         let planned = scheduler.plan_assignments(
@@ -207,7 +203,6 @@ fn scheduler_refuses_assignments_in_draining_or_shutting_down() {
             &slots,
             resources,
             default_limits(),
-            now,
         );
         assert_eq!(planned, Vec::new());
     }
@@ -271,7 +266,6 @@ fn scheduler_deducts_uncommitted_ram_for_starting_and_waiting_slots() {
             &starting_slots,
             tight,
             default_limits(),
-            now,
         ),
         Vec::new()
     );
@@ -283,7 +277,6 @@ fn scheduler_deducts_uncommitted_ram_for_starting_and_waiting_slots() {
             &waiting_slots,
             tight,
             default_limits(),
-            now,
         ),
         Vec::new()
     );
@@ -295,7 +288,6 @@ fn scheduler_deducts_uncommitted_ram_for_starting_and_waiting_slots() {
             &starting_slots,
             roomy,
             default_limits(),
-            now,
         ),
         vec![(1, repo("beta"))]
     );
@@ -307,7 +299,6 @@ fn scheduler_deducts_uncommitted_ram_for_starting_and_waiting_slots() {
             &running_slots,
             tight,
             default_limits(),
-            now,
         ),
         vec![(1, repo("beta"))]
     );

@@ -2,6 +2,7 @@ pub mod auth;
 pub mod http;
 pub mod known_jobs;
 pub mod model;
+pub mod poll_schedule;
 pub mod poller;
 pub mod queued_demand;
 pub mod rate_limit;

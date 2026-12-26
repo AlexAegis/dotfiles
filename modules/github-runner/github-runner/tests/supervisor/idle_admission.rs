@@ -1,4 +1,5 @@
 use std::{
+    collections::BTreeMap,
     path::{Path, PathBuf},
     sync::{
         Arc,
@@ -283,7 +284,7 @@ fn should_not_count_a_job_whose_slot_starts_as_waiting() {
     sup.step(&sigterm, &drain);
     assert!(
         sup.slots()[0]
-            .counts_against_queued_demand(clock.now(), Duration::ZERO)
+            .counts_against_queued_demand(&BTreeMap::new(), Duration::ZERO)
             .is_some()
     );
     let wait = status(&status_path);
