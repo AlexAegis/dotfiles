@@ -148,11 +148,24 @@ check 'entry with a change and an old file time kept' [ -d "$drive/first" ]
 check 'temporary file with a change and an old file time kept' \
 	[ -e "$drive/tmp/copy with an old time" ]
 
+new_drive && mkdir "$drive/stale" || exit 1
+expect_all_unchanged
+make_stub mkdir <<STUB
+[ ! -e "$drive/stale" ] || exit 1
+exec $(command -v mkdir) "\$@"
+STUB
+check 'frees space before creating tmp' keep_room_exits 0
+check 'unused folder deleted before tmp exists' is_missing "$drive/stale"
+check 'tmp created after cleanup' [ -d "$drive/tmp" ]
+rm -- "$stubs/mkdir" || exit 1
+
 new_drive || exit 1
-mkdir -p "$drive/deep/a/b" "$drive/unused/a/b" "$drive/tmp/unused" || exit 1
+mkdir -p "$drive/deep/a/b" "$drive/locked/inner" "$drive/unused/a/b" "$drive/tmp/unused" || exit 1
 : >"$drive/deep/a/b/file" && : >"$drive/deep/old" &&
-	: >"$drive/tmp/.unused" || exit 1
-touch -d "@$(find "$drive" -printf '%C@\n' | sort -n | tail -n 1)" "$limit" ||
+	: >"$drive/tmp/.unused" &&
+	ln "$drive/deep/a/b/file" "$drive/locked/inner/file" || exit 1
+chmod 000 "$drive/locked/inner" || exit 1
+touch -d "@$(find "$drive" -printf '%C@\n' -path "$drive/locked/inner" -prune | sort -n | tail -n 1)" "$limit" ||
 	exit 1
 until [ "$(find "$drive/deep/a/b/file" -cnewer "$limit")" ]; do
 	touch "$drive/deep/a/b/file" "$drive/tmp/changed" || exit 1
@@ -160,6 +173,8 @@ done
 check 'succeeds with one unused folder' keep_room_exits 0
 check 'folder with a change deep inside kept completely' \
 	[ -e "$drive/deep/a/b/file" -a -e "$drive/deep/old" ]
+chmod u+rwx "$drive/locked/inner" || exit 1
+check 'recent file inside a locked folder kept' [ -e "$drive/locked/inner/file" ]
 check 'unused folder deleted' is_missing "$drive/unused"
 check 'only the changed temporary file kept' \
 	[ "$(names_in "$drive/tmp")" = 'changed ' ]
@@ -249,9 +264,23 @@ check 'second line of a name not used as a path' [ -d "$start_folder/line" ]
 rmdir "$drive/with${newline}line" || exit 1
 start_folder=/
 
+mkdir "$drive/partial" || exit 1
+make_stub find <<STUB
+if [ "\$1" = "$drive" ]; then
+	printf '%s\n' "$drive/partial"
+	exit 1
+fi
+exec $(command -v find) "\$@"
+STUB
+check 'succeeds with a partial list of old entries' keep_room_exits 0
+check 'entry from a failed search kept' [ -d "$drive/partial" ]
+
 mkdir "$drive/one" "$drive/two" || exit 1
 make_stub find <<STUB
-case "\$*" in *-quit*) exit 126 ;; esac
+case "\$*" in
+	"$drive/one "*-quit*) exit 1 ;;
+	"$drive/two "*-quit*) exit 126 ;;
+esac
 exec $(command -v find) "\$@"
 STUB
 check 'succeeds without the change times inside' keep_room_exits 0

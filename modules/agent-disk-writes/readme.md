@@ -34,7 +34,9 @@ Each minute, `agent-disk-writes.service` does this as `agent`:
 - Deletes each other entry of the drive, and each entry of `tmp`, that had no
   change for 3 hours, also inside it. It keeps an entry in which a process of
   `agent` runs, has its working folder or has a file open, and a name with a
-  line break.
+  line break. To check for recent changes, it restores read and search access
+  for the owner of an old directory when needed. If the check fails, the entry
+  stays.
 - Creates `has-room` while all of these are true, else deletes it:
   - 8 GiB of the drive are free, and 1 GiB more for each folder of the last 15
     minutes.

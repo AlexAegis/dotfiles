@@ -26,16 +26,19 @@ delete_unused() {
 		case $used in
 			*"$newline$entry$newline"* | *"$newline$entry/"*) continue ;;
 		esac
-		changed=$(find "$entry" -cmin -180 -print -quit 2>/dev/null)
-		[ "$?" -gt 1 ] || [ "$changed" ] || delete "$entry"
+		changed=$(find "$entry" -xdev -cmin -180 -print -quit -o \
+			-type d ! -perm -500 -exec chmod u+rx {} \; 2>/dev/null) || continue
+		[ "$changed" ] || delete "$entry"
 	done
 }
 
 [ "$(findmnt -f -n -o SOURCE --mountpoint "$drive")" = /dev/zram0 ] || exit 0
 
-old=$(find "$drive" "$drive/tmp" -mindepth 1 -maxdepth 1 -cmin +180 \
+set -- "$drive"
+[ ! -d "$drive/tmp" ] || set -- "$@" "$drive/tmp"
+old=$(find "$@" -mindepth 1 -maxdepth 1 -cmin +180 \
 	! -path "$drive/tmp" ! -path "$drive/.cargo" ! -name "*$newline*" \
-	2>/dev/null)
+	2>/dev/null) || old=
 [ -z "$old" ] || printf '%s\n' "$old" | delete_unused
 
 mkdir -p "$drive/tmp" "$drive/.cargo" || exit 1
