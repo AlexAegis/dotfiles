@@ -1,0 +1,2 @@
+# shellcheck shell=sh
+! pacman -Q cmake ninja >/dev/null 2>&1

@@ -1,0 +1,6 @@
+xdg ? [ "$linux" ]
+sys ? [ "$linux" ]
+cuda ? [ "$linux" ]
+gcc ? [ "$linux" ]
+git ? [ "$linux" ]
+ssl ? [ "$linux" ]

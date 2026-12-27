@@ -1,0 +1,38 @@
+# shellcheck shell=sh
+data_home=${XDG_DATA_HOME:-}
+nl=$(printf '\nX')
+nl=${nl%X}
+case "$data_home" in
+	*"$nl"* | '' | [!/]* | *//*) exit 2 ;;
+esac
+if printf '%s\n' "$data_home" | LC_ALL=C grep -q '[[:cntrl:]]'; then
+	exit 2
+fi
+while [ "$data_home" != / ]; do
+	case "$data_home" in
+		*/) data_home=${data_home%/} ;;
+		*) break ;;
+	esac
+done
+case "$data_home" in
+	'' | / | */. | */./* | */.. | */../*) exit 2 ;;
+esac
+
+data_root="$data_home/llama-cpp"
+bin_dir="$data_root/bin"
+staged="$bin_dir/llama-server"
+target=/usr/local/bin/llama-server
+
+for p in "$data_home" "$data_root" "$bin_dir" "$staged"; do
+	[ ! -L "$p" ] || exit 2
+done
+[ -f "$staged" ] && [ -x "$staged" ] || exit 1
+if [ -L "$target" ] || [ ! -s "$target" ] ||
+	[ "$(stat -c '%U:%G %a' "$target" 2>/dev/null)" != 'root:root 755' ]; then
+	exit 0
+fi
+if [ "$(id -u)" -eq 0 ] && [ -n "${SUDO_USER:-}" ]; then
+	! { runuser -u "$SUDO_USER" -- cat -- "$staged" 2>/dev/null | cmp -s - "$target" 2>/dev/null; }
+else
+	! cmp -s "$staged" "$target" 2>/dev/null
+fi
