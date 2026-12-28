@@ -322,12 +322,19 @@ Input:
 - `origin` has to name one GitHub repository, for the fetch and for the push.
   GitHub is asked whether this repository is private, so another push address
   would send the tag to a repository that nobody checked.
+- `-C <dir>` enters the target directory before disabling hooks and reading Git
+  state, so callers outside the repository need no `cd`.
 - No Git hook runs, neither from `core.hooksPath` nor from a `hook.<name>`
   setting. A hook file of the checkout can be uncommitted, and it would run with
   the access of the release. A `pre-push` hook that fails would leave a
   published version without its tag. The full check of the release commit
   replaces these hooks. `aegis-full-check` clears the Git variables that turn
   them off, so a check can test its own hooks.
+- Tag creation reads `user.name` and `user.email` from the repository's Git
+  configuration. Signing settings (`user.signingKey`, `gpg.format`,
+  `gpg.program`, `gpg.ssh.program` and `tag.gpgSign`) come only from global and
+  system configuration, so a clone's local `.git/config` cannot inject a signing
+  program.
 - A shallow clone is refused: its oldest commit looks like the first commit of
   the repository, so a later commit could be released without a comparison of
   its version. For the same reason, a failed Git call ends the release and never

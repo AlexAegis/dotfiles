@@ -2,7 +2,7 @@
 
 : "${aegis_forgejo_library_dir:?}" "${publish_token:=}"
 : "${aegis_forgejo_release_network_seconds:?}"
-: "${subcommand:=release}"
+: "${subcommand:=release}" "${target_dir:=}"
 
 release_step='read the settings'
 release_dir=
@@ -19,6 +19,62 @@ print_release_failure() {
 release_fail() {
 	print_release_failure "$1"
 	exit 1
+}
+
+enter_target_dir() {
+	[ -n "$target_dir" ] || return 0
+	cd_target=$target_dir
+	[ "$cd_target" != - ] || cd_target=./-
+	if [ ! -d "$cd_target" ] || ! CDPATH='' cd -- "$cd_target" 2>/dev/null; then
+		client_fail "cannot enter $target_dir"
+	fi
+}
+
+copy_nonlocal_signing_config() {
+	python3 -I - "$1" <<'EOF'
+import subprocess, sys
+
+tag_dir = sys.argv[1]
+proc = subprocess.run(
+    ["git", "config", "--show-scope", "--includes", "--null", "--list"],
+    capture_output=True,
+)
+if proc.returncode != 0:
+    sys.stderr.buffer.write(proc.stderr)
+    sys.exit(proc.returncode)
+
+keys = {
+    b"user.signingkey": "user.signingKey",
+    b"gpg.format": "gpg.format",
+    b"gpg.program": "gpg.program",
+    b"gpg.ssh.program": "gpg.ssh.program",
+    b"tag.gpgsign": "tag.gpgSign",
+}
+selected = {}
+parts = proc.stdout.split(b"\0")
+for i in range(0, len(parts) - 1, 2):
+    scope, entry = parts[i], parts[i + 1]
+    if scope not in (b"system", b"global"):
+        continue
+    if b"\n" in entry:
+        raw_key, value = entry.split(b"\n", 1)
+    elif entry == b"tag.gpgsign":
+        raw_key, value = entry, b"true"
+    else:
+        continue
+    name = keys.get(raw_key)
+    if name is not None:
+        selected[name] = value
+
+for name, value in selected.items():
+    res = subprocess.run(
+        ["git", "-C", tag_dir, "config", name, value],
+        capture_output=True,
+    )
+    if res.returncode != 0:
+        sys.stderr.buffer.write(res.stderr)
+        sys.exit(res.returncode)
+EOF
 }
 
 finish_release() {

@@ -137,28 +137,28 @@ because `instance.local.env` is outside the module.
 All `aegis-forgejo` commands require root. `aegis-forgejo-client` and
 `aegis-forgejo-health` run as an unprivileged user.
 
-| Command                                     | Action                                                                                        | Exits 1 when                                                                                       |
-| ------------------------------------------- | --------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
-| `aegis-forgejo configure`                   | Runs the configuration steps below in order, stopping on first failure                        | Template or example file is missing, or any step fails                                             |
-| `aegis-forgejo configure --check`           | Read-only check of `instance.env`, rendered `app.ini` and secret files                        | `instance.env` or `app.ini` is missing or outdated, or any secret file is missing or empty         |
-| `aegis-forgejo service`                     | Reloads units, starts or restarts `forgejo.service`, waits up to 2 minutes and enables timers | `configure --check` fails, `/api/healthz` times out or enabling a unit fails                       |
-| `aegis-forgejo setup [--no-prompt]`         | Creates missing admin user, credentials, private orgs, release account and optional password  | `configure --check` fails, `/api/healthz` times out, a check is `unknown` or creation fails        |
-| `aegis-forgejo token <publish\|read>`       | Generates a personal access token (`write:package` or `read:package`) on stdout               | Configuration or admin account is invalid, or token generation fails                               |
-| `aegis-forgejo password`                    | Prompts twice without echo at a terminal and updates the admin password through the admin API | Stdin is not a terminal, entries differ or are empty, API credential is invalid or request fails   |
-| `aegis-forgejo status`                      | Read-only check printing `valid`, `invalid`, `not set` or `unknown` for each managed item     | Any item is not `valid`                                                                            |
-| `aegis-forgejo backup`                      | Starts `aegis-forgejo-backup.service` and prints its log until it ends                        | Backup unit fails                                                                                  |
-| `aegis-forgejo restore <archive>`           | Validates archive, extracts beside targets, swaps directories, configures and starts services | Archive fails validation, target is a mount point or any restore step fails                        |
-| `aegis-forgejo restore --verify <archive>`  | Extracts archive into a temporary directory under `BACKUP_DIR` and checks DB, blobs and repos | Validation fails, `BACKUP_DIR` is unset or DB, package checksum or `git fsck` fails                |
-| `aegis-forgejo mirror-sync`                 | Starts `aegis-forgejo-mirror-sync.service` and prints its log until it ends                   | A credential file is missing or the unit fails (see [GitHub Mirrors](#github-mirrors))             |
-| `aegis-forgejo mirror-sync --only <name>`   | Creates or checks the mirror of one GitHub repository without the unit                        | The repository is not owned by the token's account or its mirror has a fault                       |
-| `aegis-forgejo export <directory>`          | Exports all npm and cargo package files of `PACKAGE_OWNER` with `manifest.json`               | `ADMIN_NAME`, `PACKAGE_OWNER` or API credential is invalid, or download/checksum fails             |
-| `aegis-forgejo-client apply [--auto-login]` | Writes `environment.d/60-aegis-forgejo.conf`, scoped npm registry and optional missing tokens | `instance.env` is invalid, guard trips, `npmrc` is a symlink or auto-login token minting fails     |
-| `aegis-forgejo-client login`                | Reads a token on stdin and configures `cargo login` and `0600` npm `_authToken`               | Required keys or `60-aegis-forgejo.conf` are missing/outdated, token is invalid or login fails     |
-| `aegis-forgejo-client remove`               | Deletes `60-aegis-forgejo.conf` and managed npm scope lines, keeping user tokens              | `NPM_CONFIG_USERCONFIG` guard trips or `npmrc` is a symlink                                        |
-| `aegis-forgejo-client check`                | Checks `environment.d`, `npm`, `pnpm`, `bun` and `cargo` registry resolution                  | Environment file or any installed package manager resolves to the wrong URL                        |
-| `aegis-forgejo-client release`              | Publishes the packages of the current repository (see [Releases](#releases))                  | Another user than `RELEASE_USER` runs it, or a step refuses or fails                               |
-| `aegis-forgejo-client next-version`         | Raises the version of the crates (see [Next Version Of Crates](#next-version-of-crates))      | No crate changed since the last release, or a step refuses or fails                                |
-| `aegis-forgejo-health [--notify]`           | Checks `forgejo.service`, the route and 36-hour stamp freshness (`--notify` alerts desktop)   | Service is inactive, the route fails, unit list is missing or a stamp is missing, invalid or old   |
+| Command                                                | Action                                                                                        | Exits 1 when                                                                                       |
+| ------------------------------------------------------ | --------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| `aegis-forgejo configure`                              | Runs the configuration steps below in order, stopping on first failure                        | Template or example file is missing, or any step fails                                             |
+| `aegis-forgejo configure --check`                      | Read-only check of `instance.env`, rendered `app.ini` and secret files                        | `instance.env` or `app.ini` is missing or outdated, or any secret file is missing or empty         |
+| `aegis-forgejo service`                                | Reloads units, starts or restarts `forgejo.service`, waits up to 2 minutes and enables timers | `configure --check` fails, `/api/healthz` times out or enabling a unit fails                       |
+| `aegis-forgejo setup [--no-prompt]`                    | Creates missing admin user, credentials, private orgs, release account and optional password  | `configure --check` fails, `/api/healthz` times out, a check is `unknown` or creation fails        |
+| `aegis-forgejo token <publish\|read>`                  | Generates a personal access token (`write:package` or `read:package`) on stdout               | Configuration or admin account is invalid, or token generation fails                               |
+| `aegis-forgejo password`                               | Prompts twice without echo at a terminal and updates the admin password through the admin API | Stdin is not a terminal, entries differ or are empty, API credential is invalid or request fails   |
+| `aegis-forgejo status`                                 | Read-only check printing `valid`, `invalid`, `not set` or `unknown` for each managed item     | Any item is not `valid`                                                                            |
+| `aegis-forgejo backup`                                 | Starts `aegis-forgejo-backup.service` and prints its log until it ends                        | Backup unit fails                                                                                  |
+| `aegis-forgejo restore <archive>`                      | Validates archive, extracts beside targets, swaps directories, configures and starts services | Archive fails validation, target is a mount point or any restore step fails                        |
+| `aegis-forgejo restore --verify <archive>`             | Extracts archive into a temporary directory under `BACKUP_DIR` and checks DB, blobs and repos | Validation fails, `BACKUP_DIR` is unset or DB, package checksum or `git fsck` fails                |
+| `aegis-forgejo mirror-sync`                            | Starts `aegis-forgejo-mirror-sync.service` and prints its log until it ends                   | A credential file is missing or the unit fails (see [GitHub Mirrors](#github-mirrors))             |
+| `aegis-forgejo mirror-sync --only <name>`              | Creates or checks the mirror of one GitHub repository without the unit                        | The repository is not owned by the token's account or its mirror has a fault                       |
+| `aegis-forgejo export <directory>`                     | Exports all npm and cargo package files of `PACKAGE_OWNER` with `manifest.json`               | `ADMIN_NAME`, `PACKAGE_OWNER` or API credential is invalid, or download/checksum fails             |
+| `aegis-forgejo-client apply [--auto-login]`            | Writes `environment.d/60-aegis-forgejo.conf`, scoped npm registry and optional missing tokens | `instance.env` is invalid, guard trips, `npmrc` is a symlink or auto-login token minting fails     |
+| `aegis-forgejo-client login`                           | Reads a token on stdin and configures `cargo login` and `0600` npm `_authToken`               | Required keys or `60-aegis-forgejo.conf` are missing/outdated, token is invalid or login fails     |
+| `aegis-forgejo-client remove`                          | Deletes `60-aegis-forgejo.conf` and managed npm scope lines, keeping user tokens              | `NPM_CONFIG_USERCONFIG` guard trips or `npmrc` is a symlink                                        |
+| `aegis-forgejo-client check`                           | Checks `environment.d`, `npm`, `pnpm`, `bun` and `cargo` registry resolution                  | Environment file or any installed package manager resolves to the wrong URL                        |
+| `aegis-forgejo-client release [-C <dir>]`              | Publishes the packages of the repository (see [Releases](#releases))                          | Another user than `RELEASE_USER` runs it, or a step refuses or fails                               |
+| `aegis-forgejo-client next-version [-C <dir>] [<ver>]` | Raises the version of the crates (see [Next Version Of Crates](#next-version-of-crates))      | No crate changed since the last release, or a step refuses or fails                                |
+| `aegis-forgejo-health [--notify]`                      | Checks `forgejo.service`, the route and 36-hour stamp freshness (`--notify` alerts desktop)   | Service is inactive, the route fails, unit list is missing or a stamp is missing, invalid or old   |
 
 Exit status 2 reports a usage error. When `instance.env` is invalid, `status`
 reports `unknown` for dependent items (`app.ini`, `hosts entry`, `route`,
@@ -349,9 +349,10 @@ does not have.
 
 ## Releases
 
-`aegis-forgejo-client release` publishes the version on the default branch of
-`origin` when the registry does not have it. It works in any folder of the
-repository. [guide.md](guide.md) describes the setup of a repository.
+`aegis-forgejo-client release [-C <dir>]` publishes the version on the default
+branch of `origin` when the registry does not have it. It works in any folder of
+the repository, or from outside it with `-C <dir>`. [guide.md](guide.md)
+describes the setup of a repository.
 
 Steps:
 
@@ -409,10 +410,11 @@ Steps:
 
 ### Next Version Of Crates
 
-`aegis-forgejo-client next-version` prepares the release commit of a repository
-with crates. npm packages have the version tool of their repository. It works in
-any folder of a worktree, for each user and without the publish token. cargo
-reads the registry with its own login and the proxy settings of the caller.
+`aegis-forgejo-client next-version [-C <dir>] [<version>]` prepares the release
+commit of a repository with crates. npm packages have the version tool of their
+repository. It works in any folder of a worktree, or from outside it with
+`-C <dir>`, for each user and without the publish token. cargo reads the
+registry with its own login and the proxy settings of the caller.
 
 Steps:
 

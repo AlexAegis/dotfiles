@@ -8,7 +8,7 @@
 : "${publish_token:=}"
 : "${release_commit:=}" "${release_dir:=}" "${release_folder:=}"
 : "${release_step:=}" "${tool_dir:=}" "${version:=}"
-: "${compared_manifest:=}"
+: "${compared_manifest:=}" "${next_version_arg:=}"
 
 run_cargo_tool() {
 	cargo_folder=$1
@@ -157,6 +157,7 @@ read_raised_packages() {
 }
 
 cmd_next_version() {
+	enter_target_dir
 	start_release_command
 	check_release_settings
 	make_release_folder
@@ -172,8 +173,8 @@ cmd_next_version() {
 	if origin_url=$(git remote get-url origin 2>/dev/null); then
 		git -C "$tool_dir" config remote.origin.url "$origin_url"
 	fi
-	if [ "$#" -eq 1 ]; then
-		set_crate_versions "$tool_dir/$current_folder" "$1"
+	if [ -n "$next_version_arg" ]; then
+		set_crate_versions "$tool_dir/$current_folder" "$next_version_arg"
 		read_raised_packages
 	fi
 	update_crate_versions "$head_commit"

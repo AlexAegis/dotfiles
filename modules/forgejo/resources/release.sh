@@ -9,6 +9,7 @@
 : "${instance_url:=}" "${package_owner:=}" "${npm_scope:=}" "${npm_url:=}"
 : "${cargo_registry:=}" "${cargo_env:=}" "${cargo_index_url:=}"
 : "${loaded_url:=}" "${loaded_index:=}" "${aegis_forgejo_newline:?}"
+: "${release_after_merge:=0}"
 
 publish_token_file=$aegis_forgejo_release_publish_dir/token
 
@@ -285,12 +286,13 @@ push_tag() {
 	release_step='push the tag'
 	tag_dir=$release_dir/tag
 	make_private_repository "$tag_dir"
-	for tag_setting in user.name user.email user.signingKey gpg.format \
-		gpg.program gpg.ssh.program tag.gpgSign; do
+	for tag_setting in user.name user.email; do
 		if tag_setting_value=$(git config --get "$tag_setting"); then
 			git -C "$tag_dir" config "$tag_setting" "$tag_setting_value"
 		fi
 	done
+	copy_nonlocal_signing_config "$tag_dir" ||
+		release_fail 'cannot read signing configuration'
 	run_quiet "$aegis_forgejo_release_network_seconds" \
 		git -C "$tag_dir" tag -a -m "Release $version" "$tag" \
 		"$release_commit"
@@ -331,17 +333,18 @@ start_release_command() {
 }
 
 cmd_release() {
-	[ "${1:-}" != --after-merge ] || [ -e "$aegis_forgejo_instance_file" ] ||
+	[ "$release_after_merge" -eq 0 ] || [ -e "$aegis_forgejo_instance_file" ] ||
 		return 0
 	aegis_forgejo_load_instance_keys RELEASE_USER || exit 1
 	if ! is_release_user; then
-		[ "${1:-}" != --after-merge ] || return 0
+		[ "$release_after_merge" -eq 0 ] || return 0
 		[ -n "$release_user" ] || client_fail \
 			"$aegis_forgejo_instance_local_file: RELEASE_USER is not set"
 		client_fail "only $release_user releases packages on this machine"
 	fi
+	enter_target_dir
 	start_release_command
-	if [ "${1:-}" = --after-merge ]; then
+	if [ "$release_after_merge" -eq 1 ]; then
 		[ "$(git rev-parse --path-format=absolute --git-dir)" = \
 			"$(git rev-parse --path-format=absolute --git-common-dir)" ] ||
 			return 0

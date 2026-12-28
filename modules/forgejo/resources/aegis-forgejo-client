@@ -16,8 +16,8 @@ fail_usage() {
 		'       aegis-forgejo-client login' \
 		'       aegis-forgejo-client remove' \
 		'       aegis-forgejo-client check' \
-		'       aegis-forgejo-client next-version [<version>]' \
-		'       aegis-forgejo-client release [--after-merge]' >&2
+		'       aegis-forgejo-client next-version [-C <dir>] [<version>]' \
+		'       aegis-forgejo-client release [-C <dir>] [--after-merge]' >&2
 	exit 2
 }
 
@@ -39,14 +39,30 @@ case $subcommand in
 	login | remove | check)
 		[ "$#" -eq 0 ] || fail_usage
 		;;
-	next-version)
-		case $#:${1:-} in
-			0: | 1:[0-9]*) ;;
-			*) fail_usage ;;
-		esac
-		;;
-	release)
-		[ "$#" -eq 0 ] || [ "$*" = --after-merge ] || fail_usage
+	next-version | release)
+		target_dir=
+		release_after_merge=0
+		next_version_arg=
+		while [ "$#" -gt 0 ]; do
+			case $1 in
+				-C)
+					[ "$#" -ge 2 ] && [ -z "$target_dir" ] && [ -n "$2" ] && [ -z "$next_version_arg" ] || fail_usage
+					target_dir=$2
+					shift 2
+					;;
+				--after-merge)
+					[ "$subcommand" = release ] && [ "$release_after_merge" -eq 0 ] || fail_usage
+					release_after_merge=1
+					shift
+					;;
+				[0-9]*)
+					[ "$subcommand" = next-version ] && [ -z "$next_version_arg" ] || fail_usage
+					next_version_arg=$1
+					shift
+					;;
+				*) fail_usage ;;
+			esac
+		done
 		;;
 	*) fail_usage ;;
 esac
@@ -398,6 +414,6 @@ case $subcommand in
 	login) cmd_login ;;
 	remove) cmd_remove ;;
 	check) cmd_check ;;
-	next-version) cmd_next_version "$@" ;;
-	release) cmd_release "$@" ;;
+	next-version) cmd_next_version ;;
+	release) cmd_release ;;
 esac

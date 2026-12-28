@@ -32,8 +32,9 @@ The addresses below are the defaults of the module. The
    in its message, such as `feat!:`. The tool does not find all of them in the
    code.
    - npm packages: `bun run release`
-   - crates: `aegis-forgejo-client next-version`. It also packs the crates, so a
-     crate that cannot be published fails here.
+   - crates: `aegis-forgejo-client next-version` (pass `-C <dir>` from outside
+     the worktree). It also packs the crates, so a crate that cannot be
+     published fails here.
 3. Commit the result as the last commit of the branch:
    `chore(release): <version>`. After a rebase or a new commit behind it, remove
    this commit and start again at step 2.
@@ -41,7 +42,8 @@ The addresses below are the defaults of the module. The
 5. Update the main clone: `git pull --ff-only`. The hook releases the version.
    No other Git hook of the clone runs during the release. The full check of the
    release commit replaces them.
-6. Run `aegis-forgejo-client release` in the repository. It exits 0 when the
+6. Run `aegis-forgejo-client release` in the repository, or
+   `aegis-forgejo-client release -C <dir>` from outside it. It exits 0 when the
    version is published and tagged, and otherwise releases it. This step finds a
    failed hook, because Git ignores the exit status of `post-merge`.
 
