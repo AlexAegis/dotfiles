@@ -366,10 +366,12 @@ guest is quiet. On a terminal, `curl` and `qemu-img` also show their progress.
 - Stages temporary files under `/var/lib/aegis-runner/.build-stage.*` on disk
   (not `/tmp` tmpfs) and runs `passt --runas aegis-runner-vm` so staging-VM
   egress stays under `firewall.nft`.
-- Installs Git from `ppa:git-core/ppa` in the guest and fails the build when
-  its version is below 2.56.
-- Replaces the uutils coreutils of the guest with the GNU ones and fails the
-  build when `timeout --version` does not name them.
+- Installs Git from `ppa:git-core/ppa` in the guest and fails the build if its
+  version is below 2.56.
+- Installs GNU Stow in the guest and fails the build if `stow --version` does
+  not report GNU Stow.
+- Replaces Ubuntu's uutils coreutils with GNU coreutils and fails the build if
+  `timeout --version` does not report GNU coreutils.
 - Replaces `base.qcow2` atomically only after QEMU exits `0` and the guest
   serial console emits `AEGIS_PROVISION_OK`.
 

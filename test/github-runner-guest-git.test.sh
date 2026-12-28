@@ -26,7 +26,15 @@ ppa_line=$(line_of 'add-apt-repository -y -n ppa:git-core/ppa' "$provision")
 gh_fi_line=$(awk '/if ! apt-cache show gh/ { s=1 } s && /^fi$/ { print NR; exit }' "$provision")
 upd_line=$(awk -v after="${gh_fi_line:-0}" 'NR > after && /^apt-get update -qq$/ { print NR; exit }' "$provision")
 git_pkg_line=$(awk -v after="${upd_line:-0}" 'NR > after && /^[[:space:]]*git[[:space:]]*\\?$/ { print NR; exit }' "$provision")
+stow_pkg_line=$(awk -v after="${upd_line:-0}" '
+	NR > after && /^apt-get install -y -qq --no-install-recommends \\$/ { inside = 1; next }
+	inside {
+		if (/^[[:space:]]*stow[[:space:]]*\\?$/) { print NR; exit }
+		if (!/\\$/) { inside = 0 }
+	}
+' "$provision")
 ver_line=$(awk '/^git_ver=/ { print NR; exit }' "$provision")
+stow_ver_line=$(line_of '^stow_ver=' "$provision")
 coreutils_pkg_line=$(line_of '^[[:space:]]*coreutils-from-gnu coreutils-from-uutils-$' "$provision")
 coreutils_ver_line=$(line_of '^coreutils_ver=' "$provision")
 
@@ -42,6 +50,13 @@ if [ -n "$ver_line" ] && [ "$git_pkg_line" -lt "$ver_line" ] &&
 	pass "provision-guest writes AEGIS_STAGE milestones to the serial console and checks Git after its install"
 else
 	fail "provision-guest missing AEGIS_STAGE milestones or checks Git before its install"
+fi
+
+if [ -n "$upd_line" ] && [ -n "$stow_pkg_line" ] && [ -n "$stow_ver_line" ] &&
+	[ "$upd_line" -lt "$stow_pkg_line" ] && [ "$stow_pkg_line" -lt "$stow_ver_line" ]; then
+	pass "provision-guest installs GNU Stow after apt-get update and checks it after the install"
+else
+	fail "provision-guest does not install GNU Stow or checks it before the install"
 fi
 
 if [ -n "$upd_line" ] && [ -n "$coreutils_pkg_line" ] && [ -n "$coreutils_ver_line" ] &&
@@ -61,11 +76,15 @@ cat <<'EOF' >"$bin/git"
 #!/bin/sh
 [ -z "${TEST_VERSION:-}" ] || printf 'git version %s\n' "$TEST_VERSION"
 EOF
+cat <<'EOF' >"$bin/stow"
+#!/bin/sh
+[ -z "${TEST_VERSION:-}" ] || printf '%s\nSecond line\n' "$TEST_VERSION"
+EOF
 cat <<'EOF' >"$bin/timeout"
 #!/bin/sh
 [ -z "${TEST_VERSION:-}" ] || printf '%s\nSecond line\n' "$TEST_VERSION"
 EOF
-chmod +x "$bin/git" "$bin/timeout" || exit 1
+chmod +x "$bin/git" "$bin/stow" "$bin/timeout" || exit 1
 if dpkg_path=$(command -v dpkg); then
 	compare_with=dpkg
 	ln -s "$dpkg_path" "$bin/dpkg" || exit 1
@@ -84,7 +103,7 @@ write_check() {
 		index($0, first) == 1 { inside = 1 }
 		inside { block = block $0 "\n" }
 		inside && index($0, last) == 1 { printf "%s", block; exit }
-	' "$provision" | sed -e 's|/usr/bin/git |git |g' -e 's|/usr/bin/timeout |timeout |g' >"$tmp/block.sh"
+	' "$provision" | sed -e 's|/usr/bin/git |git |g' -e 's|/usr/bin/stow |stow |g' -e 's|/usr/bin/timeout |timeout |g' >"$tmp/block.sh"
 	if grep -F / "$tmp/block.sh"; then
 		printf 'FAIL: the check from %s names a path without a stand-in\n' "$1"
 		exit 1
@@ -120,6 +139,12 @@ check_case "Git ($compare_with)" 2.53.0 1 'AEGIS_STAGE: failed: expected Git >= 
 check_case "Git ($compare_with)" '' 1 'AEGIS_STAGE: failed: expected Git >= 2.56, got unknown'
 check_case "Git ($compare_with)" 2.56.1 0 'AEGIS_STAGE: verified Git 2.56.1'
 check_case "Git ($compare_with)" 2.100.0 0 'AEGIS_STAGE: verified Git 2.100.0'
+
+write_check 'stow_ver=' "log_stage \"verified \$stow_ver"
+check_case stow 'other stow 1.0' 1 \
+	'AEGIS_STAGE: failed: expected GNU Stow, got other stow 1.0'
+check_case stow '' 1 'AEGIS_STAGE: failed: expected GNU Stow, got unknown'
+check_case stow 'stow (GNU Stow) version 2.4.1' 0 'AEGIS_STAGE: verified stow (GNU Stow) version 2.4.1'
 
 write_check 'coreutils_ver=' "log_stage \"verified \$coreutils_ver"
 check_case coreutils 'timeout (uutils coreutils) 0.8.0' 1 \

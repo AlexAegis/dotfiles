@@ -83,6 +83,7 @@ apt-get install -y -qq --no-install-recommends \
 	zstd \
 	cloud-guest-utils \
 	bubblewrap \
+	stow \
 	build-essential \
 	pkg-config \
 	mold \
@@ -97,6 +98,17 @@ if [ -z "$git_ver" ] || ! dpkg --compare-versions "$git_ver" ge 2.56; then
 	exit 1
 fi
 log_stage "verified Git $git_ver"
+
+stow_ver=$(/usr/bin/stow --version | sed -n 1p)
+case "$stow_ver" in
+	*'GNU Stow'*) ;;
+	*)
+		log_stage "failed: expected GNU Stow, got ${stow_ver:-unknown}"
+		printf 'provision-guest: expected GNU Stow, got %s\n' "${stow_ver:-unknown}" >&2
+		exit 1
+		;;
+esac
+log_stage "verified $stow_ver"
 
 apt-get install -y -qq --allow-remove-essential \
 	coreutils-from-gnu coreutils-from-uutils-
