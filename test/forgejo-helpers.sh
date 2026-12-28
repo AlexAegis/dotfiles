@@ -29,6 +29,14 @@ while IFS= read -r git_var; do
 done <"$scratch/git-vars"
 unset GIT_CEILING_DIRECTORIES GIT_AUTHOR_NAME GIT_AUTHOR_EMAIL \
 	GIT_AUTHOR_DATE GIT_COMMITTER_NAME GIT_COMMITTER_EMAIL GIT_COMMITTER_DATE
+python3 -I -c 'import os, re
+for name in os.environ:
+    if re.fullmatch(r"(?:CARGO_REGISTRIES_|AEGIS_FORGEJO_(?!TEST_))[A-Za-z0-9_]*", name):
+        print(name)' >"$scratch/registry-vars" || exit 1
+while IFS= read -r registry_var; do
+	[ -n "$registry_var" ] || continue
+	unset "$registry_var"
+done <"$scratch/registry-vars"
 mkdir -p "$scratch/git-home" "$scratch/git-config" || exit 1
 
 run_isolated_git() {
