@@ -35,7 +35,8 @@ start_registry_at() {
 	registry=$host/$1
 	mkdir -p "$registry" || exit 1
 	mkfifo "$registry/port" || exit 1
-	python3 -I "$repo_root/test/forgejo-registry-stub.py" "$registry" \
+	env --default-signal=TERM python3 -I \
+		"$repo_root/test/forgejo-registry-stub.py" "$registry" \
 		"$token_file" "$2" >"$registry/port" &
 	registry_pids="$registry_pids $!"
 	registry_port=
@@ -124,7 +125,7 @@ make_release_host() {
 write_user_launcher() {
 	cat >"$host/as-user" <<EOF || exit 1
 #!/bin/sh
-exec env "PATH=$host_bin:\$PATH" "HOME=$user_home" \\
+exec env --default-signal=HUP,INT,TERM "PATH=$host_bin:\$PATH" "HOME=$user_home" \\
 	"XDG_CONFIG_HOME=$user_xdg" "XDG_CACHE_HOME=$host/cache" \\
 	"BUN_INSTALL_CACHE_DIR=$host/cache/bun" "TMPDIR=$host/tmp" \\
 	"NPM_CONFIG_USERCONFIG=$user_npmrc" "NPM_CONFIG_CACHE=$host/cache/npm" \\

@@ -19,10 +19,7 @@ EOF
 start_release() {
 	(
 		CDPATH='' cd -- "$clone" || exit 1
-		exec python3 -I -c 'if True:
-			import os, signal, sys
-			signal.signal(signal.SIGINT, signal.SIG_DFL)
-			os.execv(sys.argv[1], sys.argv[1:])' "$host/as-user" \
+		exec "$host/as-user" \
 			AEGIS_FORGEJO_TEST_RELEASE_LOCK_WAIT_SECONDS=120 \
 			AEGIS_FORGEJO_TEST_RELEASE_WORK_SECONDS=120 \
 			"$host_root/usr/local/bin/aegis-forgejo-client" release
@@ -123,7 +120,7 @@ EOF
 	rm -f -- "$host/stubs/check-script"
 	expect_status 0 'the left process does not keep the lock' \
 		run_release_in "$clone" AEGIS_FORGEJO_TEST_RELEASE_LOCK_WAIT_SECONDS=1
-	kill "$(cat "$host/left-process")" || exit 1
+	kill -KILL "$(cat "$host/left-process")" || exit 1
 
 	make_repository connected
 	push_release
@@ -134,7 +131,7 @@ EOF
 	expect_status 0 'the process of the connection does not keep the lock' \
 		run_release_in "$clone" AEGIS_FORGEJO_TEST_RELEASE_LOCK_WAIT_SECONDS=1
 	while read -r left_process; do
-		kill "$left_process" || exit 1
+		kill -KILL "$left_process" || exit 1
 	done <"$host/left-by-connections"
 }
 
@@ -193,9 +190,54 @@ test_time_limit() {
 	expect 'time limit: temporary files removed' no_release_files
 }
 
+test_inherited_ignored_signals() {
+	make_repository ignored-signals
+	push_release
+	expect_status 0 'registry stops when parent ignores HUP, INT and TERM' \
+		timeout -s KILL 5 env --ignore-signal=HUP,INT,TERM sh -c '
+			. "$1"
+			. "$2"
+			host=$3
+			token_file=$4
+			start_registry ignored-signals-reg
+			stop_registries
+		' "$0" "$repo_root/test/forgejo-helpers.sh" \
+		"$repo_root/test/forgejo-release-helpers.sh" "$host" "$token_file"
+
+	hold_the_check
+	(
+		CDPATH='' cd -- "$clone" || exit 1
+		exec env --ignore-signal=HUP,INT,TERM "$host/as-user" \
+			AEGIS_FORGEJO_TEST_RELEASE_LOCK_WAIT_SECONDS=10 \
+			AEGIS_FORGEJO_TEST_RELEASE_WORK_SECONDS=5 \
+			"$host_root/usr/local/bin/aegis-forgejo-client" release
+	) >"$host/ignored-signal-output" 2>&1 8>&- &
+	release_pid=$!
+	check_pid=$(timeout 10 cat "$host/check-started") || exit 1
+	kill -HUP "$release_pid" || exit 1
+	expect_status 1 'HUP ends release started under ignored HUP, INT and TERM' \
+		wait "$release_pid"
+	expect 'HUP under ignored signals ends check' process_ends "$check_pid"
+	expect 'HUP under ignored signals names step and command' test \
+		"$(grep -c 'step "full check": ended by a signal\|^Repeat with: ' \
+			"$host/ignored-signal-output")" -eq 2
+	rm -f -- "$host/stubs/check-script"
+
+	timeout -s KILL 5 env --ignore-signal=HUP,INT,TERM "$host/as-user" sh -c '
+		sleep 3 &
+		child=$!
+		kill -TERM "$child"
+		wait "$child"
+	' 2>/dev/null
+	ignored_term_status=$?
+	expect 'as-user child exits on SIGTERM under ignored parent signals' test \
+		"$ignored_term_status" -eq 143
+}
+
 make_release_host recovery
 test_two_releases_at_once
 test_signals
+test_inherited_ignored_signals
 test_lock_of_a_left_process
 test_read_only_folder_of_the_build
 test_stop_before_the_tag
