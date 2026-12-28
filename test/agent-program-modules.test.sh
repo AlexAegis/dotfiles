@@ -152,10 +152,13 @@ preset() {
 		XDG_CONFIG_HOME="$case_folder/home/.config" \
 		PATH="$tmp/stubs:$tmp/tools" DOTFILES_HOME="$root" \
 		"$pont" -nL +ai 2>/dev/null)
-	for module in $all_modules; do
+	for module in $all_modules pont-extra; do
 		check "the ai preset contains $module" "$module" \
 			"$(printf '%s\n' "$selected" | tr ' ' '\n' | grep -xF "$module")"
 	done
+	plain=$(grep -Ev '^[[:space:]]*(#|:|$)' "$root/presets/ai.preset")
+	check 'the ai preset plain entries are sorted' \
+		"$(printf '%s\n' "$plain" | LC_ALL=C sort)" "$plain"
 }
 
 new_machine() {
