@@ -43,3 +43,8 @@
 	url = git@github.com:AlexAegis/command-center.git
 	branch = master
 	ignore = all
+[submodule "modules/ambrosia"]
+	path = modules/ambrosia
+	url = git@github.com:AlexAegis/ambrosia.git
+	branch = master
+	ignore = all
