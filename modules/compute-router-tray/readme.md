@@ -6,10 +6,13 @@ opens the logs of the user `agent` in Ghostty.
 
 ## Install
 
-`pont -ex compute-router-tray` builds the program from the `compute-router`
-submodule and installs it to `$XDG_DATA_HOME/compute-router-tray`. It does not
-install the router. The module applies only to a systemd machine with Plasma,
-the user `agent` and a checkout of the submodule that contains the tray.
+`pont -ex compute-router-tray` builds `compute-router-tray`, `model-manager` and
+`model-manager-window` from the `compute-router` submodule and installs them to
+`$XDG_DATA_HOME/compute-router-tray`. It links `model-manager-window` into
+`$XDG_BIN_HOME` and leaves `$XDG_BIN_HOME/model-manager` to the `compute-router`
+module. It does not install the router. The module applies only to a systemd
+machine with Plasma, the user `agent` and a checkout of the submodule that
+contains those three packages.
 
 Each installation of the module `compute-router`, such as by `pontupgrade` after
 a change of the submodule, also installs the tray again. On a machine without

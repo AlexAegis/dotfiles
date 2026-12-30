@@ -1,37 +1,20 @@
 #!/bin/sh
+# shellcheck source-path=SCRIPTDIR
 
-root=$(cd "$(dirname "$0")/.." && pwd) || exit 1
-failures=0
+# shellcheck source=compute-router-tray-helpers.sh
+. "$(dirname -- "$0")/compute-router-tray-helpers.sh"
 
-tmp=$(mktemp -d) || exit 1
-trap 'trap "" HUP INT TERM; rm -rf -- "${tmp:?}"' EXIT
-trap 'trap "" HUP INT TERM; exit 1' HUP INT TERM
-
-modules="$tmp/modules"
-mod="$modules/compute-router-tray"
-crate="$modules/compute-router/crates/compute_router_tray"
-unit="$mod/XDG_CONFIG_HOME.compute-router-tray/systemd/user/compute-router-tray.service"
-stubs="$tmp/stubs"
-calls="$tmp/calls"
-
-pass() {
-	printf 'ok: %s\n' "$1"
-}
-
-fail() {
-	printf 'FAIL: %s\n' "$1"
-	failures=$((failures + 1))
-}
-
-check() {
-	name=$1
-	shift
-	if "$@"; then
-		pass "$name"
-	else
-		fail "$name"
-	fi
-}
+init_tray_fixture
+rm_stubs="$tmp/rm-stubs"
+rm_log="$tmp/rm-calls"
+mkdir -p "$rm_stubs" || exit 1
+: >"$rm_log"
+cat <<'STUB' >"$rm_stubs/rm"
+#!/bin/sh
+printf '%s\n' "$*" >>"$RM_LOG"
+exit 0
+STUB
+chmod +x "$rm_stubs/rm" || exit 1
 
 holds() {
 	env -i PATH="$2" systemd="$3" AGENT_USER="$4" PONT_MODULES_HOME="$modules" \
@@ -46,20 +29,6 @@ skips() {
 	! holds "$module_condition" "$@" && ! holds "$ghostty_condition" "$@"
 }
 
-run_step() {
-	: >"$calls"
-	(cd "$mod" && env PATH="$stubs:/usr/bin:/bin" CALLS_FILE="$calls" FAIL_ON="$2" \
-		XDG_DATA_HOME="$tmp/data" XDG_CACHE_HOME="$tmp/cache" sh "./$1")
-}
-
-calls_are() {
-	[ "$(cat "$calls")" = "$1" ]
-}
-
-step_fails() {
-	! run_step "$@"
-}
-
 unit_setting() {
 	awk -v section="[$1]" -v name="$2" '
 		/^\[/ { inside = $0 == section }
@@ -67,40 +36,21 @@ unit_setting() {
 	' "$unit"
 }
 
-mkdir -p "$crate" "$stubs" "$tmp/no-plasma" || exit 1
-cp -R "$root/modules/compute-router-tray" "$mod" || exit 1
 module_condition=$(cat "$mod/.condition") || exit 1
 ghostty_condition=$(sed -n 's/^ghostty ? //p' "$mod/.dependencies")
-printf '#!/bin/sh\n' >"$stubs/plasmashell"
-cat <<'STUB' >"$stubs/getent"
-#!/bin/sh
-[ "$*" = "passwd agent" ] && [ "$AGENT_USER" ]
-STUB
-cat <<'STUB' >"$stubs/systemctl"
-#!/bin/sh
-printf '%s\n' "$*" >>"$CALLS_FILE"
-[ "$2" != "$FAIL_ON" ]
-STUB
-cat <<'STUB' >"$stubs/cargo"
-#!/bin/sh
-while [ "$#" -gt 1 ]; do
-	case $1 in
-		--path) crate=$2 ;;
-		--root) install_root=$2 ;;
-		--target-dir) build_folder=$2 ;;
-	esac
-	shift
-done
-[ -f "$crate/Cargo.toml" ] || exit 101
-mkdir -p "$install_root/bin" "$build_folder" && cp "$0" "$install_root/bin/compute-router-tray"
-STUB
-chmod +x "$stubs"/* && cp "$stubs/getent" "$tmp/no-plasma/" || exit 1
 
 check "module and Ghostty skipped without a checkout of the submodule" skips "$stubs" 1 1
 : >"$modules/compute-router/Cargo.toml"
 check "module and Ghostty skipped with a submodule without the tray" skips "$stubs" 1 1
 : >"$crate/Cargo.toml"
-check "module and Ghostty apply with the tray, systemd, Plasma and the user" applies "$stubs" 1 1
+check "module and Ghostty skipped without model_manager and window" skips "$stubs" 1 1
+: >"$window_crate/Cargo.toml"
+check "module and Ghostty skipped when only model_manager is missing" skips "$stubs" 1 1
+rm -f "$window_crate/Cargo.toml"
+: >"$manager_crate/Cargo.toml"
+check "module and Ghostty skipped when only window is missing" skips "$stubs" 1 1
+: >"$window_crate/Cargo.toml"
+check "module and Ghostty apply with tray, model_manager, window, systemd, Plasma and user" applies "$stubs" 1 1
 check "module and Ghostty skipped without systemd" skips "$stubs" "" 1
 check "module and Ghostty skipped without Plasma" skips "$tmp/no-plasma" 1 1
 check "module and Ghostty skipped without the user" skips "$stubs" 1 ""
@@ -108,11 +58,78 @@ check "module and Ghostty skipped without the user" skips "$stubs" 1 ""
 check "xdg and rust installed for the build" \
 	[ "$(grep -v '?' "$mod/.dependencies" | sort | tr '\n' ' ')" = "rust xdg " ]
 
-check "step of the unit fails without the program" step_fails 2.user.systemctl.sh ""
-check "unit neither enabled nor started without the program" calls_are ""
+check "step of the unit fails without the programs" step_fails 2.user.systemctl.sh ""
+check "unit neither enabled nor started without the programs" calls_are ""
 
-check "program installed" run_step 1.user.sh ""
+check "1.user.sh fails on empty XDG_DATA_HOME" \
+	run_in_mod_fails_logged 1.user.sh PATH="$stubs:/usr/bin:/bin" CARGO_LOG="$cargo_log" \
+	XDG_DATA_HOME="" XDG_CACHE_HOME="$tmp/cache" XDG_BIN_HOME="$tmp/bin"
+check "1.user.sh empty XDG_DATA_HOME reports variable" grep -Fq "XDG_DATA_HOME" "$err_log"
+check "1.user.sh fails on empty XDG_CACHE_HOME" \
+	run_in_mod_fails_logged 1.user.sh PATH="$stubs:/usr/bin:/bin" CARGO_LOG="$cargo_log" \
+	XDG_DATA_HOME="$tmp/data" XDG_CACHE_HOME="" XDG_BIN_HOME="$tmp/bin"
+check "1.user.sh fails on empty XDG_BIN_HOME" \
+	run_in_mod_fails_logged 1.user.sh PATH="$stubs:/usr/bin:/bin" CARGO_LOG="$cargo_log" \
+	XDG_DATA_HOME="$tmp/data" XDG_CACHE_HOME="$tmp/cache" XDG_BIN_HOME=""
+: >"$calls"
+check "2.user.systemctl.sh fails on empty XDG_DATA_HOME" \
+	run_in_mod_fails_logged 2.user.systemctl.sh PATH="$stubs:/usr/bin:/bin" \
+	CALLS_FILE="$calls" XDG_DATA_HOME=""
+check "2.user.systemctl.sh empty XDG_DATA_HOME reports variable" grep -Fq "XDG_DATA_HOME" "$err_log"
+check "2.user.systemctl.sh empty XDG_DATA_HOME makes no systemctl calls" calls_are ""
+: >"$rm_log"
+check "r1.user.sh fails on empty XDG_DATA_HOME with rm stub" \
+	run_in_mod_fails_logged r1.user.sh PATH="$rm_stubs:$stubs:/usr/bin:/bin" RM_LOG="$rm_log" \
+	XDG_DATA_HOME="" XDG_CACHE_HOME="$tmp/cache" XDG_BIN_HOME="$tmp/bin"
+check "r1.user.sh empty XDG_DATA_HOME reports variable" grep -Fq "XDG_DATA_HOME" "$err_log"
+check "r1.user.sh fails on empty XDG_CACHE_HOME with rm stub" \
+	run_in_mod_fails_logged r1.user.sh PATH="$rm_stubs:$stubs:/usr/bin:/bin" RM_LOG="$rm_log" \
+	XDG_DATA_HOME="$tmp/data" XDG_CACHE_HOME="" XDG_BIN_HOME="$tmp/bin"
+check "r1.user.sh fails on empty XDG_BIN_HOME with rm stub" \
+	run_in_mod_fails_logged r1.user.sh PATH="$rm_stubs:$stubs:/usr/bin:/bin" RM_LOG="$rm_log" \
+	XDG_DATA_HOME="$tmp/data" XDG_CACHE_HOME="$tmp/cache" XDG_BIN_HOME=""
+check "empty XDG r1.user.sh checks invoked no rm" [ ! -s "$rm_log" ]
+check "empty XDG checks invoked no cargo" [ ! -s "$cargo_log" ]
+
+check "1.user.sh fails if model_manager build fails" step_fails 1.user.sh "" model-manager
+check "failed build leaves no symlink" [ ! -L "$tmp/bin/model-manager-window" ]
+check "failed build leaves no partial tray binary" [ ! -e "$tmp/data/compute-router-tray/bin/compute-router-tray" ]
+
+: >"$cargo_log"
+check "programs installed" run_step 1.user.sh ""
+check "cargo invoked with --locked --force for tray in target" \
+	grep -Fq -- "install --locked --force --path ../compute-router/crates/compute_router_tray --target-dir $tmp/cache/compute-router-tray/target --root " "$cargo_log"
+check "cargo invoked with --locked --force for model_manager in target" \
+	grep -Fq -- "install --locked --force --path ../compute-router/crates/model_manager --target-dir $tmp/cache/compute-router-tray/target --root " "$cargo_log"
+check "cargo invoked with --locked --force --bin model-manager-window in window-target" \
+	grep -Fq -- "install --locked --force --path ../compute-router/window --bin model-manager-window --target-dir $tmp/cache/compute-router-tray/window-target --root " "$cargo_log"
+check "tray binary installed" [ -x "$tmp/data/compute-router-tray/bin/compute-router-tray" ]
+check "model-manager installed beside tray" [ -x "$tmp/data/compute-router-tray/bin/model-manager" ]
+check "model-manager-window installed beside tray" [ -x "$tmp/data/compute-router-tray/bin/model-manager-window" ]
+check "model-manager-window symlink created" [ -L "$tmp/bin/model-manager-window" ]
+check "model-manager-window symlink points to installed binary" \
+	[ "$(readlink -- "$tmp/bin/model-manager-window")" = "$tmp/data/compute-router-tray/bin/model-manager-window" ]
+check "model-manager not linked in XDG_BIN_HOME" [ ! -e "$tmp/bin/model-manager" ]
+check "model-manager not a dangling link in XDG_BIN_HOME" [ ! -L "$tmp/bin/model-manager" ]
+check "compute-router-tray not linked in XDG_BIN_HOME" [ ! -e "$tmp/bin/compute-router-tray" ]
 check "build output in the cache" [ -d "$tmp/cache/compute-router-tray/target" ]
+check "window build output in window-target" [ -d "$tmp/cache/compute-router-tray/window-target" ]
+check "re-running 1.user.sh with existing owned symlink succeeds" run_step 1.user.sh ""
+
+rm -f "$tmp/data/compute-router-tray/bin/model-manager"
+check "unit step fails when only model-manager is missing" step_fails 2.user.systemctl.sh ""
+check "unit step makes no systemctl calls when model-manager is missing" calls_are ""
+mkdir "$tmp/data/compute-router-tray/bin/model-manager"
+check "unit step rejects directory at model-manager path" step_fails 2.user.systemctl.sh ""
+check "1.user.sh rejects directory at model-manager path" step_fails 1.user.sh ""
+rmdir "$tmp/data/compute-router-tray/bin/model-manager"
+check "reinstall restores model-manager binary" run_step 1.user.sh ""
+
+rm -f "$tmp/data/compute-router-tray/bin/model-manager-window"
+check "unit step fails when only model-manager-window is missing" step_fails 2.user.systemctl.sh ""
+check "unit step makes no systemctl calls when model-manager-window is missing" calls_are ""
+check "reinstall restores model-manager-window binary" run_step 1.user.sh ""
+
 start_command=$(unit_setting Service ExecStart)
 program=${start_command%% *}
 check "unit starts the installed program" [ -x "$tmp/data${program#%D}" ]
@@ -170,12 +187,43 @@ check "restarts of a failing tray reach the default limit of 5 starts" \
 
 check "removal succeeds without the unit" run_step r0.user.systemctl.sh disable
 check "unit disabled and stopped" calls_are "--user disable --now compute-router-tray.service"
+
 mkdir -p "$tmp/data/neighbour" "$tmp/cache/neighbour" || exit 1
+printf '#!/bin/sh\n' >"$tmp/bin/neighbour"
+printf '#!/bin/sh\n' >"$tmp/bin/model-manager"
 check "removal of the files succeeds" run_step r1.user.sh ""
+check "model-manager-window link removed" [ ! -L "$tmp/bin/model-manager-window" ]
+check "neighbour in XDG_BIN_HOME kept" [ -f "$tmp/bin/neighbour" ]
+check "model-manager in XDG_BIN_HOME kept" [ -f "$tmp/bin/model-manager" ]
 check "only the files of the module removed" \
 	[ "$(cd "$tmp" && ls data cache)" = "$(printf 'cache:\nneighbour\n\ndata:\nneighbour')" ]
+check "r1.user.sh succeeds when link is already absent" run_step r1.user.sh ""
 
-[ "$failures" -eq 0 ] || {
-	printf '%s test(s) failed\n' "$failures"
-	exit 1
-}
+mkdir -p "$tmp/bin/model-manager-window"
+check "1.user.sh refuses existing directory at link path" step_fails 1.user.sh ""
+check "existing directory stays intact without nested link" [ -d "$tmp/bin/model-manager-window" ]
+check "no nested symlink created inside existing directory" [ ! -L "$tmp/bin/model-manager-window/model-manager-window" ]
+rmdir "$tmp/bin/model-manager-window"
+
+printf 'user-owned\n' >"$tmp/bin/model-manager-window"
+check "1.user.sh refuses existing regular file at link path" step_fails 1.user.sh ""
+check "existing regular file stays intact" [ "$(cat "$tmp/bin/model-manager-window")" = "user-owned" ]
+check "r1.user.sh keeps existing regular file" run_step r1.user.sh ""
+check "regular file still intact after r1.user.sh" [ "$(cat "$tmp/bin/model-manager-window")" = "user-owned" ]
+rm -f "$tmp/bin/model-manager-window"
+
+ln -s /other/model-manager-window "$tmp/bin/model-manager-window"
+check "1.user.sh refuses foreign symlink at link path" step_fails 1.user.sh ""
+check "foreign symlink stays intact" [ "$(readlink -- "$tmp/bin/model-manager-window")" = "/other/model-manager-window" ]
+check "r1.user.sh keeps foreign symlink" run_step r1.user.sh ""
+check "foreign symlink still intact after r1.user.sh" [ "$(readlink -- "$tmp/bin/model-manager-window")" = "/other/model-manager-window" ]
+rm -f "$tmp/bin/model-manager-window"
+
+check "install with trailing slash on XDG paths succeeds" \
+	run_in_mod 1.user.sh PATH="$stubs:/usr/bin:/bin" CALLS_FILE="$calls" CARGO_LOG="$cargo_log" \
+	XDG_DATA_HOME="$tmp/data/" XDG_CACHE_HOME="$tmp/cache/" XDG_BIN_HOME="$tmp/bin/"
+rm -rf "$tmp/data/compute-router-tray"
+check "r1.user.sh removes dangling owned symlink even without trailing slash" run_step r1.user.sh ""
+check "dangling owned symlink removed" [ ! -L "$tmp/bin/model-manager-window" ]
+
+finish_tests
