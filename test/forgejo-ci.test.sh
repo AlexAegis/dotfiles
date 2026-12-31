@@ -189,7 +189,8 @@ test_workflow_structure() {
 			if (line ~ /^        run:[[:space:]]*make test([[:space:]]|$)/) lint_full_test = 1
 			if (index(line, " test-forgejo") > 0 ||
 				index(line, "/usr/local/bin/forgejo") > 0 ||
-				index(line, "codeberg.org/forgejo") > 0) lint_forgejo = 1
+				index(line, "forgejo/forgejo/releases") > 0 ||
+				index(line, "code.forgejo.org") > 0) lint_forgejo = 1
 		}
 		job == "forgejo" {
 			if (line ~ /^    needs:/) fg_needs = 1

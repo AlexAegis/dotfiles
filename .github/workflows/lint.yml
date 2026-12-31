@@ -91,21 +91,36 @@ jobs:
       - name: Install latest Forgejo release
         if: ${{ steps.changes.outputs.run == 'true' }}
         run: |
-          releases=https://codeberg.org/api/v1/repos/forgejo/forgejo/releases
-          tag=$(curl --fail --silent --show-error --location \
-            "$releases?draft=false&pre-release=false&limit=50" |
-            jq --raw-output '.[] | select((.draft or .prerelease) | not) | .tag_name' |
-            grep -Ex 'v[0-9]+\.[0-9]+\.[0-9]+' | sort -V | tail -n 1)
-          [ -n "$tag" ]
-          binary="forgejo-${tag#v}-linux-amd64"
+          set -o pipefail
+          user_agent='AlexAegis-dotfiles-ci/1.0 (+https://github.com/AlexAegis/dotfiles)'
           download=$(mktemp -d)
           trap 'rm -rf -- "${download:?}"' EXIT
           cd "$download"
-          curl --fail --silent --show-error --location --remote-name-all \
-            "https://codeberg.org/forgejo/forgejo/releases/download/$tag/$binary" \
-            "https://codeberg.org/forgejo/forgejo/releases/download/$tag/$binary.sha256"
-          sha256sum --check "$binary.sha256"
-          sudo install -m 0755 "$binary" /usr/local/bin/forgejo
+          installed=0
+          for host in https://code.forgejo.org https://codeberg.org; do
+            rm -f -- forgejo-*-linux-amd64 forgejo-*-linux-amd64.sha256
+            releases="$host/api/v1/repos/forgejo/forgejo/releases"
+            if tag=$(curl --fail --silent --show-error --location \
+              --connect-timeout 15 --max-time 30 --retry 2 \
+              --user-agent "$user_agent" \
+              "$releases?draft=false&pre-release=false&limit=50" |
+              jq --raw-output '.[] | select((.draft or .prerelease) | not) | .tag_name' |
+              grep -Ex 'v[0-9]+\.[0-9]+\.[0-9]+' | sort -V | tail -n 1) &&
+              [ -n "$tag" ]; then
+              binary="forgejo-${tag#v}-linux-amd64"
+              if curl --fail --fail-early --silent --show-error --location \
+                --remote-name-all --connect-timeout 15 --max-time 180 --retry 2 \
+                --user-agent "$user_agent" \
+                "$host/forgejo/forgejo/releases/download/$tag/$binary" \
+                "$host/forgejo/forgejo/releases/download/$tag/$binary.sha256"; then
+                sha256sum --check --strict "$binary.sha256"
+                sudo install -m 0755 "$binary" /usr/local/bin/forgejo
+                installed=1
+                break
+              fi
+            fi
+          done
+          [ "$installed" -eq 1 ]
           forgejo --version
       - name: Install latest Traefik release
         if: ${{ steps.changes.outputs.run == 'true' }}
