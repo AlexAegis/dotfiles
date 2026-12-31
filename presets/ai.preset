@@ -4,5 +4,6 @@ forgejo
 full-check
 github-runner
 pont-extra
+swap-in-ram
 tailscale
 traefik

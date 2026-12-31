@@ -1,0 +1,7 @@
+# shellcheck shell=sh
+# pont runs 0.root.sh on status 0 and skips it on status 1
+! {
+	cmp -s ./resources/swap-in-ram.conf \
+		/etc/systemd/system/user.slice.d/50-swap-in-ram.conf &&
+		grep -qx 0 /sys/fs/cgroup/user.slice/memory.zswap.writeback
+}
