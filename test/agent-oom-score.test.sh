@@ -13,6 +13,8 @@ stubs="$tmp/stubs"
 calls="$tmp/calls"
 folder="$units/user@4321.service.d"
 drop_in="$folder/50-agent-oom-score.conf"
+session_folder="$units/container-shell@.service.d"
+session_drop_in="$session_folder/50-agent-oom-score.conf"
 
 pass() {
 	printf 'ok: %s\n' "$1"
@@ -57,6 +59,10 @@ calls_are() {
 	[ "$(cat "$calls")" = "$1" ]
 }
 
+nothing_installed() {
+	[ -z "$(ls -A "$units")" ]
+}
+
 cp -R "$root/modules/agent-oom-score" "$mod" || exit 1
 mkdir -p "$units" "$stubs" "$tmp/own" "$tmp/read-only" || exit 1
 chmod 500 "$tmp/read-only" || exit 1
@@ -92,7 +98,7 @@ reload_status=0
 check 'install fails without the user' step_exits 1 0.root.sh
 check 'condition fails without the user' step_exits 2 0.root.sh.condition
 check 'removal fails without the user' step_exits 1 r0.root.sh
-check 'nothing written without the user' [ -z "$(ls -A "$units")" ]
+check 'nothing written without the user' nothing_installed
 agent_uid=4321
 
 chmod 500 "$units" || exit 1
@@ -100,53 +106,74 @@ check 'install fails without write access' step_exits 1 0.root.sh
 check 'systemd not reloaded after a failed install' calls_are ''
 chmod 700 "$units" || exit 1
 
-mv "$mod/resources/agent-oom-score.conf" "$tmp/resource" || exit 1
-check 'install fails without its file' step_exits 1 0.root.sh
-check 'nothing left after a failed install' [ ! -e "$folder" ]
-mv "$tmp/resource" "$mod/resources/agent-oom-score.conf" || exit 1
+for resource in agent-oom-score.conf agent-session-oom-score.conf; do
+	mv "$mod/resources/$resource" "$tmp/resource" || exit 1
+	check "install fails without $resource" step_exits 1 0.root.sh
+	check "nothing installed without $resource" nothing_installed
+	mv "$tmp/resource" "$mod/resources/$resource" || exit 1
+done
 
 check 'install fails on a full disk' full_disk_step_exits 1 0.root.sh
-check 'nothing left after a failed write' [ ! -e "$folder" ]
+check 'nothing left after a failed write' nothing_installed
+
+: >"$session_folder" || exit 1
+check 'install fails when the session file cannot be written' step_exits 1 0.root.sh
+check 'systemd not reloaded without the session file' calls_are ''
+check 'service file removed without the session file' [ ! -e "$folder" ]
+rm -- "$session_folder" || exit 1
 
 reload_status=1
 check 'install fails without a reload' step_exits 1 0.root.sh
-check 'nothing left after a failed reload' [ ! -e "$folder" ]
+check 'nothing left after a failed reload' nothing_installed
 check 'condition runs the install after a failed reload' step_exits 0 0.root.sh.condition
-mkdir -p "$folder" && : >"$folder/other.conf" || exit 1
+mkdir -p "$folder" "$session_folder" || exit 1
+: >"$folder/other.conf" && : >"$session_folder/other.conf" || exit 1
 check 'install next to another drop-in fails without a reload' step_exits 1 0.root.sh
 check 'failed install keeps another drop-in' [ "$(ls "$folder")" = other.conf ]
-rm -r -- "$folder"
+check 'failed install keeps another session drop-in' [ "$(ls "$session_folder")" = other.conf ]
+rm -r -- "$folder" "$session_folder"
 reload_status=0
 
 check 'install succeeds' step_exits 0 0.root.sh
 check 'systemd reloaded after the install' calls_are daemon-reload
-check 'drop-in sets 0 for the service manager' [ "$(cat "$drop_in")" = "[Service]
-OOMScoreAdjust=0" ]
-check 'drop-in has mode 644' [ "$(stat -c '%a' "$drop_in")" = 644 ]
-check 'condition skips an installed drop-in' step_exits 1 0.root.sh.condition
+check 'drop-in sets 300 for the service manager' [ "$(cat "$drop_in")" = "[Service]
+OOMScoreAdjust=300" ]
+check 'drop-in sets 400 for the sessions' [ "$(cat "$session_drop_in")" = "[Service]
+OOMScoreAdjust=400" ]
+check 'drop-ins have mode 644' [ "$(stat -c '%a' "$drop_in" "$session_drop_in" | sort -u)" = 644 ]
+check 'condition skips installed drop-ins' step_exits 1 0.root.sh.condition
 
-mv "$mod/resources/agent-oom-score.conf" "$tmp/resource" || exit 1
-check 'install over a drop-in fails without its file' step_exits 1 0.root.sh
-check 'failed install keeps the drop-in' cmp -s "$tmp/resource" "$drop_in"
-mv "$tmp/resource" "$mod/resources/agent-oom-score.conf" || exit 1
+for resource in agent-oom-score.conf agent-session-oom-score.conf; do
+	mv "$mod/resources/$resource" "$tmp/resource" || exit 1
+	check "install over the drop-ins fails without $resource" step_exits 1 0.root.sh
+	mv "$tmp/resource" "$mod/resources/$resource" || exit 1
+	check "drop-ins stay without $resource" step_exits 1 0.root.sh.condition
+done
 
-printf '[Service]\nOOMScoreAdjust=100\n' >"$drop_in"
-check 'condition runs the install for another drop-in' step_exits 0 0.root.sh.condition
+for changed in "$drop_in" "$session_drop_in"; do
+	printf '[Service]\nOOMScoreAdjust=100\n' >"$changed"
+	check "condition runs the install for a changed ${changed#"$units/"}" step_exits 0 0.root.sh.condition
+	rm -- "$changed" || exit 1
+	check "condition runs the install without ${changed#"$units/"}" step_exits 0 0.root.sh.condition
+	check "install restores ${changed#"$units/"}" step_exits 0 0.root.sh
+	check 'condition skips the restored drop-ins' step_exits 1 0.root.sh.condition
+done
 
-: >"$folder/other.conf"
+: >"$folder/other.conf" && : >"$session_folder/other.conf" || exit 1
 chmod 500 "$folder" || exit 1
 check 'removal fails without write access' step_exits 1 r0.root.sh
 chmod 700 "$folder" || exit 1
 check 'removal next to another drop-in succeeds' step_exits 0 r0.root.sh
 check 'removal keeps another drop-in' [ "$(ls "$folder")" = other.conf ]
+check 'removal keeps another session drop-in' [ "$(ls "$session_folder")" = other.conf ]
 
-rm -- "$folder/other.conf"
+rm -- "$folder/other.conf" "$session_folder/other.conf"
 reload_status=1
 check 'removal fails without a reload' step_exits 1 r0.root.sh
 reload_status=0
 check 'removal without a drop-in succeeds' step_exits 0 r0.root.sh
 check 'systemd reloaded after the removal' calls_are daemon-reload
-check 'removal deletes the empty folder' [ ! -e "$folder" ]
+check 'removal deletes the empty folders' nothing_installed
 
 [ "$failures" -eq 0 ] || {
 	printf '%s test(s) failed\n' "$failures"

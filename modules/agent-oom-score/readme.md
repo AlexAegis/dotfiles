@@ -1,29 +1,43 @@
 # Agent OOM Score
 
-Lets a small service of the user `agent` outlive larger programs when the memory
-limit of that user is used up. The kernel ends the process with the highest
+When the whole machine runs out of memory, the kernel ends programs of the user
+`agent` before programs of the desktop. It ends the process with the highest
 score: its memory use plus its OOM score adjustment. An adjustment of 100 counts
-like 10% of the limit of RAM and swap. systemd starts the service manager of a
-user with 100 and its services with 200. So a small service can end before a
-large build.
+like 10% of the machine's RAM and swap.
 
-The root step sets 0 for the service manager of `agent`, in
-`/etc/systemd/system/user@<uid>.service.d/50-agent-oom-score.conf`. Its services
-then get 100. A unit with `OOMScoreAdjust=0` gets 0. Without this module, it
-gets 100.
+| Processes                   | Adjustment |
+| --------------------------- | ---------: |
+| sessions of `agent`         |        400 |
+| user services of `agent`    |        400 |
+| service manager of `agent`  |        300 |
+| browser tabs                |        300 |
+| most other desktop programs |        200 |
 
-- At the limit of `agent`: the kernel compares single processes. A small service
-  with 100 still ends before a process of a login session, which has 0, when
-  that process uses less than 10% of the limit. This also applies to a build of
-  many such processes.
-- When the whole machine runs out of memory: user services of other users keep
-  200. A service of `agent` ends before one of them only when it uses more
-  memory by over 10% of the machine's RAM and swap.
+The root step writes two files with the name `50-agent-oom-score.conf` below
+`/etc/systemd/system`:
 
-The setting applies from the next start of that service manager, such as after a
-restart of the computer. This prints 0 then:
+- `container-shell@.service.d`: 400 for the sessions that `machinectl shell`
+  opens. It applies to every user that `machinectl shell` opens a session for.
+- `user@<uid>.service.d`: 300 for the service manager of `agent`. Its services
+  then get 400. A unit with an `OOMScoreAdjust` below 300, such as 0, gets 300.
+
+A process without root rights can raise its adjustment, but not lower it below
+the last value that root set: 400 in a session, 300 in a user service.
+
+- When the whole machine runs out of memory: a browser tab ends before a process
+  of `agent` with 400 only when it uses more memory by over 10% of the machine's
+  RAM and swap. This also applies when the desktop causes the shortage. Between
+  a tab and a process of `agent` with 300, the larger one ends first.
+- At the memory limit of `agent`: 100 counts like 10% of that limit. Sessions
+  and services have the same value, so the largest process ends first. A program
+  that raises its own adjustment to 500 ends before a session of the same size.
+
+New sessions get their value at once. Sessions that run keep theirs. Services
+get theirs from the next start of the service manager, such as after a restart
+of the computer. These print 400 and, after that start, 300:
 
 ```sh
+machinectl shell -q agent@ /bin/cat /proc/self/oom_score_adj
 cat "/proc/$(systemctl show -P MainPID "user@$(id -u agent).service")/oom_score_adj"
 ```
 
